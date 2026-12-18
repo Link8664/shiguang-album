@@ -260,6 +260,22 @@ test('高倍跨段相机在 SDK 关键帧之间连续缩放，并保持照片投
   assert.ok(Math.abs(locations[0] - 250) < .001);
 });
 
+test('底图留边支持等倍率平移，非重叠视野无法共用投影', () => {
+  const frame = (lng: number): PosterMapFrame => ({
+    image: {} as ImageBitmap, width: 500, height: 400,
+    points: [{ x: 250 + (121 - lng) * 500, y: 200 }],
+    center: { lat: 31, lng }, scale: 500, overscan: 1.25, approval: '', logo: { width: 60, height: 20 }, close() {},
+  });
+  const rect = { x: 10, y: 20, width: 400, height: 320 };
+  const half = nativePosterTransition(frame(120.92), frame(121.08), rect, 0.5);
+  assert.ok(half);
+  for (const layer of half.layers) {
+    const [point] = projectNativePosterPoints(layer.frame, layer);
+    assert.ok(Math.abs(point.x - 210) < .001 && Math.abs(point.y - 180) < .001);
+  }
+  assert.equal(nativePosterTransition(frame(121), frame(122.5), rect, 0.5), undefined);
+});
+
 test('大量跨城路段仍保留真实最后一张照片，匹配道路保留中间几何', () => {
   const photos = Array.from({ length: 10 }, (_, index) =>
     photo(String(index), new Date(Date.UTC(2026, 0, index + 1)).toISOString(), 30 + index, 110 + index));

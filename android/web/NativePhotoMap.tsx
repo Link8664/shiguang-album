@@ -133,6 +133,7 @@ export default function NativePhotoMap({ path, photos, contextPhotos, selection,
           photoWaitMs: latestRoute.photoWaitMs, duration: latestRoute.duration,
           roadFollow: Boolean(latestRoute.roadFollow),
           cameraMotion: Boolean(latestRoute.cameraMotion), cameraSpeed: latestRoute.cameraSpeed ?? 1,
+          waitForMap: Boolean(latestRoute.waitForMap),
         }).done;
         if (!forwarded && delivery.current === state) { mapTrailError(); return; }
       }

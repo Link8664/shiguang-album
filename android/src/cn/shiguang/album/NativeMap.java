@@ -27,6 +27,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -78,6 +79,7 @@ final class NativeMap {
     private static final double MERCATOR_MAX_LATITUDE = 85.05112878;
     private static final int CAMERA_MOTION_MIN_MS = 300;
     private static final int CAMERA_MOTION_MAX_MS = 3800;
+    private static final int TRAIL_MAP_WAIT_MS = 7500;
     private static final String PRIVACY_URL = "https://lbs.amap.com/pages/privacy/";
     private final Activity activity;
     private final FrameLayout host;
@@ -106,6 +108,10 @@ final class NativeMap {
     private boolean trailFramePhotoReady;
     private boolean trailFrameCameraReady;
     private boolean trailFrameEmitted;
+    private TrailMapWait trailMapWait;
+    private CameraPosition readyTrailCamera;
+    private int readyTrailWidth;
+    private int readyTrailHeight;
     private boolean loggedHeat;
     private final Runnable renderLayer = this::renderPhotoLayer;
     private final AtomicInteger download304 = new AtomicInteger();
@@ -274,6 +280,7 @@ final class NativeMap {
     void setDarkMode(boolean darkMode) {
         if (this.darkMode == darkMode) return;
         this.darkMode = darkMode;
+        readyTrailCamera = null;
         posterCapture.setDarkMode(darkMode);
         if (keyDialog != null && keyDialog.isShowing()) {
             String draft = keyInput.getText().toString();
@@ -381,6 +388,7 @@ final class NativeMap {
         this.resumed = resumed;
         posterCapture.setResumed(resumed);
         if (!resumed) {
+            cancelTrailMapWait();
             finishTrailAnimation();
             cancelCameraMotion(true);
         }
@@ -543,6 +551,7 @@ final class NativeMap {
                 touched = true;
                 moved = false;
                 cameraSettled = false;
+                if (trailMapWait != null) trailMapWait.deliver();
                 cancelCameraMotion(true);
                 pendingTarget = 0;
                 pendingCenter = null;
@@ -1003,6 +1012,12 @@ final class NativeMap {
             requestTrailSync(id);
             return;
         }
+        cancelTrailMapWait();
+        if (command.optBoolean("waitForMap") && waitForTrailMap(command, step)) return;
+        showTrailStep(command, step, false);
+    }
+
+    private void showTrailStep(JSONObject command, int step, boolean preparedView) {
         updateTrailAppearance(command);
         if (command.has("showLine")) {
             boolean showLine = command.optBoolean("showLine");
@@ -1028,7 +1043,7 @@ final class NativeMap {
         if (!Double.isFinite(cameraSpeed)) cameraSpeed = 1;
         cameraSpeed = Math.max(.5, Math.min(2, cameraSpeed));
         RouteEdge activeEdge = routeEdge(step);
-        boolean roadFollow = command.optBoolean("roadFollow") && activeEdge != null
+        boolean roadFollow = !preparedView && command.optBoolean("roadFollow") && activeEdge != null
                 && activeEdge.kind.equals("road") && duration > 0 && !jumped;
         LatLng target = edgeTarget(step);
         prepareTrailFrame(photoWaitMs);
@@ -1043,7 +1058,7 @@ final class NativeMap {
             } else {
                 updateRouteLines(trailLineStep);
             }
-            finishTrailFrameCamera(!followTrailForFrame(target, cameraMotion, cameraSpeed, duration > 0));
+            finishTrailFrameCamera(preparedView || !followTrailForFrame(target, cameraMotion, cameraSpeed, duration > 0));
             return;
         }
         boolean direct = jumped || previousPosition == null || step != previousStep + 1 || isRouteBreak(step)
@@ -1065,7 +1080,127 @@ final class NativeMap {
                     ? new ArrayList<>(Arrays.asList(previousPosition, target)) : activeEdge.points,
                     activeEdge == null ? "road" : activeEdge.kind, duration, roadFollow);
         }
-        finishTrailFrameCamera(roadFollow || !followTrailForFrame(target, cameraMotion, cameraSpeed, duration > 0));
+        finishTrailFrameCamera(preparedView || roadFollow || !followTrailForFrame(target, cameraMotion, cameraSpeed, duration > 0));
+    }
+
+    private boolean waitForTrailMap(JSONObject command, int step) {
+        if (!resumed || map == null || view == null || !view.isShown() || layer == null || !layer.isShown()
+                || fingerDown || touched || (deviceHoldRoute == trailId && deviceHoldStep == step)) return false;
+        if (deviceHoldRoute != 0) clearDeviceCameraHold();
+        int width = view.getWidth(), height = view.getHeight();
+        if (width <= 0 || height <= 0) return false;
+        LatLng target = edgeTarget(step);
+        Point screen = map.getProjection().toScreenLocation(target);
+        boolean recenter = screen != null && (screen.x < width * .18 || screen.x > width * .82
+                || screen.y < height * .18 || screen.y > height * .82);
+        if (!recenter && width == readyTrailWidth && height == readyTrailHeight
+                && map.getCameraPosition().equals(readyTrailCamera)) {
+            showTrailStep(command, step, true);
+            return true;
+        }
+        finishTrailAnimation();
+        cancelCameraMotion(false);
+        trailMapWait = new TrailMapWait(command, step, recenter ? target : null);
+        trailMapWait.start();
+        return true;
+    }
+
+    private void cancelTrailMapWait() {
+        if (trailMapWait == null) return;
+        trailMapWait.close();
+        trailMapWait = null;
+    }
+
+    /** Keeps the previous viewport visible while the live SDK prepares the next one. */
+    private final class TrailMapWait {
+        final JSONObject command;
+        final int step;
+        final LatLng center;
+        final Runnable retry = () -> sample(false);
+        final Runnable timeout = this::fail;
+        ImageView cover;
+
+        TrailMapWait(JSONObject command, int step, LatLng center) {
+            this.command = command;
+            this.step = step;
+            this.center = center;
+        }
+
+        void start() {
+            handler.postDelayed(timeout, TRAIL_MAP_WAIT_MS);
+            if (center != null && trailVisualPosition != null) sample(true);
+            else moveToTarget();
+        }
+
+        void moveToTarget() {
+            if (center != null) map.moveCamera(CameraUpdateFactory.changeLatLng(center));
+            handler.postDelayed(retry, center == null ? 0 : 120);
+        }
+
+        void sample(boolean savePrevious) {
+            if (trailMapWait != this) return;
+            final CameraPosition camera = map.getCameraPosition();
+            final int width = view.getWidth(), height = view.getHeight();
+            if (!savePrevious && center != null) {
+                Point point = map.getProjection().toScreenLocation(center);
+                if (point == null || Math.abs(point.x - width / 2) > 4 || Math.abs(point.y - height / 2) > 4) {
+                    handler.postDelayed(retry, 250);
+                    return;
+                }
+            }
+            try {
+                map.getMapScreenShot(new AMap.OnMapScreenShotListener() {
+                    @Override public void onMapScreenShot(Bitmap bitmap) { /* Use the SDK render status. */ }
+                    @Override public void onMapScreenShot(Bitmap bitmap, int status) {
+                        boolean retained = false;
+                        if (trailMapWait == TrailMapWait.this) {
+                            boolean ready = status == 1 && bitmap != null && !bitmap.isRecycled() && camera != null
+                                    && camera.equals(map.getCameraPosition()) && width == view.getWidth() && height == view.getHeight();
+                            if (savePrevious) {
+                                if (ready) {
+                                    cover = new ImageView(activity);
+                                    cover.setScaleType(ImageView.ScaleType.FIT_XY);
+                                    cover.setImageBitmap(bitmap);
+                                    host.addView(cover, host.indexOfChild(layer), new FrameLayout.LayoutParams((FrameLayout.LayoutParams) view.getLayoutParams()));
+                                    retained = true;
+                                }
+                                moveToTarget();
+                            } else if (ready) {
+                                readyTrailCamera = camera;
+                                readyTrailWidth = width;
+                                readyTrailHeight = height;
+                                deliver();
+                            } else handler.postDelayed(retry, 250);
+                        }
+                        if (!retained && bitmap != null && !bitmap.isRecycled()) bitmap.recycle();
+                    }
+                }, handler);
+            } catch (RuntimeException failure) {
+                fail();
+            }
+        }
+
+        void deliver() {
+            cancelTrailMapWait();
+            showTrailStep(command, step, true);
+        }
+
+        void fail() {
+            if (trailMapWait != this) return;
+            callbacks.nativeEvent("album-map-failed", JSONObject.quote("高德底图加载超时，已切换离线地图继续回放"));
+            hide();
+        }
+
+        void close() {
+            handler.removeCallbacks(retry);
+            handler.removeCallbacks(timeout);
+            if (cover != null) {
+                cover.setImageDrawable(null);
+                host.removeView(cover);
+                cover = null;
+            }
+            scheduleRender();
+        }
     }
 
     private void prepareTrailFrame(int photoWaitMs) {
@@ -1549,6 +1684,8 @@ final class NativeMap {
     }
 
     private void clearTrail() {
+        cancelTrailMapWait();
+        readyTrailCamera = null;
         cancelTrailFrameTimeout();
         trailFrameVersion++;
         cancelCameraMotion(false);
@@ -1663,6 +1800,7 @@ final class NativeMap {
         renderPending = false;
         if (view == null || map == null || layer == null || !layer.isShown()
                 || layer.getWidth() == 0 || layer.getHeight() == 0) return;
+        if (trailMapWait != null && trailMapWait.cover != null) return;
         float zoom = map.getCameraPosition().zoom;
         float margin = HeatRaster.margin(activity.getResources().getDisplayMetrics().density, zoom);
         Projection projection = map.getProjection();
@@ -1986,6 +2124,7 @@ final class NativeMap {
     void hide() {
         requested = false;
         handler.removeCallbacks(timeout);
+        cancelTrailMapWait();
         finishTrailAnimation();
         cancelCameraMotion(true);
         if (view != null) view.setVisibility(View.INVISIBLE);

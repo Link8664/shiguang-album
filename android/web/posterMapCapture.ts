@@ -20,6 +20,8 @@ export type PosterMapFrame = {
   /** Actual SDK coordinate system and effective physical map pixel scale. */
   center?: { lat: number; lng: number };
   scale?: number;
+  /** Extra map area around the output viewport, used for recorded camera motion. */
+  overscan?: number;
   close: () => void;
 };
 

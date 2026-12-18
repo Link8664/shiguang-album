@@ -8,13 +8,13 @@ RES_DIR="$ANDROID_DIR/res"
 SOURCE_DIR="$ANDROID_DIR/src"
 WEB_DIR="$ANDROID_DIR/build/web"
 OUTPUT_DIR="$ANDROID_DIR/build"
-APK_NAME="Shiguang-1.0.21.apk"
+APK_NAME="Shiguang-1.0.22.apk"
 if [[ -n "${SHIGUANG_AMAP_ANDROID_KEY:-}" ]]; then
   if [[ ! "$SHIGUANG_AMAP_ANDROID_KEY" =~ ^[0-9a-fA-F]{32}$ ]]; then
     echo "错误：高德 Android Key 必须为 32 位。" >&2
     exit 1
   fi
-  APK_NAME="Shiguang-1.0.21-personal.apk"
+  APK_NAME="Shiguang-1.0.22-personal.apk"
 fi
 OUTPUT_APK="$OUTPUT_DIR/$APK_NAME"
 AMAP_ABI="${SHIGUANG_ANDROID_ABI:-all}"
@@ -126,8 +126,8 @@ mkdir -p "$CLASSES_DIR" "$DEX_DIR" "$AMAP_FILES"
   -A "$WEB_DIR" \
   --min-sdk-version 29 \
   --target-sdk-version 36 \
-  --version-code 22 \
-  --version-name 1.0.21 \
+  --version-code 23 \
+  --version-name 1.0.22 \
   "$COMPILED_RES"
 
 java_sources=()

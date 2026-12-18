@@ -23,18 +23,24 @@ function jobStatusLabel(status: string) {
   return JOB_STATUS_LABEL[status.toLowerCase()] ?? '状态更新中';
 }
 
-export default function RoadNetworkDialog({ path, photos, onClose, onChanged }: {
+export default function RoadNetworkDialog({ path, photos, preferredDownload, onClose, onChanged }: {
   path: string;
   photos: readonly Photo[];
+  preferredDownload?: string;
   onClose: () => void;
   onChanged?: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const previousRevision = useRef<string | undefined>(undefined);
   const changedRef = useRef(onChanged);
-  const suggestions = useMemo(() => roadTilesForStops(photos), [photos]);
+  const suggestions = useMemo(() => {
+    const regions = roadTilesForStops(photos);
+    if (!preferredDownload || regions.some(tile => tile.name === preferredDownload)) return regions;
+    const preferred = roadTilesForStops(photos, 2592).find(tile => tile.name === preferredDownload);
+    return preferred ? [preferred, ...regions] : regions;
+  }, [photos, preferredDownload]);
   const [status, setStatus] = useState<RoadStatus>();
-  const [selected, setSelected] = useState(suggestions[0]?.name ?? '');
+  const [selected, setSelected] = useState(suggestions.find(tile => tile.name === preferredDownload)?.name ?? suggestions[0]?.name ?? '');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
   const [confirmDelete, setConfirmDelete] = useState('');

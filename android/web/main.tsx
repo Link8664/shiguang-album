@@ -244,6 +244,7 @@ function App() {
   const [playbackSpeed, setPlaybackSpeed] = useState(() => readPlaybackSpeed(localStorage.getItem('shiguang-trail-speed')));
   const [cameraMotion, setCameraMotion] = useState(() => localStorage.getItem('shiguang-camera-motion') !== 'false');
   const [cameraSpeed, setCameraSpeed] = useState(() => readCameraSpeed(localStorage.getItem('shiguang-camera-speed')));
+  const [waitForPlaybackMap, setWaitForPlaybackMap] = useState(() => localStorage.getItem('shiguang-playback-wait-for-map') === 'true');
   const [speedPicker, setSpeedPicker] = useState(false);
   const [trailIcon, setTrailIcon] = useState(() => readTrailIcon(localStorage.getItem('shiguang-trail-icon')));
   const [hasAvatar, setHasAvatar] = useState(() => localStorage.getItem('shiguang-has-trail-avatar') === 'true'
@@ -1085,6 +1086,7 @@ function App() {
   const trail = useMemo(() => playback && activeStop ? {
     id: playback.id, tripId: playback.tripId, points: playback.points, step: playback.step, seek: playback.seek, photo: activeStop.photo, showLine: showTrailLine,
     showPhoto: showTrailPhoto, photoWaitMs: Math.min(700, Math.round(700 / playbackSpeed)),
+    waitForMap: online && waitForPlaybackMap && playback.status === 'playing',
     cameraMotion: cameraMotion && currentEdge?.kind !== 'road' && !roadMatching && !reducedMotion && activePage && !isMapCovered && playback.status === 'playing', cameraSpeed,
     roadFollow: followsRoad && !roadMatching && !reducedMotion && activePage && !isMapCovered && playback.status === 'playing',
     breaks: playback.breaks, edges: playback.edges,
@@ -1096,7 +1098,7 @@ function App() {
       avatar: trailIcon.kind === 'photo' ? avatarUrl : undefined,
       animatedBaby: trailIcon.kind === 'animatedBaby',
     },
-  } : undefined, [playback, activeStop, showTrailLine, showTrailPhoto, playbackSpeed, cameraMotion, cameraSpeed, roadMatching, reducedMotion, activePage, isMapCovered, baseIntervalMs, currentEdge, followsRoad, roadMoveMs, trailIcon, avatarUrl]);
+  } : undefined, [playback, activeStop, showTrailLine, showTrailPhoto, playbackSpeed, online, waitForPlaybackMap, cameraMotion, cameraSpeed, roadMatching, reducedMotion, activePage, isMapCovered, baseIntervalMs, currentEdge, followsRoad, roadMoveMs, trailIcon, avatarUrl]);
   const togglePlayback = () => {
     if (playback?.status === 'playing' || playback?.status === 'paused') {
       setPlayback({ ...playback, status: playback.status === 'playing' ? 'paused' : 'playing' });
@@ -1211,6 +1213,7 @@ function App() {
     }
     openShare({ kind, title, label, photos: source, pending: source.some(photo => photo.metadataPending),
       tripEdges: playback?.stops.length ? playback.edges : undefined,
+      roadProfile: playback?.stops.length && routeMode !== 'photo' ? routeMode : undefined,
       initialBounds,
       citySummary: geoAlbum?.level === 'city' ? [{ name: geoAlbum.name, count: source.length }] : undefined });
   };
@@ -1557,6 +1560,12 @@ function App() {
           setPlaybackOptionsOpen(false); setRoadOpen(true);
         }}>离线路网</button>}
     </div>
+    {online && <label className="playback-option-row">
+      <span>底图就绪再移动</span><input type="checkbox" checked={waitForPlaybackMap} onChange={event => {
+        setWaitForPlaybackMap(event.target.checked);
+        localStorage.setItem('shiguang-playback-wait-for-map', String(event.target.checked));
+      }}/>
+    </label>}
     <label className="playback-option-row">
       <span>照片气泡</span><input type="checkbox" checked={showTrailPhoto}
         onChange={event => toggleTrailPhoto(event.target.checked)}/>
@@ -1667,7 +1676,7 @@ function App() {
       }}/>}
     {discoveryPage}
     {shareSource && <ShareComposer source={shareSource} path={path} onlineMap={online}
-      bubbleStyle={bubbleStyle} showTrailPhoto={showTrailPhoto} onClose={closeShare}/>}
+      bubbleStyle={bubbleStyle} onClose={closeShare}/>}
     {chooser}
     {settings}
     {festivalDialog}

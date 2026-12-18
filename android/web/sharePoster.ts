@@ -116,7 +116,9 @@ export type SharePosterAnimationOptions = Omit<SharePosterRenderOptions, 'progre
   onFrame?: (canvas: HTMLCanvasElement) => void;
   onProgress?: (completed: number, total: number) => void;
   durationSeconds?: number;
+  waitForMap?: boolean;
   onMapProgress?: (completed: number, total: number) => void;
+  onMapWait?: (waiting: boolean) => void;
 };
 
 export type SharePosterExport = {
@@ -564,11 +566,11 @@ async function loadFollowPhoto(model: SharePosterModel, photo: Photo | undefined
   return pending;
 }
 
-async function loadFollowImages(model: SharePosterModel, progress: number | undefined, preview: boolean, signal?: AbortSignal,
-  routePositionOverride?: number) {
+async function loadFollowImages(model: SharePosterModel, progress: number | undefined, preview: boolean, followStrip: boolean,
+  signal?: AbortSignal, routePositionOverride?: number) {
   const active = activePosterPhotoIndex(model, progress ?? 1, routePositionOverride);
   if (active < 0) return { active: null as PosterImage, activeSlot: 0, strip: [] as PosterImage[] };
-  const indices = [active - 1, active, active + 1].filter(index => index >= 0 && index < model.trailPhotos.length);
+  const indices = followStrip ? [active - 1, active, active + 1].filter(index => index >= 0 && index < model.trailPhotos.length) : [active];
   const images = await mapConcurrent(indices, 2, index => loadFollowPhoto(model, model.trailPhotos[index], preview, signal));
   const activeSlot = indices.indexOf(active);
   return { active: images[activeSlot] ?? null, activeSlot, strip: images };
@@ -663,6 +665,7 @@ function drawPhotoArea(context: CanvasRenderingContext2D, model: SharePosterMode
 function drawPosterPhotoBubble(context: CanvasRenderingContext2D, model: SharePosterModel,
   point: { x: number; y: number } | undefined, image: PosterImage, bounds: PosterMapRect, protectedTop: number) {
   if (!model.spec.showPhotoBubble || !point || !image) return;
+  if (point.x < bounds.x || point.x > bounds.x + bounds.width || point.y < bounds.y || point.y > protectedTop) return;
   const size = model.spec.bubbleStyle.size === 'small' ? 72 : model.spec.bubbleStyle.size === 'large' ? 116 : 92;
   const x = clamp(point.x - size / 2, bounds.x + 10, bounds.x + bounds.width - size - 10);
   const y = clamp(point.y - size - 24, bounds.y + 10, Math.max(bounds.y + 10, protectedTop - size - 10));
@@ -1014,86 +1017,66 @@ export function projectNativePosterPoints(frame: Pick<PosterMapFrame, 'width' | 
 
 const mercatorY = (lat: number) => 180 / Math.PI * Math.log(Math.tan(Math.PI / 4 + clamp(lat, -85.05112878, 85.05112878) * Math.PI / 360));
 
+function nativePosterLayer(frame: PosterMapFrame, rect: PosterMapRect, ratio: number, offsetX = 0, offsetY = 0) {
+  const width = rect.width * ratio, height = rect.height * ratio;
+  return { frame, x: rect.x + (rect.width - width) / 2 + offsetX, y: rect.y + (rect.height - height) / 2 + offsetY, width, height };
+}
+
+function nativeLayerCovers({ frame, x, y, width, height }: ReturnType<typeof nativePosterLayer>, rect: PosterMapRect) {
+  return x <= rect.x && y <= rect.y && x + width >= rect.x + rect.width
+    && y + height * (1 - frame.logo.height / frame.height) >= rect.y + rect.height;
+}
+
 /** Reproject adjacent north-up SDK maps onto one continuous camera during zoom and pan. */
 export function nativePosterTransition(first: PosterMapFrame, next: PosterMapFrame, rect: PosterMapRect, part: number) {
   if (!first.center || !next.center || !first.scale || !next.scale || part <= 0 || part >= 1) return undefined;
-  const firstScale = first.scale * rect.width / first.width;
-  const nextScale = next.scale * rect.width / next.width;
+  const firstScale = first.scale * rect.width * (first.overscan ?? 1) / first.width;
+  const nextScale = next.scale * rect.width * (next.overscan ?? 1) / next.width;
   const centerLng = first.center.lng + normalizeLongitude(next.center.lng - first.center.lng) * part;
   const centerY = mercatorY(first.center.lat) + (mercatorY(next.center.lat) - mercatorY(first.center.lat)) * part;
   const scale = Math.exp(Math.log(firstScale) * (1 - part) + Math.log(nextScale) * part);
-  const transforms = [first, next].map(frame => {
-    const ratio = scale / (frame.scale! * rect.width / frame.width);
-    const width = rect.width * ratio, height = rect.height * ratio;
-    const x = rect.x + (rect.width - width) / 2 + normalizeLongitude(frame.center!.lng - centerLng) * scale;
-    const y = rect.y + (rect.height - height) / 2 - (mercatorY(frame.center!.lat) - centerY) * scale;
-    return { frame, x, y, width, height };
-  });
-  const covers = (item: typeof transforms[number]) => item.x <= rect.x + 1 && item.y <= rect.y + 1
-    && item.x + item.width >= rect.x + rect.width - 1 && item.y + item.height >= rect.y + rect.height - 1;
-  // At least one sufficiently wide image must cover the viewport. Large
-  // pans can briefly uncover a tile; use the complete SDK frame then.
-  return transforms.some(covers) ? { layers: transforms, covering: transforms.find(covers)! } : undefined;
+  const layers = [first, next].map(frame => nativePosterLayer(frame, rect, scale * frame.width / (frame.scale! * rect.width),
+    normalizeLongitude(frame.center!.lng - centerLng) * scale, -(mercatorY(frame.center!.lat) - centerY) * scale));
+  const preferred = part < 0.5 ? 0 : 1;
+  const covering = [layers[preferred], layers[1 - preferred]].find(layer => nativeLayerCovers(layer, rect));
+  return covering ? { layers, covering } : undefined;
 }
 
-function drawNativeCamera(context: CanvasRenderingContext2D, frame: PosterMapFrame, rect: PosterMapRect, logoHeight: number,
+function drawNativeCamera(context: CanvasRenderingContext2D, frame: PosterMapFrame, rect: PosterMapRect,
   blend?: SharePosterRenderOptions['nativeFrameBlend']) {
   const { x, y, width, height } = rect, mix = blend ? clamp(blend.mix, 0, 1) : 0;
-  const firstProjected = projectNativePosterPoints(frame, rect);
-  if (!blend || mix <= 0) { context.drawImage(frame.image, x, y, width, height); return firstProjected; }
-  const secondProjected = projectNativePosterPoints(blend.next, rect);
-  if (mix >= 1) { context.drawImage(blend.next.image, x, y, width, height); return secondProjected; }
-  const transition = nativePosterTransition(frame, blend.next, rect, mix);
-  if (!transition) {
-    context.drawImage(frame.image, x, y, width, height);
-    context.globalAlpha = mix; context.drawImage(blend.next.image, x, y, width, height); context.globalAlpha = 1;
-    return firstProjected.map((point, index) => ({
-      x: point.x + ((secondProjected[index]?.x ?? point.x) - point.x) * mix,
-      y: point.y + ((secondProjected[index]?.y ?? point.y) - point.y) * mix,
-    }));
+  const transition = blend && nativePosterTransition(frame, blend.next, rect, mix);
+  const original = blend && mix >= 0.5 ? blend.next : frame;
+  const centered = nativePosterLayer(original, rect, original.overscan ?? 1);
+  const layer = transition ? transition.covering : nativeLayerCovers(centered, rect) && centered.width > width ? centered : undefined;
+  if (!layer) {
+    // When the views cannot be registered, use one complete map with its own projection.
+    context.drawImage(original.image, x, y, width, height);
+    return { points: projectNativePosterPoints(original, rect), logoHeight: original.logo.height * height / original.height,
+      approval: original.approval };
   }
-  // Use the covering image at full opacity, then blend the other at the
-  // same scale and center. Protect original SDK branding in the bottom band.
-  const drawLayer = (layer: typeof transition.layers[number], alpha: number) => {
-    const source = layer.frame;
-    const sourceLogo = Math.ceil(logoHeight / height * source.height);
-    const usable = Math.max(1, source.height - sourceLogo);
-    context.globalAlpha = alpha;
-    context.drawImage(source.image, 0, 0, source.width, usable, layer.x, layer.y, layer.width, layer.height * usable / source.height);
-    context.globalAlpha = 1;
-  };
-  const primary = transition.covering;
-  const secondary = transition.layers.find(item => item !== primary)!;
-  // Draw the complete frame first so even the narrow region behind a moved
-  // logo has a valid base, then apply the registered imagery above it.
-  const original = mix < 0.5 ? frame : blend.next;
-  context.drawImage(original.image, x, y, width, height);
-  context.save(); context.beginPath(); context.rect(x, y, width, height - logoHeight); context.clip();
-  drawLayer(primary, 1);
-  drawLayer(secondary, primary.frame === frame ? mix : 1 - mix);
-  context.restore();
-  if (logoHeight > 0) {
-    const band = Math.max(1, Math.ceil(logoHeight * original.height / height));
-    context.drawImage(original.image, 0, original.height - band, original.width, band,
-      x, y + height - logoHeight, width, logoHeight);
+  const source = layer.frame, usable = source.height - source.logo.height;
+  context.drawImage(source.image, 0, 0, source.width, usable, layer.x, layer.y, layer.width, layer.height * usable / source.height);
+  // Preserve the provider's original logo from the uncropped screenshot at the output scale.
+  const logoHeight = source.logo.height * height * (source.overscan ?? 1) / source.height;
+  if (logoHeight > 0 && source.logo.width > 0) {
+    const logoWidth = source.logo.width * width * (source.overscan ?? 1) / source.width;
+    context.drawImage(source.image, 0, usable, source.logo.width, source.logo.height, x, y + height - logoHeight, logoWidth, logoHeight);
   }
-  return primary.frame.points.map(point => ({
-    x: primary.x + point.x / primary.frame.width * primary.width,
-    y: primary.y + point.y / primary.frame.height * primary.height,
-  }));
+  return { points: projectNativePosterPoints(source, layer), logoHeight, approval: source.approval };
 }
 
 function nativeCaptureRequest(model: SharePosterModel, rect: PosterMapRect, progress: number | undefined,
-  maxPixelWidth?: number, camera?: PosterCamera): PosterMapFrameRequest {
+  maxPixelWidth?: number, camera?: PosterCamera, overscan = 1): PosterMapFrameRequest {
   const outputScale = model.spec.width * model.spec.pixelRatio / DEFAULT_WIDTH;
-  const desiredPixelWidth = Math.max(1, Math.round(rect.width * outputScale));
+  const desiredPixelWidth = Math.max(1, Math.round(rect.width * overscan * outputScale));
   const nativeWidthLimit = Math.min(1400, 1200 * rect.width / rect.height, Math.sqrt(1_800_000 * rect.width / rect.height));
   const pixelWidth = Math.max(1, Math.floor(Math.min(desiredPixelWidth, maxPixelWidth ?? nativeWidthLimit, nativeWidthLimit)));
   const pixelHeight = Math.max(1, Math.round(pixelWidth * rect.height / rect.width));
   return {
     camera: camera ?? sharePosterCamera(model, rect, progress),
-    width: rect.width,
-    height: rect.height,
+    width: rect.width * overscan,
+    height: rect.height * overscan,
     pixelWidth,
     pixelHeight,
     cityNames: model.spec.includeCityNames,
@@ -1105,13 +1088,10 @@ function drawNativeRoute(context: CanvasRenderingContext2D, model: SharePosterMo
   progress: number | undefined, frame: PosterMapFrame, bubbleImage: PosterImage, routePositionOverride?: number,
   blend?: SharePosterRenderOptions['nativeFrameBlend']) {
   const { x, y, width, height } = rect, colors = palette(model.spec.template), points = model.points;
-  const logoRatio = Math.max(frame.logo.height / Math.max(1, frame.height),
-    blend ? blend.next.logo.height / Math.max(1, blend.next.height) : 0);
-  const logoHeight = clamp(logoRatio * height, 0, height * 0.25);
-  const protectedTop = y + height - logoHeight;
   context.save(); context.beginPath(); context.rect(x, y, width, height); context.clip();
-  const projected = drawNativeCamera(context, frame, rect, logoHeight, blend);
-  if (!points.length) { context.restore(); return; }
+  const { points: projected, logoHeight, approval } = drawNativeCamera(context, frame, rect, blend);
+  const protectedTop = y + height - clamp(logoHeight, 0, height * 0.25);
+  if (!points.length) { context.restore(); return approval; }
   const amount = clamp(progress ?? 1, 0, 1), routePosition = routePositionOverride ?? posterRoutePosition(points, amount);
   const routeIndex = Math.min(points.length - 1, Math.floor(routePosition)), routePart = routePosition - routeIndex;
   const visiblePoints = points.slice(0, routeIndex + 1);
@@ -1138,6 +1118,7 @@ function drawNativeRoute(context: CanvasRenderingContext2D, model: SharePosterMo
   drawPosterPhotoBubble(context, model, overlayProjected.at(-1), bubbleImage, rect, protectedTop);
   context.restore();
   context.restore();
+  return approval;
 }
 
 function drawMapCredits(context: CanvasRenderingContext2D, model: SharePosterModel, rect: PosterMapRect, approval: string | undefined) {
@@ -1277,6 +1258,7 @@ export async function renderSharePoster(canvas: HTMLCanvasElement, model: ShareP
   const context = canvas.getContext('2d', { alpha: false });
   if (!context) throw new Error('Canvas 2D is unavailable');
   const mapRect = posterMapLayout(model);
+  const followStrip = model.spec.includePhotos && model.spec.photoDisplay === 'follow' && options.progress !== undefined && model.trailPhotos.length > 0;
   const timelineRoutePosition = options.timelineFrame ? geometryPositionForTimeline(model, options.timelineFrame.routePosition) : undefined;
   const usesNativeMap = Boolean(mapRect && model.points.length && (options.nativeFrame || options.captureMap));
   let ownedFrame: PosterMapFrame | undefined;
@@ -1286,10 +1268,9 @@ export async function renderSharePoster(canvas: HTMLCanvasElement, model: ShareP
     : undefined;
   try {
     const [images, follow, geography, water, cities] = await abortable(Promise.all([
-      model.spec.photoDisplay === 'follow' && options.progress !== undefined && model.trailPhotos.length
-        ? Promise.resolve([] as PosterImage[]) : loadPosterImages(model, options.signal, options.preview === true),
-      model.spec.includePhotos && (model.spec.showPhotoBubble || (model.spec.photoDisplay === 'follow' && options.progress !== undefined))
-        ? loadFollowImages(model, options.progress, options.preview === true, options.signal, timelineRoutePosition)
+      followStrip ? Promise.resolve([] as PosterImage[]) : loadPosterImages(model, options.signal, options.preview === true),
+      followStrip || (mapRect && model.spec.showPhotoBubble)
+        ? loadFollowImages(model, options.progress, options.preview === true, followStrip, options.signal, timelineRoutePosition)
         : Promise.resolve({ active: null as PosterImage, activeSlot: 0, strip: [] as PosterImage[] }),
       usesNativeMap ? Promise.resolve(null) : posterGeography(model, options),
       usesNativeMap ? Promise.resolve(null) : posterWaterGeography(model, options),
@@ -1305,17 +1286,16 @@ export async function renderSharePoster(canvas: HTMLCanvasElement, model: ShareP
     fitFont(context, model.spec.title, width - margin * 2, 72, 38); context.fillText(ellipsize(context, model.spec.title, width - margin * 2), margin, margin + 86);
     context.fillStyle = colors.quiet; context.font = '500 28px system-ui, sans-serif';
     context.fillText(ellipsize(context, model.spec.subtitle || model.dateLabel, width - margin * 2), margin, margin + 132);
-    const stripImages = model.spec.photoDisplay === 'follow' && options.progress !== undefined && model.trailPhotos.length ? follow.strip : images;
+    const stripImages = followStrip ? follow.strip : images;
     const hasPhotos = model.spec.includePhotos && stripImages.some(Boolean);
     const isRecap = model.spec.type === 'city' || model.spec.type === 'year';
     let cursor = POSTER_CONTENT_TOP;
     if (mapRect) {
-      if (capturedFrame) drawNativeRoute(context, model, mapRect, options.progress, capturedFrame, follow.active,
-        timelineRoutePosition, options.nativeFrameBlend);
-      else drawRoute(context, model, mapRect.x, mapRect.y, mapRect.width, mapRect.height, options.progress, geography, water, cities,
+      const approval = capturedFrame ? drawNativeRoute(context, model, mapRect, options.progress, capturedFrame, follow.active,
+        timelineRoutePosition, options.nativeFrameBlend) : undefined;
+      if (!capturedFrame) drawRoute(context, model, mapRect.x, mapRect.y, mapRect.width, mapRect.height, options.progress, geography, water, cities,
         follow.active, options.timelineFrame?.camera, timelineRoutePosition);
-      const mapBlend = options.nativeFrameBlend;
-      drawMapCredits(context, model, mapRect, mapBlend && mapBlend.mix >= 0.5 ? mapBlend.next.approval : capturedFrame?.approval);
+      drawMapCredits(context, model, mapRect, approval);
       cursor = mapRect.y + mapRect.height + MAP_CREDIT_GAP;
     }
     if (isRecap) { drawRecapBand(context, model, margin, cursor, width - margin * 2, RECAP_HEIGHT); cursor += RECAP_HEIGHT + RECAP_GAP; }
@@ -1445,51 +1425,67 @@ function prepareAnimationMap(model: SharePosterModel, options: SharePosterAnimat
   const important = timeline.keyframes.map(frame => frame.progress);
   const progressValues = model.points.length <= 1 ? [0]
     : planPosterMapKeyframes(model.spec.cameraMode, Math.min(60, timeline.durationSeconds), 36, important);
+  const moving = progressValues.length > 1;
+  const overscan = moving ? 1.24 : 1;
   const candidates = progressValues.map(progress => nativeCaptureRequest(model, rect, progress,
-    model.spec.cameraMode === 'fixed' ? undefined : 760, timeline.sample(progress).camera));
+    moving ? 940 : undefined, timeline.sample(progress).camera, overscan));
   const firstCamera = cameraKey(candidates[0].camera, candidates[0].width, candidates[0].height);
   const requests = candidates.every(request => cameraKey(request.camera, request.width, request.height) === firstCamera) ? candidates.slice(0, 1) : candidates;
   const captures: Promise<void>[] = [];
   const frames = new Map<number, PosterMapFrame>();
   let firstNeeded = 0;
+  let retainedFrom = 0;
+  let failure: { error: unknown } | undefined;
   let closed = false;
 
   function prefetch(through: number) {
     for (let index = captures.length; index <= through; index++) {
       const pending = (captures.at(-1) ?? Promise.resolve()).then(async () => {
-        if (closed) return;
+        if (closed || (options.waitForMap === false && index < firstNeeded)) return;
         aborted(options.signal);
         const frame = await captureMap!.capture(requests[index], options.signal);
-        if (closed || index < firstNeeded) { frame.close(); return; }
-        frames.set(index, frame);
+        if (closed || index < retainedFrom) { frame.close(); return; }
+        frames.set(index, { ...frame, overscan });
         options.onMapProgress?.(index + 1, requests.length);
       });
       // A prefetched capture can fail before the renderer reaches it.
-      void pending.catch(() => {});
+      void pending.catch(error => { failure = { error }; });
       captures.push(pending);
+    }
+  }
+
+  function releaseBefore(keep: number) {
+    retainedFrom = keep;
+    for (const [index, frame] of frames) {
+      if (index >= keep) continue;
+      frame.close(); frames.delete(index);
     }
   }
 
   return {
     timeline,
     frameAt(progress) {
+      if (failure) throw failure.error;
       const bounded = clamp(progress, 0, 1);
       while (firstNeeded + 1 < requests.length && bounded >= progressValues[firstNeeded + 1]) firstNeeded++;
-      for (const [index, frame] of frames) {
-        if (index >= firstNeeded) continue;
-        frame.close(); frames.delete(index);
-      }
       const index = firstNeeded;
       const nextIndex = index + 1;
       const needsNext = nextIndex < requests.length && bounded > progressValues[index];
       const required = needsNext ? nextIndex : index;
       prefetch(Math.min(requests.length - 1, index + 2));
       const result = (): AnimationMapFrame => {
-        const frame = frames.get(index), next = needsNext ? frames.get(nextIndex) : undefined;
-        const span = needsNext ? progressValues[nextIndex] - progressValues[index] : 0;
-        return { frame, blend: next ? { next, mix: (bounded - progressValues[index]) / span } : undefined };
+        let previousReady: number | undefined;
+        for (const key of frames.keys()) if (key <= index) previousReady = key;
+        const frame = previousReady === undefined ? undefined : frames.get(previousReady);
+        const next = needsNext ? frames.get(nextIndex) : undefined;
+        if (previousReady !== undefined) releaseBefore(previousReady);
+        if (!frame) throw new Error('缺少已加载的地图画面');
+        if (!next || previousReady !== index) return { frame };
+        const mix = (bounded - progressValues[index]) / (progressValues[nextIndex] - progressValues[index]);
+        return { frame, blend: { next, mix } };
       };
-      return frames.has(required) ? result() : captures[required].then(result);
+      if (frames.has(required) || (options.waitForMap === false && bounded < 1 && frames.size)) return result();
+      return captures[required].then(result);
     },
     close() {
       closed = true;
@@ -1515,8 +1511,11 @@ export async function createSharePosterAnimation(photos: readonly Photo[], spec:
     for (let index = 0; index < frames; index++) {
       aborted(options.signal);
       const progress = index / (frames - 1);
-      const map = await prepared.frameAt(progress);
-      await renderSharePoster(canvas, model, { ...options, preview: true, progress, nativeFrame: map.frame,
+      const nextMap = prepared.frameAt(progress);
+      if (nextMap instanceof Promise) options.onMapWait?.(true);
+      const map = await nextMap;
+      if (nextMap instanceof Promise) options.onMapWait?.(false);
+      await renderSharePoster(canvas, model, { ...options, captureMap: undefined, preview: true, progress, nativeFrame: map.frame,
         nativeFrameBlend: map.blend, timelineFrame: prepared.timeline.sample(progress) });
       options.onFrame?.(canvas);
       const context = canvas.getContext('2d'); if (!context) throw new Error('Canvas 2D is unavailable');
@@ -1575,7 +1574,7 @@ export async function createSharePosterVideo(photos: readonly Photo[], spec: Sha
   // Rendering fixes the backing dimensions before captureStream is created.
   try {
     const map = await prepared.frameAt(0);
-    await renderSharePoster(canvas, model, { ...options, progress: 0, nativeFrame: map.frame,
+    await renderSharePoster(canvas, model, { ...options, captureMap: undefined, progress: 0, nativeFrame: map.frame,
       nativeFrameBlend: map.blend, timelineFrame: prepared.timeline.sample(0) }); aborted(options.signal);
     options.onFrame?.(canvas);
   }
@@ -1631,16 +1630,20 @@ export async function createSharePosterVideo(photos: readonly Photo[], spec: Sha
       const progress = index / (frames - 1);
       const nextMap = prepared.frameAt(progress);
       const pausedAt = nextMap instanceof Promise ? now() : undefined;
-      if (pausedAt !== undefined) recorder.pause();
+      if (pausedAt !== undefined) {
+        recorder.pause();
+        options.onMapWait?.(true);
+      }
       const map = await nextMap;
       aborted(options.signal);
       if (recordingError) throw recordingError;
-      await renderSharePoster(canvas, model, { ...options, progress, nativeFrame: map.frame,
+      await renderSharePoster(canvas, model, { ...options, captureMap: undefined, progress, nativeFrame: map.frame,
         nativeFrameBlend: map.blend, timelineFrame: prepared.timeline.sample(progress) });
       if (pausedAt !== undefined) {
         aborted(options.signal);
         recorder.resume();
         nextFrameAt += now() - pausedAt;
+        options.onMapWait?.(false);
       }
       options.onFrame?.(canvas);
       track.requestFrame(); options.onProgress?.(index + 1, frames);

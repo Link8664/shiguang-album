@@ -59,6 +59,7 @@ export type PhotoMapProps = {
     roadFollow?: boolean;
     cameraMotion?: boolean;
     cameraSpeed?: number;
+    waitForMap?: boolean;
     appearance: TrailAppearance;
   };
   scanLocations?: boolean;

@@ -6,7 +6,7 @@ import { DEFAULT_BUBBLE_STYLE, type BubbleStyle } from './bubbleSettings.ts';
 import { classifyPhotosAsync, createCityIndex, type CityRecord } from './geoAlbums';
 import TripConnections from './TripConnections.tsx';
 import RoadNetworkDialog from './RoadNetworkDialog.tsx';
-import { buildTripEdges, prepareTripEdges, resolveTripEdges, roadTilesForStops, type TripEdge, type RoadProfile } from './roadRoutes.ts';
+import { buildTripEdges, prepareTripEdges, resolveTripEdges, roadTileForCoordinate, routeDistanceMeters, type RoadStatus, type TripEdge, type RoadProfile } from './roadRoutes.ts';
 import { photoTrail } from './trail.ts';
 import {
   buildSharePosterModel, canExportSharePosterVideo, clearPosterPreviewImages, createSharePosterAnimation, createSharePosterVideo, exportSharePoster,
@@ -29,6 +29,7 @@ export type ShareSource = {
   initialBounds?: PosterViewport;
   pending?: boolean;
   tripEdges?: readonly TripEdge[];
+  roadProfile?: RoadProfile;
 };
 
 const TEMPLATES: ReadonlyArray<{ id: SharePosterTemplate; name: string; tone: string }> = [
@@ -130,20 +131,22 @@ function photoLineTripEdges(base: readonly TripEdge[], cached: readonly TripEdge
   });
 }
 
-export default function ShareComposer({ source, path, onlineMap = false, bubbleStyle = DEFAULT_BUBBLE_STYLE, showTrailPhoto = true, onClose }: {
-  source: ShareSource; path: string; onlineMap?: boolean; bubbleStyle?: BubbleStyle; showTrailPhoto?: boolean;
+export default function ShareComposer({ source, path, onlineMap = false, bubbleStyle = DEFAULT_BUBBLE_STYLE, onClose }: {
+  source: ShareSource; path: string; onlineMap?: boolean; bubbleStyle?: BubbleStyle;
   onClose: () => void;
 }) {
+  const native = Boolean(window.AlbumExport);
+  const videoSupported = useMemo(canExportSharePosterVideo, []);
   const [template, setTemplate] = useState<SharePosterTemplate>(source.kind === 'year' || source.kind === 'memory' ? 'journal' : 'atlas');
   const [title, setTitle] = useState(source.title);
   const [subtitle, setSubtitle] = useState('');
   const [keywords, setKeywords] = useState<string[]>(() => photoTag(source));
   const [customKeyword, setCustomKeyword] = useState('');
-  const [includePhotos, setIncludePhotos] = useState(true);
+  const [includePhotos, setIncludePhotos] = useState(false);
   const [selectedPhotoIds, setSelectedPhotoIds] = useState<string[]>([]);
   const [photoPage, setPhotoPage] = useState(0);
   const [photoDisplay, setPhotoDisplay] = useState<'selected' | 'follow'>('selected');
-  const [showPhotoBubble, setShowPhotoBubble] = useState(showTrailPhoto);
+  const [showPhotoBubble, setShowPhotoBubble] = useState(true);
   const [posterBubbleStyle, setPosterBubbleStyle] = useState(bubbleStyle);
   const routeStops = useMemo(() => photoTrail(source.photos), [source.photos]);
   const approximateTripEdges = useMemo(() => buildTripEdges(routeStops), [routeStops]);
@@ -151,9 +154,10 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
   const photoTripEdges = useMemo(() => photoLineTripEdges(classifiedEdges ?? approximateTripEdges, source.tripEdges),
     [classifiedEdges, approximateTripEdges, source.tripEdges]);
   const [tripEdges, setTripEdges] = useState<TripEdge[]>(photoTripEdges);
-  const [routeGeometry, setRouteGeometry] = useState<'photo' | 'road'>('photo');
-  const [roadProfile, setRoadProfile] = useState<RoadProfile>('car');
-  const [routeStatus, setRouteStatus] = useState<'approximate' | 'checking' | 'resolving' | 'resolved' | 'unavailable'>('approximate');
+  const [routeGeometry, setRouteGeometry] = useState<'photo' | 'road'>(native ? 'road' : 'photo');
+  const [roadProfile, setRoadProfile] = useState<RoadProfile>(source.roadProfile ?? 'car');
+  const [routeStatus, setRouteStatus] = useState<'approximate' | 'checking' | 'resolving' | 'resolved'>('approximate');
+  const [missingRoadTile, setMissingRoadTile] = useState<string>();
   const [routeProgress, setRouteProgress] = useState<{ done: number; total: number }>();
   const [routeDetailsOpen, setRouteDetailsOpen] = useState(false);
   const [roadDialogOpen, setRoadDialogOpen] = useState(false);
@@ -161,10 +165,11 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
   const [completedRoadQuery, setCompletedRoadQuery] = useState<object | null>(null);
   const routeResolution = useRef<AbortController | null>(null);
   const [includeRoute, setIncludeRoute] = useState(true);
-  const [mapLayerMode, setMapLayerMode] = useState<SharePosterMapLayer>('route');
+  const [mapLayerMode, setMapLayerMode] = useState<SharePosterMapLayer>('both');
   const [showTrailLine, setShowTrailLine] = useState(true);
   const [cameraMode, setCameraMode] = useState<PosterCameraMode>('follow');
-  const [initialView, setInitialView] = useState<PosterInitialView>('overview');
+  const [initialView, setInitialView] = useState<PosterInitialView>('start');
+  const [waitForMap, setWaitForMap] = useState(true);
   const [mapCenter, setMapCenter] = useState<PosterCenter>();
   const [mapZoomScale, setMapZoomScale] = useState(1);
   const [mapSource, setMapSource] = useState<'amap' | 'offline'>(onlineMap ? 'amap' : 'offline');
@@ -173,7 +178,7 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
   const [cities, setCities] = useState<CitySummary[]>([]);
   const [citiesResolved, setCitiesResolved] = useState(false);
   const [cityLoading, setCityLoading] = useState(false);
-  const [format, setFormat] = useState<OutputFormat>('png');
+  const [requestedFormat, setFormat] = useState<OutputFormat>(() => videoSupported ? 'video' : 'png');
   const [videoQuality, setVideoQuality] = useState<VideoQuality>('high');
   const [playbackDuration, setPlaybackDuration] = useState<PlaybackDuration>(14);
   const [renderedModel, setRenderedModel] = useState<SharePosterModel | null>(null);
@@ -204,12 +209,10 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
   const transferTimer = useRef<number | undefined>(undefined);
   const resultRef = useRef<Exported | undefined>(undefined);
   const closed = useRef(false);
-  const native = Boolean(window.AlbumExport);
   const roadEnabled = native && routeGeometry === 'road' && includeRoute && precise
     && mapLayerMode !== 'heat' && showTrailLine && routeStops.length > 1;
   const roadQuery = useMemo(() => roadEnabled ? {} : null,
     [roadEnabled, path, roadProfile, roadRevision, photoTripEdges, routeStops]);
-  const videoSupported = useMemo(canExportSharePosterVideo, []);
   const cityDataAvailable = source.citySummary || cities;
   const handleRoadChanged = useCallback(() => setRoadRevision(value => value + 1), []);
   const handleTripEmoji = useCallback((key: string, emoji: string) => {
@@ -228,6 +231,7 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
   }, [photoTripEdges]);
 
   useEffect(() => {
+    setMissingRoadTile(undefined);
     if (!roadQuery) {
       setTripEdges(current => photoLineTripEdges(photoTripEdges, current));
       setRouteStatus('approximate'); setRouteProgress(undefined);
@@ -239,9 +243,16 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
     setRouteStatus('checking'); setRouteProgress(undefined);
     void fetch(path + 'road-status', { cache: 'no-store', signal: controller.signal }).then(async response => {
       if (!response.ok) throw new Error('road status unavailable');
-      const status = await response.json() as { tiles?: readonly { name?: string }[]; revision?: string };
-      const installed = new Set((status.tiles ?? []).map(tile => tile.name).filter((name): name is string => Boolean(name)));
-      if (!installed.size || !roadTilesForStops(source.photos, 2592).some(tile => installed.has(tile.name))) { setRouteStatus('unavailable'); return; }
+      const status = await response.json() as RoadStatus;
+      controller.signal.throwIfAborted();
+      const installed = new Set((status.tiles ?? []).map(tile => tile.name));
+      const localTiles = photoTripEdges.filter(edge => edge.kind === 'local' && routeDistanceMeters(edge.points) >= 50)
+        .map(edge => [roadTileForCoordinate(edge.points[0]), roadTileForCoordinate(edge.points.at(-1)!)]);
+      if (status.available !== false) setMissingRoadTile(localTiles.flat().find(name => !installed.has(name)));
+      if (status.available === false || !localTiles.some(tiles => tiles.every(name => installed.has(name)))) {
+        setRouteStatus('approximate');
+        return;
+      }
       setRouteStatus('resolving');
       const resolved = await resolveTripEdges(path, routeStops, {
         profile: roadProfile, signal: controller.signal, timeoutMs: 27_000,
@@ -260,7 +271,7 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
       if (!controller.signal.aborted) setCompletedRoadQuery(roadQuery);
     });
     return () => { controller.abort(); if (routeResolution.current === controller) routeResolution.current = null; };
-  }, [source.photos, photoTripEdges, roadQuery, path, roadProfile, routeStops]);
+  }, [photoTripEdges, roadQuery, path, roadProfile, routeStops]);
 
   useEffect(() => {
     if (!includeCityNames || !includeRoute || source.citySummary || citiesResolved) { setCityLoading(false); return; }
@@ -295,6 +306,7 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
   const matchingRoads = roadQuery !== null && roadQuery !== completedRoadQuery;
   const ready = renderedModel === model && renderedNativeMap === useNativeMap && !previewPending && !previewError && !matchingRoads;
   const motionAvailable = (includeRoute && model.points.length > 1) || (includePhotos && model.coverPhotos.length > 1);
+  const format = motionAvailable ? requestedFormat : 'png';
   const previewMapLayout = posterMapLayout(model);
   const zoomLimit = previewMapLayout ? posterZoomLimit(model.points, previewMapLayout.width, previewMapLayout.height, {
     initialView, initialBounds: precise ? source.initialBounds : undefined, center: precise ? mapCenter : undefined, precise,
@@ -339,7 +351,9 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
       },
     } : undefined;
     // Keep the last complete map visible during a drag while consolidating rapid changes.
-    const render = () => void renderSharePoster(rendered, model, { signal: controller.signal, preview: true, captureMap }).then(() => {
+    const render = () => void renderSharePoster(rendered, model, {
+      signal: controller.signal, preview: true, captureMap, progress: format === 'png' ? undefined : 0,
+    }).then(() => {
       if (controller.signal.aborted) return;
       element.width = rendered.width; element.height = rendered.height;
       element.getContext('2d')?.drawImage(rendered, 0, 0);
@@ -354,11 +368,7 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
     });
     const timer = window.setTimeout(render, useNativeMap ? 100 : 0);
     return () => { window.clearTimeout(timer); controller.abort(); releaseSharePoster(model); };
-  }, [model, path, useNativeMap, previewRetry]);
-
-  useEffect(() => {
-    if (!motionAvailable && format !== 'png') setFormat('png');
-  }, [motionAvailable, format]);
+  }, [model, path, useNativeMap, previewRetry, format]);
 
   useEffect(() => {
     closed.current = false;
@@ -433,6 +443,7 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
     let loadingMap = Boolean(captureMap);
     let captureFailed = false;
     let showingMotion = false;
+    let mapStatus = { done: 0, total: 0 };
     setMapProgress(captureMap ? { done: 0, total: 0 } : undefined);
     try {
       const frozenSpec = spec;
@@ -450,7 +461,7 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
               throw reason;
             }
           },
-        }, durationSeconds: posterDuration,
+        }, durationSeconds: posterDuration, waitForMap,
         canvasFactory: () => motionCanvas.current ?? document.createElement('canvas'),
         onFrame: () => {
           if (showingMotion || controller.signal.aborted) return;
@@ -458,7 +469,13 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
           setMotionPreview(true);
         },
         onMapProgress: (done: number, total: number) => {
-          if (!showingMotion && !controller.signal.aborted) setMapProgress({ done, total });
+          mapStatus = { done, total };
+          if (loadingMap && !controller.signal.aborted) setMapProgress(mapStatus);
+        },
+        onMapWait: (waiting: boolean) => {
+          if (controller.signal.aborted) return;
+          loadingMap = waiting;
+          setMapProgress(waiting ? mapStatus : undefined);
         },
         onProgress: (done: number, total: number) => {
           if (loadingMap) { loadingMap = false; setMapProgress(undefined); }
@@ -622,6 +639,10 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
             <button type="button" role="radio" aria-checked={initialView === 'start'} disabled={progress !== undefined} onClick={() => { setInitialView('start'); setMapCenter(undefined); setMapZoomScale(1); }}>从首张开始</button>
             {source.initialBounds && precise && <button type="button" role="radio" aria-checked={initialView === 'current'} disabled={progress !== undefined} onClick={() => { setInitialView('current'); setMapCenter(undefined); setMapZoomScale(1); }}>当前地图</button>}
           </div>
+          {useNativeMap && cameraMode === 'follow' && format !== 'png' && <div className="share-map-wait">
+            <label><span>底图就绪再移动</span><input type="checkbox" checked={waitForMap} onChange={event => setWaitForMap(event.target.checked)} disabled={progress !== undefined}/></label>
+            <small>{waitForMap ? '每段底图准备好后再推进轨迹，等待时间不计入成片。' : '加载时保留上一张完整底图，轨迹继续播放。'}</small>
+          </div>}
           <div className="share-camera-zoom">
             <button className="share-zoom-step" type="button" aria-label="缩小地图" disabled={progress !== undefined || mapZoomScale <= POSTER_MIN_ZOOM} onClick={() => setZoom(mapZoomScale / Math.SQRT2)}><Minus size={16}/></button>
             <input type="range" min={Math.log2(POSTER_MIN_ZOOM)} max={Math.log2(zoomLimit)} step="any" value={Math.log2(Math.min(zoomLimit, mapZoomScale))} aria-label="地图缩放倍率"
@@ -711,7 +732,7 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
                 <button type="button" role="radio" aria-checked={routeGeometry === 'photo'} disabled={progress !== undefined} onClick={() => setRouteGeometry('photo')}>照片连线</button>
                 <button type="button" role="radio" aria-checked={routeGeometry === 'road'} disabled={progress !== undefined || !precise || !native || mapLayerMode === 'heat' || !showTrailLine} onClick={() => setRouteGeometry('road')}>沿道路（BRouter）</button>
               </div>
-              <small>{routeGeometry === 'photo' ? '默认按照片位置直连，跨城保留弧线和交通标记。' : '仅使用已下载的离线路网，不会自动下载。'}</small>
+              <small>{routeGeometry === 'photo' ? '按照片位置连线，跨城保留弧线和交通标记。' : '使用已下载的离线路网匹配道路。'}</small>
               {routeGeometry === 'road' && <div className="share-map-layer-choices" role="radiogroup" aria-label="道路类型">
                 <button type="button" role="radio" aria-checked={roadProfile === 'car'} onClick={() => setRoadProfile('car')} disabled={progress !== undefined}>驾车</button>
                 <button type="button" role="radio" aria-checked={roadProfile === 'foot'} onClick={() => setRoadProfile('foot')} disabled={progress !== undefined}>步行</button>
@@ -728,17 +749,18 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
             {tripEdges.length > 0 && <div className="share-route-card">
               <div className="share-route-card-head">
                 <button type="button" className="share-route-summary" aria-expanded={routeDetailsOpen} onClick={() => setRouteDetailsOpen(value => !value)}>
-                  <span><strong>行程连接</strong><small>{routeStatus === 'resolved' ? `已匹配 ${tripEdges.filter(edge => edge.kind === 'road').length} 段道路` : routeStatus === 'checking' ? '正在检查离线路网…' : routeStatus === 'resolving' ? `正在匹配路网${routeProgress ? ` · ${routeProgress.done}/${routeProgress.total}` : '…'}` : routeStatus === 'unavailable' ? '所需路网暂不可用，使用照片连线' : '当前使用照片连线'}</small></span>
+                  <span><strong>行程连接</strong><small>{routeStatus === 'resolved' ? `已匹配 ${tripEdges.filter(edge => edge.kind === 'road').length} 段道路` : routeStatus === 'checking' ? '正在检查离线路网…' : routeStatus === 'resolving' ? `正在匹配路网${routeProgress ? ` · ${routeProgress.done}/${routeProgress.total}` : '…'}` : '当前使用照片连线'}</small></span>
                   <ChevronDown size={17}/>
                 </button>
                 {matchingRoads ? <button type="button" onClick={() => { routeResolution.current?.abort(); setRouteGeometry('photo'); }}>取消</button>
                   : routeGeometry === 'road' && <button type="button" onClick={() => setRoadRevision(value => value + 1)} disabled={progress !== undefined}>重新匹配</button>}
-                <button type="button" disabled={progress !== undefined} onClick={() => setRoadDialogOpen(true)}>离线路网</button>
+                {native && <button type="button" disabled={progress !== undefined} onClick={() => setRoadDialogOpen(true)}>{missingRoadTile && !matchingRoads ? '下载离线路网' : '离线路网'}</button>}
               </div>
+              {missingRoadTile && !matchingRoads && <p className="share-road-download-hint" role="status">部分路段缺少离线路网，下载对应区域后即可尝试沿道路匹配。</p>}
               {routeDetailsOpen && <TripConnections edges={tripEdges} pageSize={6} onEmojiChange={handleTripEmoji}/>} 
             </div>}
           </>}
-          <p>关闭地图后不导出位置与城市信息；关闭照片后不导出照片画面。作品在本机生成，分享前可查看最终内容。</p>
+          <p>精选照片控制海报中的照片栏，播放照片气泡控制地图上的照片。作品在本机生成，分享前可查看最终内容。</p>
         </section>
         <section className="share-editor-section">
           <h2>导出格式</h2>
@@ -774,6 +796,7 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
           <a className="share-primary" href={native ? path + 'authorize-export/share' : '#'} aria-disabled={Boolean(sending)} onClick={event => send('share', event)}><Share2 size={19}/>{sending === 'share' ? '正在分享…' : '分享'}</a>
         </div>}
     </footer>
-    {roadDialogOpen && <RoadNetworkDialog path={path} photos={source.photos} onClose={() => setRoadDialogOpen(false)} onChanged={handleRoadChanged}/>} 
+    {roadDialogOpen && <RoadNetworkDialog path={path} photos={source.photos} preferredDownload={missingRoadTile}
+      onClose={() => setRoadDialogOpen(false)} onChanged={handleRoadChanged}/>}
   </section>;
 }
