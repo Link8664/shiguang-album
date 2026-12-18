@@ -6,6 +6,7 @@ import { heatBucketsForView, prepareHeatPoints } from './heatBuckets';
 import type { Viewport } from './viewport';
 import { command, newMapInstance } from './mapCommand';
 import { MAX_TRAIL_CHUNK_SIZE, trailChunk } from './trailTransport';
+import { mapTextVerticalUnits } from './mapText.ts';
 import type { PlaceResult } from './PlaceSearch';
 import CoordinateProgress, { type PhotoProgress } from './CoordinateProgress';
 
@@ -70,6 +71,7 @@ export default function NativePhotoMap({ path, photos, contextPhotos, selection,
   const latestDetail = useRef<Viewport | null>(null);
   const [converting, setConverting] = useState(false);
   const heatSequence = useRef(0);
+  const lastTrailContext = useRef<string | undefined>(undefined);
   const routeRef = useRef<NonNullable<PhotoMapProps['trail']> | undefined>(trail);
   routeRef.current = trail;
   const delivery = useRef({ route: 0, loaded: 0, running: false, requested: false, epoch: 0, retries: 0, lastProgress: 0 });
@@ -296,22 +298,31 @@ export default function NativePhotoMap({ path, photos, contextPhotos, selection,
   }, [path, instance, ready, covered, bubbleStyle]);
 
   useEffect(() => {
-    if (!ready || covered) return;
-    command(path, instance, { type: 'trail-context', context: trailContext
+    if (!ready || covered) { lastTrailContext.current = undefined; return; }
+    const context = trailContext
       ? {
-        holiday: trailContext.holiday && clipped(trailContext.holiday, 44),
-        weatherStyle: trailContext.weatherStyle,
+        language: trailContext.language,
+        readouts: trailContext.readouts.map(({ lines, ...layout }) => ({ ...layout,
+          lines: lines.map(line => {
+            const text = clipped(line, 56);
+            return layout.vertical ? mapTextVerticalUnits(text) : text;
+          }),
+        })),
         weatherOpacity: trailContext.weatherOpacity,
         effects: trailContext.effects,
         animate: trailContext.animate,
         weather: trailContext.weather && {
           kind: trailContext.weather.kind,
           thermal: trailContext.weather.thermal,
-          label: clipped(trailContext.weather.label, 28),
-          temperature: clipped(trailContext.weather.temperature, 12),
         },
       }
-      : null });
+      : null;
+    const identity = JSON.stringify([path, context]);
+    if (lastTrailContext.current === identity) return;
+    lastTrailContext.current = identity;
+    void command(path, instance, { type: 'trail-context', context }).done.then(success => {
+      if (!success && lastTrailContext.current === identity) lastTrailContext.current = undefined;
+    });
   }, [path, instance, ready, covered, trailContext]);
 
   useEffect(() => {

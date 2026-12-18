@@ -53,135 +53,6 @@
 .weather-reading svg { flex: none; }
 .weather-reading strong { font-weight: 650; font-variant-numeric: tabular-nums; }
 
-.weather-reading--glass {
-  gap: 8px;
-  min-height: 36px;
-  padding: 5px 11px;
-  border: 1px solid rgb(255 255 255 / 72%);
-  border-radius: 14px;
-  background: linear-gradient(155deg, rgb(250 254 253 / 88%), rgb(223 239 244 / 62%));
-  color: #153238;
-  box-shadow: 0 4px 15px rgb(13 35 47 / 16%), inset 0 1px rgb(255 255 255 / 44%);
-  -webkit-backdrop-filter: blur(14px) saturate(1.2);
-  backdrop-filter: blur(14px) saturate(1.2);
-}
-
-.weather-reading--glass strong { font-size: 17px; letter-spacing: -.35px; }
-
-:root[data-color-scheme='dark'] .weather-reading--glass {
-  background: linear-gradient(155deg, rgb(61 90 104 / 80%), rgb(25 48 62 / 67%));
-  border-color: rgb(190 225 237 / 35%);
-  color: #eef8fc;
-  box-shadow: 0 4px 15px rgb(5 15 22 / 27%), inset 0 1px rgb(220 245 253 / 12%);
-}
-
-.trail-map-conditions .weather-reading--glass {
-  opacity: calc(.45 + var(--weather-opacity, .45) * .55);
-}
-
-.weather-reading--overlay {
-  position: relative;
-  isolation: isolate;
-  display: grid;
-  grid-template-areas: 'temperature temperature' 'symbol condition';
-  grid-template-columns: 20px minmax(0, max-content);
-  justify-content: start;
-  column-gap: 6px;
-  row-gap: 4px;
-  color: #163c49;
-  --weather-figure-light: #244d60;
-  --weather-figure-dark: #122936;
-}
-
-:root[data-color-scheme='dark'] .weather-reading--overlay {
-  color: #ecf7ff;
-  --weather-figure-light: #a5c6df;
-  --weather-figure-dark: #f0f8ff;
-}
-
-.weather-reading--overlay::before {
-  content: '';
-  position: absolute;
-  z-index: -1;
-  inset: -28px -58px -36px -28px;
-  background: radial-gradient(ellipse at 33% 45%, rgb(252 253 252 / 60%), transparent 72%);
-  opacity: var(--weather-opacity, .45);
-}
-
-:root[data-color-scheme='dark'] .weather-reading--overlay::before {
-  background: radial-gradient(ellipse at 33% 45%, rgb(4 21 38 / 78%), transparent 72%);
-}
-
-.weather-reading--overlay strong {
-  grid-area: temperature;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-size: clamp(38px, 15vw, 66px);
-  font-weight: 300;
-  line-height: .95;
-  letter-spacing: -.062em;
-  background: linear-gradient(165deg, var(--weather-figure-light), var(--weather-figure-dark) 78%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  opacity: clamp(.25, calc(var(--weather-opacity, .45) + .15), .92);
-}
-
-.weather-reading--overlay svg { grid-area: symbol; }
-.weather-reading--overlay > span {
-  grid-area: condition;
-  font-size: 15px;
-}
-.weather-reading--overlay svg,
-.weather-reading--overlay > span { opacity: clamp(.40, calc(var(--weather-opacity, .45) + .23), .96); }
-
-.trail-map-conditions {
-  display: grid;
-  justify-items: center;
-  gap: 8px;
-  position: absolute;
-  z-index: 640;
-  top: 10px;
-  left: 50%;
-  width: max-content;
-  max-width: calc(100% - 28px);
-  transform: translateX(-50%);
-  pointer-events: none;
-}
-
-.trail-map-conditions--overlay {
-  left: 21px;
-  justify-items: start;
-  max-width: calc(100% - 44px);
-  transform: none;
-  gap: 10px;
-}
-
-.trail-map-conditions--overlay .trail-map-holiday { font-size: 19px; }
-
-.trail-map-holiday {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font: 640 clamp(17px, 5vw, 24px)/1.25 var(--app-display-font, "Noto Serif SC", "Songti SC", serif);
-  letter-spacing: .12em;
-  color: rgb(29 57 54 / 82%);
-  text-shadow: 0 1px 7px rgb(255 255 255 / 70%);
-  animation: trail-holiday-in .28s ease-out both;
-}
-
-:root[data-color-scheme='dark'] .trail-map-holiday {
-  color: rgb(241 246 235 / 83%);
-  text-shadow: 0 1px 8px rgb(5 23 30 / 70%);
-}
-
-@keyframes trail-holiday-in {
-  from { opacity: 0; transform: translateY(3px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-
 .trail-weather-effect {
   position: absolute;
   z-index: 610;
@@ -502,7 +373,6 @@
     top: 82px;
   }
 
-  .trail-map-conditions { top: 7px; max-width: calc(100% - 32px); }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -511,6 +381,5 @@
   }
   .trail-weather-effect *,
   .trail-weather-effect::before,
-  .trail-weather-effect::after,
-  .trail-map-holiday { animation: none !important; }
+  .trail-weather-effect::after { animation: none !important; }
 }

@@ -8,13 +8,13 @@ RES_DIR="$ANDROID_DIR/res"
 SOURCE_DIR="$ANDROID_DIR/src"
 WEB_DIR="$ANDROID_DIR/build/web"
 OUTPUT_DIR="$ANDROID_DIR/build"
-APK_NAME="Shiguang-1.0.22.apk"
+APK_NAME="Shiguang-1.0.23.apk"
 if [[ -n "${SHIGUANG_AMAP_ANDROID_KEY:-}" ]]; then
   if [[ ! "$SHIGUANG_AMAP_ANDROID_KEY" =~ ^[0-9a-fA-F]{32}$ ]]; then
     echo "错误：高德 Android Key 必须为 32 位。" >&2
     exit 1
   fi
-  APK_NAME="Shiguang-1.0.22-personal.apk"
+  APK_NAME="Shiguang-1.0.23-personal.apk"
 fi
 OUTPUT_APK="$OUTPUT_DIR/$APK_NAME"
 AMAP_ABI="${SHIGUANG_ANDROID_ABI:-all}"
@@ -81,7 +81,8 @@ if [[ ! -f "$MANIFEST" ]]; then
   echo "错误：缺少 AndroidManifest.xml：$MANIFEST" >&2
   exit 1
 fi
-required_web_files=(index.html world-countries.geojson poster-water.geojson demo-photos/fuji-lake.webp trail-baby.gif)
+required_web_files=(index.html world-countries.geojson poster-water.geojson demo-photos/fuji-lake.webp trail-baby.gif
+  assets/festival-serif.otf assets/festival-serif-hant.otf assets/festival-serif.LICENSE.txt)
 for required_web_file in "${required_web_files[@]}"; do
   if [[ ! -f "$WEB_DIR/$required_web_file" ]]; then
     echo "错误：Web 构建缺少 $required_web_file" >&2
@@ -126,8 +127,8 @@ mkdir -p "$CLASSES_DIR" "$DEX_DIR" "$AMAP_FILES"
   -A "$WEB_DIR" \
   --min-sdk-version 29 \
   --target-sdk-version 36 \
-  --version-code 23 \
-  --version-name 1.0.22 \
+  --version-code 24 \
+  --version-name 1.0.23 \
   "$COMPILED_RES"
 
 java_sources=()

@@ -44,11 +44,6 @@
   font-family: var(--app-display-font); font-size: 13px;
 }
 .cache-weather-notice { padding: 6px 0 0; color: var(--app-muted); font-size: 12px; line-height: 1.45; }
-.album-map-view .map-region .trail-map-conditions { top: 62px; }
-.album-map-view .map-region.has-anniversary .trail-map-conditions { top: 108px; }
-.weather-opacity-setting { gap: 9px; }
-.weather-opacity-setting input[type='range'] { flex: 1; min-width: 60px; accent-color: var(--app-accent); }
-.weather-opacity-setting output { min-width: 3ch; color: var(--app-muted); text-align: right; font-variant-numeric: tabular-nums; }
 
 .album-bottom-sheet {
   position: fixed; inset: auto 0 0; margin: 0 auto; padding: 0; border: 0;
@@ -96,13 +91,3 @@
 .festival-picker-grid input { flex: none; width: 16px; height: 16px; accent-color: var(--app-accent); }
 .festival-picker-grid span { overflow-wrap: anywhere; }
 @media (prefers-reduced-motion: reduce) { .context-switch::after { transition: none; } }
-@font-face {
-  font-family: "Shiguang Festival Serif";
-  src: url("../assets/festival-serif.otf") format("opentype");
-  font-weight: 700;
-  font-display: swap;
-}
-.album-map-view .trail-map-holiday {
-  font-family: "Shiguang Festival Serif", var(--app-display-font);
-  font-weight: 700;
-}

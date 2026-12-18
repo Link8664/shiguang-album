@@ -1,3 +1,5 @@
+import type { MapTextLanguage, MapTextReadout } from './mapText.ts';
+
 export type TrailMilestone = {
   step: number;
   date: string;
@@ -5,8 +7,6 @@ export type TrailMilestone = {
 };
 
 export type TrailWeatherKind = 'sun' | 'cloud' | 'rain' | 'snow' | 'fog' | 'storm' | 'none';
-export type MapWeatherStyle = 'overlay' | 'glass';
-
 export type TrailWeather = {
   label: string;
   temperature: string;
@@ -15,9 +15,9 @@ export type TrailWeather = {
 };
 
 export type TrailMapContext = {
-  holiday?: string;
   weather?: TrailWeather;
-  weatherStyle: MapWeatherStyle;
+  readouts: readonly MapTextReadout[];
+  language: MapTextLanguage;
   weatherOpacity: number;
   effects: boolean;
   animate: boolean;

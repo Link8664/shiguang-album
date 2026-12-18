@@ -1,0 +1,97 @@
+import { useMemo, useState } from 'react';
+import AlbumBottomSheet from './AlbumBottomSheet.tsx';
+import MapTextReadouts from './MapTextReadouts.tsx';
+import {
+  dateForDevice, defaultMapTextLayout, defaultMapTextSize, mapTextLanguage, mapTextReadouts, MAP_TEXT_LAYERS, MAP_TEXT_MAX_SIZE,
+  MAP_TEXT_MIN_SIZE, MAP_TEXT_STYLES, type MapTextLayer, type MapTextLayout, type MapTextPreferences, type MapTextStyle,
+} from './mapText.ts';
+import type { TrailWeather } from './TrailMapContext.ts';
+import { calendarText } from './photoContext.ts';
+
+const layerNames = { weather: '天气', holiday: '节日', date: '日期' };
+const styleNames = { overlay: '浮光大字', glass: '磨砂卡片', plain: '极简文字', stamp: '印章边框' };
+const dateFieldNames = { gregorian: '公历年月日', weekday: '星期', lunar: '农历' };
+const sampleWeather: TrailWeather = { label: '多云', temperature: '21℃', kind: 'cloud', thermal: 'normal' };
+
+export default function MapTextSettings({ value, onChange, onClose, weatherOpacity, onWeatherOpacityChange }: {
+  value: MapTextPreferences;
+  onChange: (value: MapTextPreferences) => void;
+  onClose: () => void;
+  weatherOpacity: number;
+  onWeatherOpacityChange: (value: number) => void;
+}) {
+  const [layer, setLayer] = useState<MapTextLayer>('weather');
+  const layout = value.layouts[layer];
+  const updateLayout = (changes: Partial<MapTextLayout>) => onChange({ ...value,
+    layouts: { ...value.layouts, [layer]: { ...layout, ...changes } },
+  });
+  const chooseStyle = (style: MapTextStyle) => updateLayout({ style,
+    size: layout.size === defaultMapTextSize(layer, layout.style) ? defaultMapTextSize(layer, style) : layout.size,
+  });
+  const previewDay = value.dateSource === 'today' ? dateForDevice() : '2026-10-01';
+  const previewDate = useMemo(() => calendarText(previewDay), [previewDay]);
+  const preview = mapTextReadouts({ ...value, dateEnabled: true }, {
+    weather: sampleWeather, holiday: mapTextLanguage('国庆节', value.language),
+    date: previewDate,
+  });
+  const position = (key: 'x' | 'y', name: string) => <label className="map-text-slider">
+    <span>{name}</span><input type="range" min={0} max={100} value={layout[key]}
+      aria-valuetext={`${layout[key]}%`} onChange={event => updateLayout({ [key]: event.target.valueAsNumber })}/>
+    <output>{layout[key]}%</output>
+  </label>;
+
+  return <AlbumBottomSheet title="地图文字样式" onClose={onClose}>
+    <div className="map-text-settings">
+      <div className="map-text-choices map-text-layer-choices" role="group" aria-label="地图文字类别">
+        {MAP_TEXT_LAYERS.map(item => <button key={item} type="button" aria-pressed={item === layer}
+          onClick={() => setLayer(item)}>{layerNames[item]}</button>)}
+      </div>
+      <div className="map-text-preview" aria-label="样式预览" lang={value.language}>
+        <MapTextReadouts readouts={preview} weatherKind={sampleWeather.kind} weatherOpacity={weatherOpacity / 100}
+          editing={layer} onPositionChange={updateLayout}/>
+      </div>
+      <div className="map-text-preview-actions"><span>拖动选中的文字调整位置</span>
+        <button type="button" onClick={() => updateLayout(defaultMapTextLayout(layer))}>重置当前样式</button>
+      </div>
+      <div className="map-text-choices map-text-style-choices" role="group" aria-label={`${layerNames[layer]}样式`}>
+        {MAP_TEXT_STYLES.map(style => <button key={style} type="button" aria-pressed={layout.style === style}
+          onClick={() => chooseStyle(style)}>{styleNames[style]}</button>)}
+      </div>
+      <div className="map-text-setting-pair">
+        <div className="map-text-choices" role="group" aria-label="文字排版">
+          <button type="button" aria-pressed={!layout.vertical} onClick={() => updateLayout({ vertical: false })}>横排</button>
+          <button type="button" aria-pressed={layout.vertical} onClick={() => updateLayout({ vertical: true })}>竖排</button>
+        </div>
+        <div className="map-text-choices" role="group" aria-label="文字语言">
+          <button type="button" aria-pressed={value.language === 'zh-Hans'} onClick={() => onChange({ ...value, language: 'zh-Hans' })}>简体</button>
+          <button type="button" lang="zh-Hant" aria-pressed={value.language === 'zh-Hant'} onClick={() => onChange({ ...value, language: 'zh-Hant' })}>繁體</button>
+        </div>
+      </div>
+      <label className="map-text-slider"><span>字号</span>
+        <input type="range" min={MAP_TEXT_MIN_SIZE} max={MAP_TEXT_MAX_SIZE} value={layout.size}
+          onChange={event => updateLayout({ size: event.target.valueAsNumber })}/><output>{layout.size}</output>
+      </label>
+      {position('x', '水平位置')}
+      {position('y', '垂直位置')}
+      {layer === 'weather' && <label className="map-text-slider"><span>天气显示浓度</span>
+        <input type="range" min={20} max={80} step={5} value={weatherOpacity} aria-valuetext={`${weatherOpacity}%`}
+          onChange={event => onWeatherOpacityChange(event.target.valueAsNumber)}/><output>{weatherOpacity}%</output>
+      </label>}
+      {layer === 'date' && <div className="map-text-calendar-fields">
+        <label><input type="checkbox" checked={value.dateEnabled}
+          onChange={event => onChange({ ...value, dateEnabled: event.target.checked })}/>地图上显示日期</label>
+        <div className="map-text-choices map-text-date-source" role="group" aria-label="日期来源">
+          <button type="button" aria-pressed={value.dateSource === 'photo'} onClick={() => onChange({ ...value, dateSource: 'photo' })}>跟随照片</button>
+          <button type="button" aria-pressed={value.dateSource === 'today'} onClick={() => onChange({ ...value, dateSource: 'today' })}>始终显示今天</button>
+        </div>
+        <div className="map-text-date-fields" role="group" aria-label="日期字段">
+          {(['gregorian', 'weekday', 'lunar'] as const).map(field => <label key={field}>
+            <input type="checkbox" checked={value.dateFields[field]} onChange={event => onChange({ ...value,
+              dateFields: { ...value.dateFields, [field]: event.target.checked },
+            })}/>{dateFieldNames[field]}
+          </label>)}
+        </div>
+      </div>}
+    </div>
+  </AlbumBottomSheet>;
+}

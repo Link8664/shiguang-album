@@ -27,6 +27,7 @@ import TrailSpeedPicker from './TrailSpeedPicker';
 import TrailProgress from './TrailProgress';
 import AlbumBottomSheet from './AlbumBottomSheet';
 import FestivalPicker from './FestivalPicker';
+import MapTextSettings from './MapTextSettings';
 import WeatherReading from './WeatherReading';
 import CacheDialog from './CacheDialog';
 import DiscoveryPage from './DiscoveryPage';
@@ -48,10 +49,11 @@ import TripConnections from './TripConnections';
 import { readPlaybackRouteMode, usePlaybackRoutes, type PlaybackRouteMode } from './usePlaybackRoutes';
 import { ROAD_MOVE_LIMITS, readRoadMoveLimit, roadMotionDuration } from './routeMotion';
 import { contextDay, photoCelebrations, celebrationLabel, trailCelebrations, weatherStatusLabel } from './weatherDisplay';
-import { FESTIVAL_SELECTION_KEY, readFestivalSelection } from './photoContext';
+import { calendarText, FESTIVAL_SELECTION_KEY, readFestivalSelection } from './photoContext';
 import { usePhotoWeather } from './usePhotoWeather';
 import { useBirthdayDates } from './useBirthdayDates';
-import type { MapWeatherStyle, TrailMapContext } from './TrailMapContext';
+import type { TrailMapContext } from './TrailMapContext';
+import { dateForDevice, MAP_TEXT_STORAGE_KEY, mapCelebrationLanguage, mapTextLanguage, mapTextReadouts, readMapTextPreferences } from './mapText';
 import ChoiceSelect, { closeChoiceSelect } from './ChoiceSelect';
 import '../../src/styles.css';
 import './mobile.css';
@@ -231,7 +233,9 @@ function App() {
   const [playbackOptionsOpen, setPlaybackOptionsOpen] = useState(false);
   const [contextEffects, setContextEffects] = useState(() => localStorage.getItem('shiguang-hide-context-effects') !== 'true');
   const [mapWeatherVisible, setMapWeatherVisible] = useState(() => localStorage.getItem('shiguang-hide-map-weather') !== 'true');
-  const [mapWeatherStyle, setMapWeatherStyle] = useState<MapWeatherStyle>(() => localStorage.getItem('shiguang-map-weather-style') === 'glass' ? 'glass' : 'overlay');
+  const [mapTextSettingsOpen, setMapTextSettingsOpen] = useState(false);
+  const [mapText, setMapText] = useState(() => readMapTextPreferences(localStorage.getItem(MAP_TEXT_STORAGE_KEY), localStorage.getItem('shiguang-map-weather-style')));
+  const [today, setToday] = useState(dateForDevice);
   const [mapWeatherOpacity, setMapWeatherOpacity] = useState(() => Math.max(20, Math.min(80,
     Number(localStorage.getItem('shiguang-map-weather-opacity')) || 45)));
   const [birthdayRefresh, setBirthdayRefresh] = useState(0);
@@ -339,6 +343,19 @@ function App() {
     document.addEventListener('visibilitychange', visibility);
     return () => document.removeEventListener('visibilitychange', visibility);
   }, []);
+  useEffect(() => { localStorage.setItem(MAP_TEXT_STORAGE_KEY, JSON.stringify(mapText)); }, [mapText]);
+  useEffect(() => {
+    if (!activePage) return;
+    let timer: number;
+    const update = () => {
+      const now = new Date();
+      setToday(dateForDevice(now));
+      const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+      timer = window.setTimeout(update, midnight.getTime() - now.getTime() + 100);
+    };
+    update();
+    return () => window.clearTimeout(timer);
+  }, [activePage]);
   useEffect(() => {
     if (mapActive) {
       setMapLog(entries => appendMapLog(entries, '启动高德地图 · 手机直连'));
@@ -981,7 +998,7 @@ function App() {
   const deliveryReady = Boolean(playback && trailFrameDelivered?.route === playback.id
     && trailFrameDelivered.step === playback.step && trailFrameDelivered.seek === playback.seek);
   useEffect(() => {
-    if (playback?.status !== 'playing' || roadMatching || choiceOpen || playbackOptionsOpen || seekDraft !== null || !activePage || startup || panel || discoveryOpen || albumPickerOpen || opened || searching || calendarOpen || iconPicker || speedPicker || cacheOpen || roadOpen || connectionsOpen || shareSource
+    if (playback?.status !== 'playing' || roadMatching || choiceOpen || playbackOptionsOpen || mapTextSettingsOpen || seekDraft !== null || !activePage || startup || panel || discoveryOpen || albumPickerOpen || opened || searching || calendarOpen || iconPicker || speedPicker || cacheOpen || roadOpen || connectionsOpen || shareSource
         || !deliveryReady || (online && !mapReady)) return;
     const advance = () => setPlayback(current => {
       if (!current || current.status !== 'playing') return current;
@@ -990,7 +1007,7 @@ function App() {
     });
     const timer = window.setTimeout(advance, intervalMs);
     return () => window.clearTimeout(timer);
-  }, [playback?.id, playback?.step, playback?.seek, playback?.status, roadMatching, choiceOpen, playbackOptionsOpen, seekDraft !== null, deliveryReady, activePage, startup, panel, discoveryOpen, albumPickerOpen, opened, searching, calendarOpen, iconPicker, speedPicker, cacheOpen, roadOpen, connectionsOpen, shareSource, online, mapReady, intervalMs]);
+  }, [playback?.id, playback?.step, playback?.seek, playback?.status, roadMatching, choiceOpen, playbackOptionsOpen, mapTextSettingsOpen, seekDraft !== null, deliveryReady, activePage, startup, panel, discoveryOpen, albumPickerOpen, opened, searching, calendarOpen, iconPicker, speedPicker, cacheOpen, roadOpen, connectionsOpen, shareSource, online, mapReady, intervalMs]);
 
   const activeStop = playback?.stops[playback.step];
   const mapContextPhoto = playback ? activeStop?.photo : mapped[0];
@@ -1032,14 +1049,19 @@ function App() {
   const festivalFilter = showFestivals && (festivalSelection ?? true);
   const milestones = useMemo(() => tripStops && (showFestivals || birthdayEnabled)
     ? trailCelebrations(tripStops, festivalFilter, birthdays) : [], [tripStops, showFestivals, festivalFilter, birthdayEnabled, birthdays]);
-  const mapCelebration = mapContextPhoto ? celebrationLabel(photoCelebrations(mapContextPhoto, festivalFilter, birthdays)
+  const localizedCelebrations = (photo: Photo) => photoCelebrations(photo, festivalFilter, birthdays)
+    .map(item => mapCelebrationLanguage(item, mapText.language));
+  const mapCelebration = mapContextPhoto ? celebrationLabel(localizedCelebrations(mapContextPhoto)
     .filter(item => !item.id.startsWith('holiday-break:'))) : undefined;
   const mapWeather = mapWeatherVisible ? photoWeather.stateFor(mapContextPhoto).display : undefined;
+  const mapDate = mapText.dateSource === 'today' || !mapContextPhoto ? today : contextDay(mapContextPhoto)?.date;
+  const mapCalendar = useMemo(() => mapText.dateEnabled && mapDate ? calendarText(mapDate) : undefined, [mapDate, mapText.dateEnabled]);
+  const mapReadouts = mapTextReadouts(mapText, { date: mapCalendar, holiday: mapCelebration, weather: mapWeather });
   const displayDay = displayStop ? contextDay(displayStop.photo)?.date : undefined;
   const localDay = displayDay && displayDay !== displayStop?.photo.takenAt.slice(0, 10) ? displayDay : undefined;
-  const displayCelebration = displayStop ? celebrationLabel(photoCelebrations(displayStop.photo, festivalFilter, birthdays)) : undefined;
+  const displayCelebration = displayStop ? celebrationLabel(localizedCelebrations(displayStop.photo)) : undefined;
   const displayWeather = photoWeather.stateFor(displayStop?.photo);
-  const previewCelebrations = preview ? photoCelebrations(preview, festivalFilter, birthdays) : [];
+  const previewCelebrations = preview ? localizedCelebrations(preview) : [];
   const previewWeather = photoWeather.stateFor(preview);
   const routeNotice = routeMode === 'photo' ? undefined : playbackRoutes.busy
     ? playbackRoutes.status === 'resolving' && playbackRoutes.progress
@@ -1074,11 +1096,11 @@ function App() {
     }
     return false;
   }, [playback?.status, playbackArea, playbackPhotos, heatRevision]);
-  const isMapCovered = startup || panel || discoveryOpen || albumPickerOpen || searching || calendarOpen || iconPicker || speedPicker || cacheOpen || roadOpen || connectionsOpen || choiceOpen || playbackOptionsOpen || Boolean(opened || shareSource);
-  const trailContext: TrailMapContext | undefined = seekDraft === null && (mapCelebration || mapWeather) ? {
-    holiday: mapCelebration,
+  const isMapCovered = startup || panel || discoveryOpen || albumPickerOpen || searching || calendarOpen || iconPicker || speedPicker || cacheOpen || roadOpen || connectionsOpen || choiceOpen || playbackOptionsOpen || mapTextSettingsOpen || Boolean(opened || shareSource);
+  const trailContext: TrailMapContext | undefined = seekDraft === null && (mapReadouts.length || mapWeather) ? {
+    readouts: mapReadouts,
+    language: mapText.language,
     weather: mapWeather,
-    weatherStyle: mapWeatherStyle,
     weatherOpacity: mapWeatherOpacity / 100,
     effects: contextEffects,
     animate: (!playback || playback.status === 'playing') && !roadMatching && !reducedMotion && activePage && !isMapCovered,
@@ -1279,6 +1301,7 @@ function App() {
       else if (speedPicker) setSpeedPicker(false);
       else if (iconPicker) setIconPicker(false);
       else if (festivalPicker) setFestivalPicker(false);
+      else if (mapTextSettingsOpen) setMapTextSettingsOpen(false);
       else if (playbackOptionsOpen) setPlaybackOptionsOpen(false);
       else if (opened) setOpened(undefined);
       else if (cacheOpen) { if (!cacheWorking) setCacheOpen(false); }
@@ -1301,7 +1324,7 @@ function App() {
     };
     return () => { delete window.albumBack; };
   });
-  usePageSwipe(Boolean(album) && !startup && !panel && !albumPickerOpen && !cacheOpen && !roadOpen && !connectionsOpen && !searching && !calendarOpen && !iconPicker && !speedPicker && !choiceOpen && !playbackOptionsOpen && !opened && !shareSource,
+  usePageSwipe(Boolean(album) && !startup && !panel && !albumPickerOpen && !cacheOpen && !roadOpen && !connectionsOpen && !searching && !calendarOpen && !iconPicker && !speedPicker && !choiceOpen && !playbackOptionsOpen && !mapTextSettingsOpen && !opened && !shareSource,
     discoveryOpen, openDiscovery, () => setDiscoveryOpen(false));
   const listItem = (item: Album) => {
     const cover = item.coverId ? path + 'thumb/' + item.coverId : newestDemo.find(p => p.albumId === item.id)?.thumbnail;
@@ -1356,7 +1379,7 @@ function App() {
     </header>
     {albumControls}
   </section>;
-  const settings = panel && <section className="chooser settings-page" aria-label="设置" inert={cacheOpen || roadOpen || iconPicker || festivalPicker}>
+  const settings = panel && <section className="chooser settings-page" aria-label="设置" inert={cacheOpen || roadOpen || iconPicker || festivalPicker || mapTextSettingsOpen}>
     <header><button className="icon-button settings-back" aria-label="返回" onClick={() => setPanel(false)}><ArrowLeft/></button><strong>设置</strong></header>
     <div className="settings-options"><SkinPicker value={skin} onChange={chooseSkin}/></div>
     {access && <div className="map-option">
@@ -1418,6 +1441,9 @@ function App() {
       </div>
     </div>
     <div className="settings-options context-settings">
+      <button className="native-setting-row settings-entry" type="button" onClick={() => setMapTextSettingsOpen(true)}>
+        <span>地图文字样式</span><ChevronRight size={18}/>
+      </button>
       <label className="native-setting-row"><span>节日标记</span><input type="checkbox" checked={showFestivals} onChange={event => {
         setShowFestivals(event.target.checked); localStorage.setItem('shiguang-hide-festivals', String(!event.target.checked));
       }}/></label>
@@ -1433,25 +1459,9 @@ function App() {
       <label className="native-setting-row"><span>地图天气</span><input type="checkbox" checked={mapWeatherVisible} onChange={event => {
         setMapWeatherVisible(event.target.checked); localStorage.setItem('shiguang-hide-map-weather', String(!event.target.checked));
       }}/></label>
-      {mapWeatherVisible && <>
-      <div className="native-setting-row"><span>天气样式</span>
-        <ChoiceSelect label="天气样式" value={mapWeatherStyle} options={[{value:'overlay',label:'地图大字'}, {value:'glass',label:'磨砂卡片'}]}
-          onOpenChange={setChoiceOpen} onChange={value => {
-            const style = value === 'glass' ? 'glass' : 'overlay';
-            setMapWeatherStyle(style); localStorage.setItem('shiguang-map-weather-style', style);
-          }}/>
-      </div>
-      <label className="native-setting-row weather-opacity-setting">
-        <span>天气显示浓度</span><input type="range" min={20} max={80} step={5} value={mapWeatherOpacity}
-          aria-valuetext={mapWeatherOpacity + '%'} onChange={event => {
-            const opacity = event.target.valueAsNumber;
-            setMapWeatherOpacity(opacity); localStorage.setItem('shiguang-map-weather-opacity', String(opacity));
-          }}/><output>{mapWeatherOpacity}%</output>
-      </label>
-      <label className="native-setting-row"><span>天气动态效果</span><input type="checkbox" checked={contextEffects} onChange={event => {
+      {mapWeatherVisible && <label className="native-setting-row"><span>天气动态效果</span><input type="checkbox" checked={contextEffects} onChange={event => {
         setContextEffects(event.target.checked); localStorage.setItem('shiguang-hide-context-effects', String(!event.target.checked));
-      }}/></label>
-      </>}
+      }}/></label>}
       <p className="context-settings-note">节日离线识别。生日读取经授权的本地日历。天气按拍摄日期和区域查询，保存供离线回放。</p>
       {birthdayEnabled && birthdayData.unavailable && <p className="context-settings-note" role="status">部分生日暂未读取，返回应用后会重试。</p>}
     </div>
@@ -1480,6 +1490,10 @@ function App() {
       if (selection === null) localStorage.removeItem(FESTIVAL_SELECTION_KEY);
       else localStorage.setItem(FESTIVAL_SELECTION_KEY, JSON.stringify([...selection]));
     }}/>;
+  const mapTextDialog = mapTextSettingsOpen && <MapTextSettings value={mapText} onChange={setMapText}
+    onClose={() => setMapTextSettingsOpen(false)} weatherOpacity={mapWeatherOpacity} onWeatherOpacityChange={value => {
+      setMapWeatherOpacity(value); localStorage.setItem('shiguang-map-weather-opacity', String(value));
+    }}/>;
   const discoveryProgress = discoverySeparate ? discoveryReader.current?.progress() : coordinateProgress;
   const discoveryPage = discoveryOpen && <div className="discovery-wrapper" inert={panel || cacheOpen || Boolean(shareSource)}>
     <DiscoveryPage photos={resolvedDiscovery} geoState={discoveryReadError ? { ...geoState, error: '部分照片读取失败' } : geoState}
@@ -1492,7 +1506,7 @@ function App() {
       onRequestLocation={access?.location ? undefined : () => { setDiscoveryOpen(false); setAlbumPickerOpen(true); }}
       onRetry={discoveryReadError ? () => { if (discoverySeparate) setDiscoveryRetry(value => value + 1); else if (album) { setError(''); setLoading(true); setAlbum({ ...album }); } } : undefined}/>
   </div>;
-  if (!album) return <>{chooser}{settings}{iconDialog}{cacheDialog}{roadDialog}{festivalDialog}{welcome}</>;
+  if (!album) return <>{chooser}{settings}{iconDialog}{cacheDialog}{roadDialog}{festivalDialog}{mapTextDialog}{welcome}</>;
 
   const title = loading ? '正在打开相册…' : scrolled && visible[0] ? formatPhotoDate(visible[0])
     : scanning && !shown.length ? '正在查找照片…' : shown.length.toLocaleString() + ' 张照片';
@@ -1510,7 +1524,8 @@ function App() {
         {displayStop && (displayCelebration || displayWeather.display || localDay) &&
           <div className="trail-context-summary">
             {displayCelebration && <span className="trail-current-holiday">{displayCelebration}</span>}
-            {displayWeather.display && <WeatherReading weather={displayWeather.display}/>}
+            {displayWeather.display && <WeatherReading weather={{ ...displayWeather.display,
+              label: mapTextLanguage(displayWeather.display.label, mapText.language) }}/>}
             {localDay && <small>当地 {localDay}</small>}
           </div>}
       </div>
@@ -1576,6 +1591,9 @@ function App() {
         localStorage.setItem('shiguang-hide-trail', String(!event.target.checked));
       }}/>
     </label>
+    <button className="playback-option-row" type="button" onClick={() => {
+      setPlaybackOptionsOpen(false); setMapTextSettingsOpen(true);
+    }}><span>地图文字样式</span><ChevronRight size={18}/></button>
     <button className="playback-option-row" type="button" onClick={() => {
       setPlaybackOptionsOpen(false); openTrailIcons();
     }}><span><TrailIconPreview icon={trailIcon} photoUrl={avatarUrl}/> 更换回放图标</span><ChevronRight size={18}/></button>
@@ -1660,7 +1678,8 @@ function App() {
     </main>
     {preview && <PhotoViewer photo={preview} photos={previewPhotos}
       onClose={() => setOpened(undefined)} onChange={photo => setOpened(photo.id)}
-      celebrations={previewCelebrations} weather={previewWeather.display}
+      celebrations={previewCelebrations} weather={previewWeather.display && { ...previewWeather.display,
+        label: mapTextLanguage(previewWeather.display.label, mapText.language) }}
       weatherStatus={previewWeather.target && !previewWeather.display ? weatherStatusLabel(previewWeather.row) : undefined}
       contextDate={contextDay(preview)?.date}
       deleteUrl={geoAlbumId ? undefined : path + 'trash-photo/' + preview.id}
@@ -1680,6 +1699,7 @@ function App() {
     {chooser}
     {settings}
     {festivalDialog}
+    {mapTextDialog}
     {playbackOptions}
     {cacheDialog}
     {roadDialog}

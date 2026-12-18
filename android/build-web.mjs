@@ -9,8 +9,10 @@ await build({
   build: {
     outDir: outDir.pathname, emptyOutDir: true, target: 'chrome100',
     rollupOptions: { output: {
-      assetFileNames: asset => asset.names.includes('festival-serif.otf')
-        ? 'assets/festival-serif.otf' : 'assets/[name]-[hash][extname]',
+      assetFileNames: asset => {
+        const mapFont = asset.names.find(name => name === 'festival-serif.otf' || name === 'festival-serif-hant.otf');
+        return mapFont ? `assets/${mapFont}` : 'assets/[name]-[hash][extname]';
+      },
     } },
   },
 });

@@ -1,32 +1,21 @@
 package cn.shiguang.album;
 
-import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RadialGradient;
-import android.graphics.RectF;
 import android.graphics.Shader;
-import android.graphics.Typeface;
-import android.text.TextPaint;
-import android.text.TextUtils;
 
 final class MapWeather {
     static final class Reading {
-        final String label;
-        final String temperature;
         final String kind;
         final String thermal;
-        final boolean overlay;
         final float opacity;
 
-        Reading(String label, String temperature, String kind, String thermal, boolean overlay, float opacity) {
-            this.label = label;
-            this.temperature = temperature;
+        Reading(String kind, String thermal, float opacity) {
             this.kind = kind;
             this.thermal = thermal;
-            this.overlay = overlay;
             this.opacity = opacity;
         }
     }
@@ -35,41 +24,18 @@ final class MapWeather {
     private static final Shader COOL_GLOW = glow(0x4ca8cde2);
     private static final Shader FOG_GLOW = glow(0x62e5f5f3);
     private static final Shader CLOUD_SHADE = glow(0x52304464);
-    private static final Shader OVERLAY_LIGHT = glow(0xaef7fdfb);
-    private static final Shader OVERLAY_DARK = glow(0xb0092038);
     private static final Shader FLAKE = glow(0xe6f8fcff);
     private static final Shader RAIN_LIGHT = rain(0x9b709aaf);
     private static final Shader RAIN_DARK = rain(0x99d2eafb);
     private static final Shader RAIN_WASH = new LinearGradient(0, 0, 0, 1, 0x36507899, 0x0047789c, Shader.TileMode.CLAMP);
     private static final Shader STORM_WASH = new LinearGradient(0, 0, 0, 1, 0x46506487, 0x00506487, Shader.TileMode.CLAMP);
-    private static final Typeface MEDIUM = Typeface.create("sans-serif-medium", Typeface.NORMAL);
-    private static final Typeface LIGHT = Typeface.create("sans-serif-light", Typeface.NORMAL);
 
-    private final TextPaint paint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
-    private final RectF card = new RectF();
+    private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path symbol = new Path();
     private final float density;
-    private final Typeface holidayTypeface;
-    private final Shader glassLight;
-    private final Shader glassDark;
-    private final Shader figureLight;
-    private final Shader figureDark;
 
-    MapWeather(Context context, float density) {
+    MapWeather(float density) {
         this.density = density;
-        Typeface typeface;
-        try {
-            typeface = Typeface.createFromAsset(context.getAssets(), "assets/festival-serif.otf");
-        } catch (RuntimeException unavailable) {
-            typeface = Typeface.create("serif", Typeface.BOLD);
-        }
-        holidayTypeface = typeface;
-        glassLight = new LinearGradient(0, 9 * density, 0, 45 * density,
-                0xe6f9fdfc, 0xb0dcecf2, Shader.TileMode.CLAMP);
-        glassDark = new LinearGradient(0, 9 * density, 0, 45 * density,
-                0xcd456577, 0xb019303e, Shader.TileMode.CLAMP);
-        figureLight = new LinearGradient(0, 12 * density, 0, 79 * density, 0xff37657a, 0xff102b37, Shader.TileMode.CLAMP);
-        figureDark = new LinearGradient(0, 12 * density, 0, 79 * density, 0xff9dbbd2, 0xfff1f8ff, Shader.TileMode.CLAMP);
     }
 
     private static Shader glow(int color) {
@@ -196,104 +162,11 @@ final class MapWeather {
         canvas.drawCircle(x + spread * .72f, y - hop * .79f, .65f * size, paint);
     }
 
-    void drawReadout(Canvas canvas, int width, int height, String holiday, Reading weather, boolean dark) {
-        boolean hasWeather = weather != null && height >= 49 * density
-                && (!weather.label.isEmpty() || !weather.temperature.isEmpty());
-        boolean overlay = hasWeather && weather.overlay && height >= 122 * density;
-        if (overlay) drawOverlay(canvas, width, weather, dark);
-        else if (hasWeather) drawGlass(canvas, width, weather, dark);
-        if (holiday.isEmpty()) return;
-
-        float baseline = (overlay ? 123 : hasWeather ? 75 : 35) * density;
-        if (baseline + 4 * density >= height) return;
-        paint.setTypeface(holidayTypeface);
-        paint.setTextSize((overlay ? 20 : 23) * density);
-        paint.setTextAlign(overlay ? Paint.Align.LEFT : Paint.Align.CENTER);
-        paint.setColor(dark ? 0xd8f1f6eb : 0xd5254943);
-        paint.setShadowLayer(5 * density, 0, density, dark ? 0xa50b242d : 0xb6ffffff);
-        CharSequence fitted = TextUtils.ellipsize(holiday, paint, Math.max(0, width - 28 * density), TextUtils.TruncateAt.END);
-        canvas.drawText(fitted.toString(), overlay ? 19 * density : width / 2f, baseline, paint);
-        paint.clearShadowLayer();
-    }
-
-    private void drawOverlay(Canvas canvas, int width, Reading weather, boolean dark) {
-        float inset = 19 * density;
-        paint.setStyle(Paint.Style.FILL);
-        paint.setAlpha(Math.round(weather.opacity * 255));
-        drawGlow(canvas, dark ? OVERLAY_DARK : OVERLAY_LIGHT, width * .24f, 58 * density, width * .60f, 110 * density);
-        paint.setShader(null);
-
-        if (!weather.temperature.isEmpty()) {
-            paint.setTypeface(LIGHT);
-            paint.setTextAlign(Paint.Align.LEFT);
-            float size = Math.min(68 * density, width * .16f);
-            paint.setTextSize(size);
-            float measured = paint.measureText(weather.temperature);
-            if (measured > width - inset * 2) paint.setTextSize(size * Math.max(1f, width - inset * 2) / measured);
-            paint.setShader(dark ? figureDark : figureLight);
-            paint.setAlpha(Math.round(Math.min(.92f, weather.opacity + .15f) * 255));
-            canvas.drawText(weather.temperature, inset, 70 * density, paint);
-            paint.setShader(null);
-        }
-
-        paint.setColor(dark ? 0xffecf7ff : 0xff163c49);
-        paint.setAlpha(Math.round(Math.min(.96f, weather.opacity + .23f) * 255));
-        drawSymbol(canvas, inset, 84 * density, weather.kind);
-        paint.setTextAlign(Paint.Align.LEFT);
-        paint.setTypeface(MEDIUM);
-        paint.setTextSize(15 * density);
-        float textX = inset + 24 * density;
-        CharSequence fitted = TextUtils.ellipsize(weather.label, paint, Math.max(0, width - textX - inset), TextUtils.TruncateAt.END);
-        canvas.drawText(fitted.toString(), textX, 98 * density, paint);
-    }
-
-    private void drawGlass(Canvas canvas, int width, Reading weather, boolean dark) {
-        paint.setTypeface(MEDIUM);
-        paint.setTextSize(17 * density);
-        float temperatureWidth = paint.measureText(weather.temperature);
-        paint.setTypeface(Typeface.DEFAULT);
-        paint.setTextSize(11 * density);
-        float labelWidth = paint.measureText(weather.label);
-        float gap = weather.temperature.isEmpty() || weather.label.isEmpty() ? 0 : 6 * density;
-        float cardWidth = Math.min(width - 24 * density, 47 * density + temperatureWidth + gap + labelWidth);
-        if (cardWidth <= 56 * density) return;
-
-        card.set((width - cardWidth) / 2, 9 * density, (width + cardWidth) / 2, 45 * density);
-        float radius = 14 * density;
-        paint.setColor(0x26112833);
-        paint.setShadowLayer(5 * density, 0, 2 * density, 0x4811212b);
-        canvas.drawRoundRect(card, radius, radius, paint);
-        paint.clearShadowLayer();
-        paint.setAlpha(Math.round((.45f + weather.opacity * .55f) * 255));
-        paint.setShader(dark ? glassDark : glassLight);
-        canvas.drawRoundRect(card, radius, radius, paint);
-        paint.setShader(null);
-        paint.setColor(dark ? 0x68c1e1ec : 0xbbffffff);
-        paint.setStrokeWidth(density);
-        paint.setStyle(Paint.Style.STROKE);
-        canvas.drawRoundRect(card, radius, radius, paint);
-        paint.setStyle(Paint.Style.FILL);
-
-        int saved = canvas.save();
-        canvas.clipRect(card.left + 8 * density, card.top, card.right - 8 * density, card.bottom);
-        paint.setColor(dark ? 0xffeef8fc : 0xff153238);
-        drawSymbol(canvas, card.left + 11 * density, card.centerY() - 9 * density, weather.kind);
-        float textX = card.left + 36 * density;
-        paint.setTextAlign(Paint.Align.LEFT);
-        paint.setTypeface(MEDIUM);
-        paint.setTextSize(17 * density);
-        canvas.drawText(weather.temperature, textX, card.centerY() - (paint.ascent() + paint.descent()) / 2, paint);
-        paint.setTypeface(Typeface.DEFAULT);
-        paint.setTextSize(11 * density);
-        canvas.drawText(weather.label, textX + temperatureWidth + gap,
-                card.centerY() - (paint.ascent() + paint.descent()) / 2, paint);
-        canvas.restoreToCount(saved);
-    }
-
-    private void drawSymbol(Canvas canvas, float x, float y, String kind) {
+    void drawSymbol(Canvas canvas, float x, float y, float size, String kind, int color) {
         int saved = canvas.save();
         canvas.translate(x, y);
-        canvas.scale(density, density);
+        canvas.scale(size / 18, size / 18);
+        paint.setColor(color);
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeCap(Paint.Cap.ROUND);
         paint.setStrokeJoin(Paint.Join.ROUND);

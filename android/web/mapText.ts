@@ -1,0 +1,117 @@
+import type { calendarText, Celebration } from './photoContext.ts';
+import type { TrailWeather } from './TrailMapContext.ts';
+
+export const MAP_TEXT_STORAGE_KEY = 'shiguang-map-text';
+export const MAP_TEXT_LAYERS = ['weather', 'holiday', 'date'] as const;
+export const MAP_TEXT_STYLES = ['overlay', 'glass', 'plain', 'stamp'] as const;
+export const MAP_TEXT_MIN_SIZE = 12;
+export const MAP_TEXT_MAX_SIZE = 68;
+
+export type MapTextLayer = typeof MAP_TEXT_LAYERS[number];
+export type MapTextStyle = typeof MAP_TEXT_STYLES[number];
+export type MapTextLanguage = 'zh-Hans' | 'zh-Hant';
+export type MapTextLayout = { style: MapTextStyle; size: number; x: number; y: number; vertical: boolean };
+export type MapTextReadout = MapTextLayout & { layer: MapTextLayer; lines: readonly string[] };
+export type MapTextPreferences = {
+  language: MapTextLanguage;
+  layouts: Record<MapTextLayer, MapTextLayout>;
+  dateEnabled: boolean;
+  dateSource: 'photo' | 'today';
+  dateFields: { gregorian: boolean; weekday: boolean; lunar: boolean };
+};
+
+const templates: Record<MapTextLayer, MapTextLayout> = {
+  weather: { style: 'overlay', size: 54, x: 1, y: 0, vertical: false },
+  holiday: { style: 'overlay', size: 23, x: 99, y: 27, vertical: false },
+  date: { style: 'glass', size: 17, x: 50, y: 99, vertical: false },
+};
+const sizes: Record<MapTextLayer, Record<MapTextStyle, number>> = {
+  weather: { overlay: 54, glass: 26, plain: 23, stamp: 25 },
+  holiday: { overlay: 23, glass: 20, plain: 20, stamp: 24 },
+  date: { overlay: 21, glass: 17, plain: 16, stamp: 18 },
+};
+
+export function defaultMapTextSize(layer: MapTextLayer, style: MapTextStyle) {
+  return sizes[layer][style];
+}
+
+export function defaultMapTextLayout(layer: MapTextLayer): MapTextLayout {
+  return { ...templates[layer] };
+}
+
+function record(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' ? value as Record<string, unknown> : {};
+}
+
+function bounded(value: unknown, fallback: number, min: number, max: number) {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.round(Math.max(min, Math.min(max, value))) : fallback;
+}
+
+export function readMapTextPreferences(raw: string | null, legacyWeatherStyle: string | null = null): MapTextPreferences {
+  let saved: Record<string, unknown> = {};
+  try { saved = record(JSON.parse(raw ?? 'null')); } catch { /* Use the default layout for invalid preferences. */ }
+  const layouts = record(saved.layouts);
+  const layout = (layer: MapTextLayer): MapTextLayout => {
+    const defaults = defaultMapTextLayout(layer);
+    if (layer === 'weather' && legacyWeatherStyle === 'glass') { defaults.style = 'glass'; defaults.x = 50; }
+    const input = record(layouts[layer]);
+    const style = MAP_TEXT_STYLES.find(value => input.style === value) ?? defaults.style;
+    return {
+      style, size: bounded(input.size, defaultMapTextSize(layer, style), MAP_TEXT_MIN_SIZE, MAP_TEXT_MAX_SIZE),
+      x: bounded(input.x, defaults.x, 0, 100), y: bounded(input.y, defaults.y, 0, 100),
+      vertical: input.vertical === true,
+    };
+  };
+  const dateFields = record(saved.dateFields);
+  return {
+    language: saved.language === 'zh-Hant' ? 'zh-Hant' : 'zh-Hans',
+    layouts: { weather: layout('weather'), holiday: layout('holiday'), date: layout('date') },
+    dateEnabled: saved.dateEnabled !== false,
+    dateSource: saved.dateSource === 'today' ? 'today' : 'photo',
+    dateFields: { gregorian: dateFields.gregorian !== false, weekday: dateFields.weekday !== false, lunar: dateFields.lunar !== false },
+  };
+}
+
+// Built-in weather terms, festival names, and lunar calendar vocabulary.
+const traditional: Record<string, string> = {
+  节: '節', 劳: '勞', 动: '動', 国: '國', 庆: '慶', 战: '戰', 胜: '勝', 龙: '龍', 头: '頭', 阳: '陽',
+  腊: '臘', 妇: '婦', 树: '樹', 费: '費', 权: '權', 儿: '兒', 党: '黨', 军: '軍', 师: '師',
+  万: '萬', 圣: '聖', 诞: '誕', 学: '學', 亲: '親', 残: '殘', 云: '雲', 阴: '陰', 雾: '霧', 冻: '凍',
+  阵: '陣', 气: '氣', 温: '溫', 农: '農', 历: '曆', 闰: '閏',
+};
+
+export function mapTextLanguage(text: string, language: MapTextLanguage) {
+  return language === 'zh-Hant' ? Array.from(text, char => traditional[char] ?? char).join('') : text;
+}
+
+export function mapCelebrationLanguage(item: Celebration, language: MapTextLanguage): Celebration {
+  return item.id.startsWith('birthday:') ? item : { ...item, label: mapTextLanguage(item.label, language) };
+}
+
+export function dateForDevice(now = new Date()) {
+  return `${String(now.getFullYear()).padStart(4, '0')}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+}
+
+export function mapTextReadouts(preferences: MapTextPreferences,
+  { date, holiday, weather }: { date?: ReturnType<typeof calendarText>; holiday?: string; weather?: TrailWeather }): MapTextReadout[] {
+  const result: MapTextReadout[] = [];
+  const add = (layer: MapTextLayer, lines: readonly string[]) => {
+    const text = lines.filter(Boolean);
+    if (text.length) result.push({ layer, ...preferences.layouts[layer], lines: text });
+  };
+  if (weather) add('weather', [weather.temperature, mapTextLanguage(weather.label, preferences.language)]);
+  if (holiday) add('holiday', [holiday]);
+  if (date && preferences.dateEnabled) add('date', (['gregorian', 'weekday', 'lunar'] as const)
+    .filter(field => preferences.dateFields[field]).map(field => mapTextLanguage(date[field], preferences.language)));
+  return result;
+}
+
+const segmenter = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter('zh', { granularity: 'grapheme' }) : undefined;
+
+/** Group numerals and temperatures so they remain upright in vertical columns. */
+export function mapTextVerticalUnits(text: string) {
+  return (text.match(/[+−-]?\d+(?:[.～–]\d+)*(?:℃)?|[^\d\s+−-]+|[+−-]/gu) ?? []).flatMap(part => {
+    if (/[0-9]/.test(part)) return [part];
+    return segmenter ? Array.from(segmenter.segment(part), item => item.segment) : Array.from(part);
+  });
+}

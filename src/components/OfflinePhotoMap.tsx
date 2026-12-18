@@ -13,7 +13,8 @@ import type { BubbleStyle } from '../../android/web/bubbleSettings';
 import { cameraMotionDuration } from '../../android/web/cameraMotion';
 import { routePosition, routePrefix, type RouteCoordinate, type TripEdge } from '../../android/web/roadRoutes';
 import type { TrailMapContext } from '../../android/web/TrailMapContext';
-import WeatherReading, { WeatherAtmosphere } from '../../android/web/WeatherReading';
+import { WeatherAtmosphere } from '../../android/web/WeatherReading';
+import MapTextReadouts from '../../android/web/MapTextReadouts';
 
 export type MapSelection = {
   lat: number;
@@ -1123,13 +1124,8 @@ export default function PhotoMap({
       {trailContext?.weather && trailContext.effects && (
         <WeatherAtmosphere weather={trailContext.weather} animate={trailContext.animate && pageVisible} opacity={trailContext.weatherOpacity}/>
       )}
-      {trailContext && (trailContext.holiday || trailContext.weather) && (
-        <div className={'trail-map-conditions' + (trailContext.weather && trailContext.weatherStyle === 'overlay' ? ' trail-map-conditions--overlay' : '')}
-          style={{ '--weather-opacity': trailContext.weatherOpacity } as React.CSSProperties}>
-          {trailContext.weather && <WeatherReading weather={trailContext.weather} glass={trailContext.weatherStyle === 'glass'} overlay={trailContext.weatherStyle === 'overlay'}/>}
-          {trailContext.holiday && <span key={trailContext.holiday} className="trail-map-holiday">{trailContext.holiday}</span>}
-        </div>
-      )}
+      {trailContext && <MapTextReadouts readouts={trailContext.readouts} language={trailContext.language}
+        weatherKind={trailContext.weather?.kind} weatherOpacity={trailContext.weatherOpacity}/>}
       {photoBubble && (
         <PhotoBubble
           photo={photoBubble.photo}

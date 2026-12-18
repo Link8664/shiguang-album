@@ -20,6 +20,8 @@ export type WeatherTarget = {
 
 type LunarDate = {
   getMonth(): number;
+  getMonthInChinese(): string;
+  getDayInChinese(): string;
   getFestivals(): string[];
   getJieQi(): string;
 };
@@ -93,6 +95,24 @@ function parseDate(date: string): { year: number; month: number; day: number } |
   const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
   if (month < 1 || month > 12 || day < 1 || day > days[month - 1]) return undefined;
   return { year, month, day };
+}
+
+export function calendarText(date: string) {
+  const parsed = parseDate(date);
+  if (!parsed) return undefined;
+  const { year, month, day } = parsed;
+  const gregorian = `${year}年${month}月${day}日`;
+  let lunarDay = '';
+  // Calculate the weekday on the calendar date, independently of the device timezone.
+  const utc = new Date(0);
+  utc.setUTCFullYear(year, month - 1, day);
+  const weekday = `星期${'日一二三四五六'[utc.getUTCDay()]}`;
+  try {
+    const lunarDate = lunar.Solar.fromYmd(year, month, day).getLunar();
+    const lunarMonth = lunarDate.getMonthInChinese(), lunarDateName = lunarDate.getDayInChinese();
+    if (lunarMonth && lunarDateName) lunarDay = `农历${lunarMonth}月${lunarDateName}`;
+  } catch { /* Keep Gregorian and weekday when the date has no lunar conversion. */ }
+  return { gregorian, weekday, lunar: lunarDay };
 }
 
 function displayedDate(photo: Photo): string | undefined {

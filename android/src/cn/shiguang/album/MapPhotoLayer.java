@@ -17,6 +17,8 @@ import android.graphics.drawable.AnimatedImageDrawable;
 import android.graphics.drawable.Drawable;
 import android.os.SystemClock;
 import android.view.View;
+import java.util.Collections;
+import java.util.List;
 
 final class MapPhotoLayer extends View {
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
@@ -49,7 +51,8 @@ final class MapPhotoLayer extends View {
     private String bubbleShape = "circle";
     private String bubbleSize = "medium";
     private final MapWeather weatherRenderer;
-    private String holiday = "";
+    private final MapText mapText;
+    private List<MapText.Readout> readouts = Collections.emptyList();
     private MapWeather.Reading weather;
     private boolean weatherEffects;
     private boolean weatherAnimate;
@@ -60,7 +63,8 @@ final class MapPhotoLayer extends View {
         setClickable(false);
         setFocusable(false);
         density = getResources().getDisplayMetrics().density;
-        weatherRenderer = new MapWeather(context, density);
+        weatherRenderer = new MapWeather(density);
+        mapText = new MapText(context, density);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
     }
 
@@ -146,11 +150,11 @@ final class MapPhotoLayer extends View {
         invalidate();
     }
 
-    void trailContext(String holiday, MapWeather.Reading weather, boolean effects, boolean animate) {
+    void trailContext(List<MapText.Readout> readouts, MapWeather.Reading weather, boolean effects, boolean animate) {
         if (weather != null && (this.weather == null || !this.weather.kind.equals(weather.kind) || weatherAnimate != animate)) {
             weatherStartedAt = SystemClock.uptimeMillis();
         }
-        this.holiday = holiday;
+        this.readouts = readouts;
         this.weather = weather;
         weatherEffects = effects;
         weatherAnimate = animate;
@@ -288,7 +292,7 @@ final class MapPhotoLayer extends View {
     }
 
     private void drawContextStatus(Canvas canvas) {
-        weatherRenderer.drawReadout(canvas, getWidth(), getHeight(), holiday, weather, darkMode);
+        mapText.draw(canvas, getWidth(), getHeight(), attribution.height(), readouts, weather, darkMode, weatherRenderer);
     }
 
     private void drawTrailIcon(Canvas canvas, float x, float y) {

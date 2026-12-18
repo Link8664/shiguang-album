@@ -14,14 +14,14 @@ const particles = Array.from({ length: 34 }, (_, index) => ({
   } as CSSProperties,
 }));
 
-export default function WeatherReading({ weather, glass = false, overlay = false }: {
-  weather: TrailWeather;
-  glass?: boolean;
-  overlay?: boolean;
-}) {
-  const Symbol = symbols[weather.kind];
-  return <span className={'weather-reading' + (overlay ? ' weather-reading--overlay' : glass ? ' weather-reading--glass' : '')}>
-    <Symbol aria-hidden="true" size={glass || overlay ? 20 : 16} strokeWidth={1.55}/>
+export function WeatherSymbol({ kind }: { kind: TrailWeather['kind'] }) {
+  const Symbol = symbols[kind];
+  return <Symbol aria-hidden="true" size={16} strokeWidth={1.55}/>;
+}
+
+export default function WeatherReading({ weather }: { weather: TrailWeather }) {
+  return <span className="weather-reading">
+    <WeatherSymbol kind={weather.kind}/>
     {weather.temperature && <strong>{weather.temperature}</strong>}
     <span>{weather.label}</span>
   </span>;

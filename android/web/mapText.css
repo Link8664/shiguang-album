@@ -1,0 +1,116 @@
+@font-face {
+  font-family: "Shiguang Festival Serif";
+  src: url("../assets/festival-serif.otf") format("opentype");
+  font-weight: 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Shiguang Festival Serif Hant";
+  src: url("../assets/festival-serif-hant.otf") format("opentype");
+  font-weight: 700;
+  font-display: swap;
+}
+.map-text-overlays {
+  position: absolute; inset: 12px 14px 36px; z-index: 640;
+  pointer-events: none;
+  --text-ink: #183a3a; --text-shadow: rgb(248 254 248 / 86%);
+  --text-glass-start: rgb(248 254 253 / 88%); --text-glass-end: rgb(218 237 241 / 68%);
+  --text-glass-line: rgb(255 255 255 / 75%); --text-stamp: #78433c;
+  --text-stamp-fill: rgb(251 238 221 / 81%);
+  --map-serif: "Shiguang Festival Serif", var(--app-display-font, serif);
+}
+.map-text-overlays:lang(zh-Hant) { --map-serif: "Shiguang Festival Serif Hant", "Noto Serif CJK TC", serif; }
+.album-map-view .map-region .map-text-overlays { top: 62px; }
+.album-map-view .map-region.has-anniversary .map-text-overlays { top: 108px; }
+:root[data-color-scheme='dark'] .map-text-overlays {
+  --text-ink: #eef8f8; --text-shadow: rgb(8 25 34 / 84%);
+  --text-glass-start: rgb(58 83 99 / 88%); --text-glass-end: rgb(23 44 56 / 75%);
+  --text-glass-line: rgb(195 225 236 / 40%); --text-stamp: #ffe0bb;
+  --text-stamp-fill: rgb(79 43 43 / 86%);
+}
+.map-text-block {
+  position: absolute; isolation: isolate; top: var(--text-y); left: var(--text-x);
+  transform: scale(var(--text-fit, 1)) translate(calc(-1 * var(--text-x)), calc(-1 * var(--text-y)));
+  transform-origin: top left; width: max-content;
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
+  color: var(--text-ink); font: 560 var(--text-size)/1.2 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.map-text-block[data-layer='weather'] {
+  opacity: clamp(.52, calc(.37 + var(--weather-opacity, .45) * .7), .96);
+}
+.map-text-line { display: flex; align-items: center; gap: .3em; }
+.map-text-line > svg { width: 1em; height: 1em; flex: none; }
+.map-text-line:nth-child(n + 2) { font-size: .78em; }
+.map-text-block[data-layer='weather'] .map-text-line:nth-child(n + 2) { font-size: .55em; }
+.map-text-block[data-style='overlay'] {
+  text-shadow: 0 1px 8px var(--text-shadow), 0 1px 2px var(--text-shadow);
+}
+.map-text-block[data-style='overlay'][data-layer='weather'] .map-text-line:first-child {
+  font-weight: 320; letter-spacing: -.045em;
+}
+.map-text-block[data-style='overlay'][data-layer='weather'] .map-text-line:nth-child(n + 2) { font-size: .32em; }
+.map-text-block[data-style='overlay'][data-layer='holiday'], .map-text-block[data-style='stamp'] {
+  font-family: var(--map-serif);
+  font-weight: 700; letter-spacing: .055em;
+}
+.map-text-block[data-style='overlay']::before {
+  content: ''; position: absolute; z-index: -1; inset: -15px -22px;
+  background: radial-gradient(ellipse, var(--text-shadow), transparent 72%); opacity: .53;
+}
+.map-text-block[data-style='glass'] {
+  padding: 7px 10px; border: 1px solid var(--text-glass-line); border-radius: 12px;
+  background: linear-gradient(155deg, var(--text-glass-start), var(--text-glass-end));
+  box-shadow: 0 3px 12px rgb(12 32 42 / 17%);
+  -webkit-backdrop-filter: blur(12px) saturate(1.1); backdrop-filter: blur(12px) saturate(1.1);
+}
+.map-text-block[data-style='plain'] { text-shadow: 0 1px 3px var(--text-shadow), 0 0 5px var(--text-shadow); }
+.map-text-block[data-style='stamp'] {
+  color: var(--text-stamp); padding: 6px 8px; border: 3px double currentColor; border-radius: 4px;
+  background: var(--text-stamp-fill);
+}
+.map-text-block[data-vertical='true'] { flex-direction: row-reverse; align-items: flex-start; gap: .22em; }
+.map-text-block[data-vertical='true'] .map-text-line { flex-direction: column; gap: 0; }
+
+.map-text-settings { padding: 6px 0 4px; }
+.map-text-choices { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 5px; }
+.map-text-choices button {
+  min-width: 0; min-height: 38px; padding: 5px; border: 1px solid var(--app-line);
+  border-radius: 8px; color: var(--app-text); background: var(--app-surface-raised); font-size: 12px;
+}
+.map-text-choices button[aria-pressed='true'] { color: var(--app-accent); background: var(--app-selected); border-color: var(--app-accent); }
+.map-text-layer-choices button { font-size: 14px; }
+.map-text-preview {
+  position: relative; height: clamp(142px, 24dvh, 202px); margin-top: 8px; overflow: hidden;
+  border: 1px solid var(--app-line); border-radius: 13px;
+  --map-park: #cddfce; --map-road: #fafaf3; --map-street: #ebefdf; --map-river: #a1d2de;
+  background:
+    linear-gradient(115deg, transparent 52%, var(--map-road) 52.4% 53.6%, transparent 54%),
+    linear-gradient(18deg, transparent 38%, var(--map-road) 38.3% 39.6%, transparent 40%),
+    radial-gradient(ellipse at 97% 39%, var(--map-river) 0 24%, transparent 24.8%),
+    repeating-linear-gradient(112deg, transparent 0 27px, var(--map-street) 28px 30px, transparent 31px 45px),
+    repeating-linear-gradient(23deg, transparent 0 22px, var(--map-street) 23px 25px, transparent 26px 43px),
+    var(--map-park);
+}
+:root[data-color-scheme='dark'] .map-text-preview {
+  --map-park: #293d40; --map-road: #567176; --map-street: #374f53; --map-river: #245464;
+}
+.map-text-preview .map-text-overlays { inset: 9px 12px; }
+.map-text-preview .map-text-block[data-editable='true'] {
+  pointer-events: auto; touch-action: none; cursor: grab; z-index: 1; user-select: none;
+  outline: 1px dashed var(--app-accent); outline-offset: 3px;
+}
+.map-text-preview .map-text-block[data-editable='true']:active { cursor: grabbing; }
+.map-text-preview-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.map-text-preview-actions span { color: var(--app-muted); font-size: 11px; }
+.map-text-preview-actions button { min-height: 36px; padding: 0 2px; color: var(--app-accent); background: none; font-size: 12px; }
+.map-text-setting-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 8px 0; }
+.map-text-slider { display: flex; align-items: center; gap: 8px; min-height: 39px; font-size: 13px; }
+.map-text-slider > span { min-width: 6em; }
+.map-text-slider input { flex: 1; min-width: 45px; accent-color: var(--app-accent); }
+.map-text-slider output { min-width: 4ch; text-align: right; color: var(--app-muted); font-variant-numeric: tabular-nums; }
+.map-text-calendar-fields { padding-top: 7px; border-top: 1px solid var(--app-line); }
+.map-text-date-source { margin: 3px 0 5px; }
+.map-text-date-fields { display: flex; flex-wrap: wrap; gap: 12px; }
+.map-text-calendar-fields label { display: flex; align-items: center; min-height: 34px; gap: 5px; font-size: 13px; }
+.map-text-calendar-fields input { width: 17px; height: 17px; accent-color: var(--app-accent); }

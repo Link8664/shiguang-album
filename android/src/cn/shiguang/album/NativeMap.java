@@ -147,7 +147,7 @@ final class NativeMap {
     private int trailStep;
     private long trailSeek;
     private int trailLineStep;
-    private String trailContextHoliday = "";
+    private List<MapText.Readout> trailContextReadouts = Collections.emptyList();
     private MapWeather.Reading trailContextWeather;
     private boolean trailContextEffects;
     private boolean trailContextAnimate;
@@ -808,29 +808,21 @@ final class NativeMap {
         clearTrailContext();
         trailContextSignature = signature;
         if (context != null) {
-            trailContextHoliday = boundedText(context.optString("holiday"), 44);
+            trailContextReadouts = MapText.read(context.optJSONArray("readouts"), context.optString("language"));
             JSONObject weather = context.optJSONObject("weather");
             if (weather != null) {
                 String kind = weather.optString("kind");
                 String thermal = weather.optString("thermal");
                 double opacity = context.optDouble("weatherOpacity", .45);
                 trailContextWeather = new MapWeather.Reading(
-                        boundedText(weather.optString("label"), 28),
-                        boundedText(weather.optString("temperature"), 12),
                         Arrays.asList("sun", "cloud", "rain", "snow", "fog", "storm").contains(kind) ? kind : "none",
                         Arrays.asList("hot", "cold").contains(thermal) ? thermal : "normal",
-                        !"glass".equals(context.optString("weatherStyle")),
                         (float) (Double.isFinite(opacity) ? Math.max(.2, Math.min(.8, opacity)) : .45));
             }
             trailContextEffects = context.optBoolean("effects");
             trailContextAnimate = context.optBoolean("animate");
         }
         scheduleRender();
-    }
-
-    private static String boundedText(String value, int maximum) {
-        value = value == null ? "" : value.trim();
-        return value.length() <= maximum ? value : value.substring(0, maximum);
     }
 
     void searchPlace(JSONObject command) {
@@ -1818,7 +1810,7 @@ final class NativeMap {
         }
         layer.trailPoint(route.isEmpty() || trailVisualPosition == null
                 ? null : projection.toScreenLocation(trailVisualPosition), 0);
-        layer.trailContext(trailContextHoliday, trailContextWeather, trailContextEffects, trailContextAnimate);
+        layer.trailContext(trailContextReadouts, trailContextWeather, trailContextEffects, trailContextAnimate);
         Position anchor = route.isEmpty() ? current : routePhotoVisible ? trailPhoto : null;
         loadThumbnail(anchor);
         Point pin = anchor == null ? null : projection.toScreenLocation(
@@ -2200,7 +2192,7 @@ final class NativeMap {
     }
 
     private void clearTrailContext() {
-        trailContextHoliday = "";
+        trailContextReadouts = Collections.emptyList();
         trailContextWeather = null;
         trailContextEffects = false;
         trailContextAnimate = false;
