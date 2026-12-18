@@ -144,6 +144,7 @@ final class NativeMap {
     private long deviceSequence;
     private long bubbleStyleSequence;
     private long trailContextSequence;
+    private long trailStyleSequence;
     private int displayedTarget;
     private long trailSequence;
     private long trailId;
@@ -164,8 +165,11 @@ final class NativeMap {
     private boolean routeEdgeModel;
     private final List<RouteLinePart> routeLines = new ArrayList<>();
     private final Map<Integer, Marker> routeEmojiMarkers = new LinkedHashMap<>();
-    private Polyline trailProgressLine;
-    private String trailProgressKind = "road";
+    private RouteStroke trailProgressLine;
+    private int trailLight = 0xffbb461b, trailDark = 0xffffac62;
+    private int trailWidth = 4;
+    private boolean trailGlow = true;
+    private boolean simplifyTrailLabels;
     private boolean routeLineVisible = true;
     private boolean routePhotoVisible = true;
     private LatLng pendingTrailFollow;
@@ -233,13 +237,56 @@ final class NativeMap {
         final int start;
         int end;
         final String kind;
-        final Polyline line;
+        final RouteStroke line;
 
-        RouteLinePart(int start, int end, String kind, Polyline line) {
+        RouteLinePart(int start, int end, String kind, RouteStroke line) {
             this.start = start;
             this.end = end;
             this.kind = kind;
             this.line = line;
+        }
+    }
+
+    private final class RouteStroke {
+        final String kind;
+        final Polyline line;
+        Polyline halo;
+
+        RouteStroke(List<LatLng> points, String kind) {
+            this.kind = kind;
+            line = map.addPolyline(trailLineOptions(points, kind, false));
+            if (trailGlow) halo = map.addPolyline(trailLineOptions(points, kind, true));
+        }
+
+        List<LatLng> getPoints() { return line.getPoints(); }
+
+        void setPoints(List<LatLng> points) {
+            line.setPoints(points);
+            if (halo != null) halo.setPoints(points);
+        }
+
+        void setVisible(boolean visible) {
+            line.setVisible(visible);
+            if (halo != null) halo.setVisible(visible);
+        }
+
+        void applyStyle() {
+            line.setWidth(trailStrokeWidth(kind, false));
+            line.setColor(trailStrokeColor(kind, false));
+            if (trailGlow && halo == null) {
+                halo = map.addPolyline(trailLineOptions(line.getPoints(), kind, true));
+            } else if (!trailGlow && halo != null) {
+                halo.remove();
+                halo = null;
+            } else if (halo != null) {
+                halo.setWidth(trailStrokeWidth(kind, true));
+                halo.setColor(trailStrokeColor(kind, true));
+            }
+        }
+
+        void remove() {
+            line.remove();
+            if (halo != null) halo.remove();
         }
     }
 
@@ -305,19 +352,26 @@ final class NativeMap {
         }
     }
 
-    private int trailColor() { return darkMode ? 0xc787d5b8 : 0x992b6863; }
-    private int trailColor(String kind) {
-        int color = trailColor();
-        if (kind.equals("local")) return (color & 0x00ffffff) | 0x65000000;
-        if (kind.equals("transfer")) return (color & 0x00ffffff) | 0x9a000000;
-        return color;
+    private int trailStrokeColor(String kind, boolean halo) {
+        int rgb = (darkMode ? trailDark : trailLight) & 0xffffff;
+        int alpha = halo ? 54 : kind.equals("local") ? 209 : 245;
+        return rgb | (alpha << 24);
+    }
+
+    private float trailStrokeWidth(String kind, boolean halo) {
+        float width = trailWidth * (kind.equals("road") ? 1f : .84f);
+        return (width + (halo ? 4f : 0f)) * activity.getResources().getDisplayMetrics().density;
+    }
+
+    private void refreshTrailStyle() {
+        for (RouteLinePart part : routeLines) part.line.applyStyle();
+        if (trailProgressLine != null) trailProgressLine.applyStyle();
     }
 
     private void applyMapTheme() {
         applySharedBaseMapStyle(map, view, darkMode);
         layer.setDarkMode(darkMode);
-        for (RouteLinePart part : routeLines) part.line.setColor(trailColor(part.kind));
-        if (trailProgressLine != null) trailProgressLine.setColor(trailColor(trailProgressKind));
+        refreshTrailStyle();
     }
 
     private Context dialogContext() {
@@ -414,6 +468,7 @@ final class NativeMap {
             deviceSequence = 0;
             bubbleStyleSequence = 0;
             trailContextSequence = 0;
+            trailStyleSequence = 0;
             trailSequence = 0;
         }
         return true;
@@ -674,8 +729,8 @@ final class NativeMap {
         if (!loaded || position == null || view.getWidth() == 0 || view.getHeight() == 0) return;
         layer.logoSize(map.getUiSettings().getLogoSize());
         try {
-            filterLabelType(position, "album-road-shields", PoiFilter.FilterTypeRoadShield, position.zoom >= 5);
-            filterLabelType(position, "album-poi", PoiFilter.FilterTypePoi, position.zoom >= 10);
+            applySharedQuickFilters(map, position.target, view.getWidth(), view.getHeight(),
+                    "album", true, position.zoom, simplifyTrailLabels);
         } catch (RuntimeException failure) {
             callbacks.recordMapException(failure);
         }
@@ -695,10 +750,6 @@ final class NativeMap {
                 southwest.longitude, southwest.latitude, northeast.longitude, northeast.latitude)).toString());
     }
 
-    private void filterLabelType(CameraPosition position, String name, int type, boolean enabled) {
-        applySharedFilter(map, position.target, view.getWidth(), view.getHeight(), name, type, enabled);
-    }
-
     private static void applySharedFilter(AMap target, LatLng center, int width, int height,
             String name, int type, boolean enabled) {
         target.removePoiFilter(name);
@@ -710,11 +761,13 @@ final class NativeMap {
     }
 
     void applySharedQuickFilters(AMap target, LatLng center, int width, int height,
-            String prefix, boolean keepCityNames, float zoom) {
+            String prefix, boolean keepCityNames, float zoom, boolean simplifyLabels) {
         applySharedFilter(target, center, width, height, prefix + "-road-shields",
-                PoiFilter.FilterTypeRoadShield, keepCityNames && zoom >= 5);
+                PoiFilter.FilterTypeRoadShield, keepCityNames && (simplifyLabels || zoom >= 5));
         applySharedFilter(target, center, width, height, prefix + "-poi",
-                PoiFilter.FilterTypePoi, keepCityNames && zoom >= 10);
+                PoiFilter.FilterTypePoi, keepCityNames && (simplifyLabels || zoom >= 10));
+        applySharedFilter(target, center, width, height, prefix + "-road-names",
+                PoiFilter.FilterTypeRoadName, keepCityNames && simplifyLabels);
     }
 
     private void finishGesture() {
@@ -788,6 +841,32 @@ final class NativeMap {
 
     private boolean forMap(JSONObject command) {
         return map != null && loaded && command.optLong("instance") == instanceSequence;
+    }
+
+    void updateTrailStyle(JSONObject command) {
+        long sequence = command.optLong("sequence");
+        if (!forMap(command) || sequence <= trailStyleSequence) return;
+        trailStyleSequence = sequence;
+        int light = configuredColor(command.optString("light"), trailLight);
+        int dark = configuredColor(command.optString("dark"), trailDark);
+        int width = Math.max(2, Math.min(7, command.optInt("width", 4)));
+        boolean glow = command.optBoolean("glow", true);
+        if (light != trailLight || dark != trailDark || width != trailWidth || glow != trailGlow) {
+            trailLight = light;
+            trailDark = dark;
+            trailWidth = width;
+            trailGlow = glow;
+            refreshTrailStyle();
+        }
+        boolean simplify = command.optBoolean("simplifyLabels");
+        if (simplify != simplifyTrailLabels) {
+            simplifyTrailLabels = simplify;
+            updateMapDetail(map.getCameraPosition());
+        }
+    }
+
+    private static int configuredColor(String value, int fallback) {
+        return value.matches("#[0-9A-Fa-f]{6}") ? Color.parseColor(value) : fallback;
     }
 
     void updateBubbleStyle(JSONObject command) {
@@ -1009,12 +1088,17 @@ final class NativeMap {
             requestTrailSync(id);
             return;
         }
+        if (trailMapWait != null && command.optBoolean("waitForMap") && trailMapWait.step == step
+                && trailMapWait.command.optLong("seek") == command.optLong("seek")) {
+            trailMapWait.command = command;
+            return;
+        }
         cancelTrailMapWait();
         if (command.optBoolean("waitForMap") && waitForTrailMap(command, step)) return;
-        showTrailStep(command, step, false);
+        showTrailStep(command, step, false, null, 0);
     }
 
-    private void showTrailStep(JSONObject command, int step, boolean preparedView) {
+    private void showTrailStep(JSONObject command, int step, boolean preparedView, CameraPosition motionOrigin, double motionSpan) {
         updateTrailAppearance(command);
         if (command.has("showLine")) {
             boolean showLine = command.optBoolean("showLine");
@@ -1044,6 +1128,11 @@ final class NativeMap {
                 && activeEdge.kind.equals("road") && duration > 0 && !jumped;
         LatLng target = edgeTarget(step);
         prepareTrailFrame(photoWaitMs);
+        boolean movingPreparedCamera = false;
+        if (motionOrigin != null && cameraMotion) {
+            map.moveCamera(CameraUpdateFactory.newCameraPosition(motionOrigin));
+            movingPreparedCamera = startCameraMotion(motionOrigin, target, motionSpan, cameraSpeed);
+        }
         if (previousPosition != null && step == previousStep) {
             if (duration == 0) {
                 cancelTrailAnimation();
@@ -1055,7 +1144,8 @@ final class NativeMap {
             } else {
                 updateRouteLines(trailLineStep);
             }
-            finishTrailFrameCamera(preparedView || !followTrailForFrame(target, cameraMotion, cameraSpeed, duration > 0));
+            finishTrailFrameCamera(!movingPreparedCamera && (preparedView
+                    || !followTrailForFrame(target, cameraMotion, cameraSpeed, duration > 0)));
             return;
         }
         boolean direct = jumped || previousPosition == null || step != previousStep + 1 || isRouteBreak(step)
@@ -1077,27 +1167,34 @@ final class NativeMap {
                     ? new ArrayList<>(Arrays.asList(previousPosition, target)) : activeEdge.points,
                     activeEdge == null ? "road" : activeEdge.kind, duration, roadFollow);
         }
-        finishTrailFrameCamera(preparedView || roadFollow || !followTrailForFrame(target, cameraMotion, cameraSpeed, duration > 0));
+        finishTrailFrameCamera(!movingPreparedCamera && (preparedView || roadFollow
+                || !followTrailForFrame(target, cameraMotion, cameraSpeed, duration > 0)));
     }
 
     private boolean waitForTrailMap(JSONObject command, int step) {
         if (!resumed || map == null || view == null || !view.isShown() || layer == null || !layer.isShown()
                 || fingerDown || touched || (deviceHoldRoute == trailId && deviceHoldStep == step)) return false;
+        if (cameraMotionActive && step == trailStep && command.optLong("seek") == trailSeek
+                && command.optBoolean("cameraMotion", true) && command.optInt("duration", 1000) > 0) return false;
         if (deviceHoldRoute != 0) clearDeviceCameraHold();
         int width = view.getWidth(), height = view.getHeight();
         if (width <= 0 || height <= 0) return false;
         LatLng target = edgeTarget(step);
         Point screen = map.getProjection().toScreenLocation(target);
-        boolean recenter = screen != null && (screen.x < width * .18 || screen.x > width * .82
+        boolean animate = trailVisualPosition != null && step == trailStep + 1 && command.optLong("seek") == trailSeek
+                && command.optBoolean("cameraMotion", true) && command.optInt("duration", 1000) > 0;
+        double span = animate ? cinematicSpan(step, target, screen, width, height) : 0;
+        boolean recenter = span > 0 || screen != null && (screen.x < width * .18 || screen.x > width * .82
                 || screen.y < height * .18 || screen.y > height * .82);
         if (!recenter && width == readyTrailWidth && height == readyTrailHeight
                 && map.getCameraPosition().equals(readyTrailCamera)) {
-            showTrailStep(command, step, true);
+            showTrailStep(command, step, true, null, 0);
             return true;
         }
         finishTrailAnimation();
         cancelCameraMotion(false);
-        trailMapWait = new TrailMapWait(command, step, recenter ? target : null);
+        CameraPosition motionOrigin = span > 0 ? map.getCameraPosition() : null;
+        trailMapWait = new TrailMapWait(command, step, recenter ? target : null, motionOrigin, span);
         trailMapWait.start();
         return true;
     }
@@ -1110,17 +1207,21 @@ final class NativeMap {
 
     /** Keeps the previous viewport visible while the live SDK prepares the next one. */
     private final class TrailMapWait {
-        final JSONObject command;
+        JSONObject command;
         final int step;
         final LatLng center;
+        final CameraPosition motionOrigin;
+        final double motionSpan;
         final Runnable retry = () -> sample(false);
         final Runnable timeout = this::fail;
         ImageView cover;
 
-        TrailMapWait(JSONObject command, int step, LatLng center) {
+        TrailMapWait(JSONObject command, int step, LatLng center, CameraPosition motionOrigin, double motionSpan) {
             this.command = command;
             this.step = step;
             this.center = center;
+            this.motionOrigin = motionOrigin;
+            this.motionSpan = motionSpan;
         }
 
         void start() {
@@ -1178,8 +1279,11 @@ final class NativeMap {
         }
 
         void deliver() {
+            // The destination is now cached. Start the transition at the viewport
+            // held on screen during the load, unless the user took over the map.
+            CameraPosition from = cover != null && !fingerDown && !touched ? motionOrigin : null;
             cancelTrailMapWait();
-            showTrailStep(command, step, true);
+            showTrailStep(command, step, true, from, motionSpan);
         }
 
         void fail() {
@@ -1434,7 +1538,7 @@ final class NativeMap {
     }
 
     private void addRoutePart(int start, int end, String kind, List<LatLng> points) {
-        routeLines.add(new RouteLinePart(start, end, kind, map.addPolyline(trailLineOptions(points, kind))));
+        routeLines.add(new RouteLinePart(start, end, kind, new RouteStroke(points, kind)));
     }
 
     private void appendRouteEdge(int end) {
@@ -1461,10 +1565,9 @@ final class NativeMap {
         addRouteEmoji(edge);
     }
 
-    private PolylineOptions trailLineOptions(List<LatLng> points, String kind) {
-        float density = activity.getResources().getDisplayMetrics().density;
-        PolylineOptions options = new PolylineOptions().addAll(points).color(trailColor(kind))
-                .width((kind.equals("local") ? 1.35f : 1.75f) * density).zIndex(4)
+    private PolylineOptions trailLineOptions(List<LatLng> points, String kind, boolean halo) {
+        PolylineOptions options = new PolylineOptions().addAll(points).color(trailStrokeColor(kind, halo))
+                .width(trailStrokeWidth(kind, halo)).zIndex(halo ? 3.8f : 4f)
                 .visible(routeLineVisible)
                 .lineCapType(PolylineOptions.LineCapType.LineCapRound)
                 .lineJoinType(PolylineOptions.LineJoinType.LineJoinRound);
@@ -1605,9 +1708,7 @@ final class NativeMap {
         final long generation = mapGeneration;
         final long token = ++trailAnimationToken;
         final LatLng target = geometry.get(geometry.size() - 1);
-        trailProgressKind = kind;
-        trailProgressLine = map.addPolyline(trailLineOptions(
-                new ArrayList<>(Arrays.asList(geometry.get(0), geometry.get(0))), kind));
+        trailProgressLine = new RouteStroke(Arrays.asList(geometry.get(0), geometry.get(0)), kind);
         trailAnimator = ValueAnimator.ofFloat(0f, 1f);
         trailAnimator.setDuration(duration);
         trailAnimator.addUpdateListener(animation -> {
@@ -2014,11 +2115,9 @@ final class NativeMap {
         Point screen = map.getProjection().toScreenLocation(position);
         int width = view.getWidth(), height = view.getHeight();
         if (screen == null || width <= 0 || height <= 0) return false;
-        boolean outside = screen.x < 0 || screen.x > width || screen.y < 0 || screen.y > height;
-        double screenSpan = Math.hypot((screen.x - width * .5) / (width * .5),
-                (screen.y - height * .5) / (height * .5));
-        if (cinematic && outside && screenSpan >= 1.05 && resumed && view.isShown()
-                && layer != null && layer.isShown() && startCameraMotion(position, screenSpan, speed)) {
+        double span = cinematic ? cinematicSpan(trailStep, position, screen, width, height) : 0;
+        if (span > 0 && resumed && view.isShown() && layer != null && layer.isShown()
+                && startCameraMotion(map.getCameraPosition(), position, span, speed)) {
             pendingTrailFollow = null;
             return true;
         }
@@ -2031,8 +2130,17 @@ final class NativeMap {
         return false;
     }
 
-    private boolean startCameraMotion(LatLng destination, double screenSpan, double speed) {
-        CameraPosition start = map.getCameraPosition();
+    private double cinematicSpan(int step, LatLng target, Point screen, int width, int height) {
+        if (screen == null) return 0;
+        double span = Math.max(Math.abs(screen.x - width * .5) / (width * .5),
+                Math.abs(screen.y - height * .5) / (height * .5));
+        RouteEdge edge = routeEdge(step);
+        boolean transfer = edge != null && edge.kind.equals("transfer")
+                && !edge.points.isEmpty() && distanceKm(edge.points.get(0), target) >= 25;
+        return span > 1 || transfer && span >= .45 ? span : 0;
+    }
+
+    private boolean startCameraMotion(CameraPosition start, LatLng destination, double screenSpan, double speed) {
         if (start == null || start.target == null) return false;
         double distanceKm = distanceKm(start.target, destination);
         double distanceScore = clamp(Math.log1p(distanceKm) / Math.log1p(5000), 0, 1);

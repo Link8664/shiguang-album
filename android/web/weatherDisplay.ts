@@ -129,7 +129,7 @@ export function weatherDisplay(target: WeatherTarget | undefined, result: Weathe
     if (delta < distance) { nearest = hour; distance = delta; }
   }
   const hour = distance <= 3_600_000 ? nearest : undefined;
-  const code = hour ? hour.code : day.code;
+  const code = hour?.code ?? day.code;
   const temp = hour?.temp;
   const range = finite(day.min) && finite(day.max) ? `${degrees(day.min)}～${degrees(day.max)}℃`
     : finite(day.min) ? `${degrees(day.min)}℃` : finite(day.max) ? `${degrees(day.max)}℃` : '';

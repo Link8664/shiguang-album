@@ -3,12 +3,13 @@ import { ArrowLeft, ArrowUpRight, Check, ChevronDown, Download, Film, Image, Map
 import type { Photo } from '../../src/data';
 import BubbleSettings from './BubbleSettings.tsx';
 import { DEFAULT_BUBBLE_STYLE, type BubbleStyle } from './bubbleSettings.ts';
-import { classifyPhotosAsync, createCityIndex, type CityRecord } from './geoAlbums';
+import { classifyPhotosAsync, loadCityIndex } from './geoAlbums';
 import TripConnections from './TripConnections.tsx';
 import RoadNetworkDialog from './RoadNetworkDialog.tsx';
-import { MAP_TEXT_LAYERS } from './mapText.ts';
+import { MAP_TEXT_LAYERS, MAP_TEXT_LAYER_NAMES } from './mapText.ts';
 import PrivacyCoverArtwork from './PrivacyCoverArtwork';
 import type { PrivacyCover } from './privacyCover';
+import type { TrailStyle } from './trailStyle';
 import { prepareShareReadouts, type ShareReadoutSettings } from './sharePosterContext.ts';
 import { readCachedPhotoWeather } from './usePhotoWeather.ts';
 import { buildTripEdges, prepareTripEdges, resolveTripEdges, roadTileForCoordinate, routeDistanceMeters, type RoadStatus, type TripEdge, type RoadProfile } from './roadRoutes.ts';
@@ -45,7 +46,6 @@ const TEMPLATES: ReadonlyArray<{ id: SharePosterTemplate; name: string; tone: st
 ];
 
 const GENRES: Record<SharePosterKind, string> = { route: '旅途足迹', city: '城市回忆', year: '年度回顾', memory: '欢愉时光' };
-const READOUT_LABELS = { weather: '天气', holiday: '节日', date: '日期' };
 const PRESETS = ['在路上', '故地重游', '城市漫游', '山川湖海', '日常拾光', '漫长假期', '生活片段', '一路有你'];
 type OutputFormat = 'png' | 'gif' | 'video';
 type VideoQuality = 'compact' | 'standard' | 'high';
@@ -89,9 +89,8 @@ function pickCandidatePhotos(eligible: readonly Photo[], eligibleById: ReadonlyM
 
 async function summarizeCities(source: ShareSource, signal: AbortSignal): Promise<CitySummary[]> {
   if (source.citySummary) return [...source.citySummary];
-  const { default: records } = await import('./cities.json');
+  const index = await loadCityIndex();
   signal.throwIfAborted();
-  const index = createCityIndex(records as unknown as CityRecord[]);
   const classifications = await classifyPhotosAsync(source.photos, index, 75, () => !signal.aborted);
   signal.throwIfAborted();
   const counts = new Map<string, number>();
@@ -116,7 +115,7 @@ type Exported = { result: SharePosterExport; name: string; url: string };
 
 function previewFrameKey(request: PosterMapFrameRequest) {
   return JSON.stringify([request.camera.lat, request.camera.lng, request.camera.scale, request.camera.longitudeScale,
-    request.width, request.height, request.pixelWidth, request.pixelHeight, request.cityNames,
+    request.width, request.height, request.pixelWidth, request.pixelHeight, request.cityNames, request.simplifyLabels,
     request.points.map(point => [point.lat, point.lng])]);
 }
 
@@ -139,12 +138,14 @@ function photoLineTripEdges(base: readonly TripEdge[], cached: readonly TripEdge
 }
 
 export default function ShareComposer({ source, path, onlineMap = false, bubbleStyle = DEFAULT_BUBBLE_STYLE, readoutSettings,
-  privacyEnabled, privacyCover, onConfigurePrivacy, onClose }: {
+  privacyEnabled, privacyCover, onConfigurePrivacy, trailStyle, onConfigureTrailStyle, onClose }: {
   source: ShareSource; path: string; onlineMap?: boolean; bubbleStyle?: BubbleStyle;
   readoutSettings: ShareReadoutSettings;
   privacyEnabled: boolean;
   privacyCover: PrivacyCover;
   onConfigurePrivacy: () => void;
+  trailStyle: TrailStyle;
+  onConfigureTrailStyle: () => void;
   onClose: () => void;
 }) {
   const native = Boolean(window.AlbumExport);
@@ -305,12 +306,13 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
     type: source.kind, template, title, subtitle, tag: GENRES[source.kind], keywords,
     selectedPhotoIds: selectedPhotoIds.length ? selectedPhotoIds : undefined,
     photoDisplay, showPhotoBubble, bubbleStyle: posterBubbleStyle, privacyCover: outputPrivacyCover, tripEdges,
+    trailStyle, nativeMapDark: readoutSettings.nativeMapDark,
     includePhotos, includeRoute, mapLayerMode, showTrailLine, cameraMode, initialView,
     initialBounds: precise ? source.initialBounds : undefined,
     mapCenter: precise ? mapCenter : undefined, mapZoomScale,
     includeCityNames, includePreciseLocation: precise,
     citySummary: cityDataAvailable,
-  }), [source.kind, source.initialBounds, template, title, subtitle, keywords, selectedPhotoIds, photoDisplay, showPhotoBubble, posterBubbleStyle, outputPrivacyCover, tripEdges, includePhotos, includeRoute, mapLayerMode, showTrailLine, cameraMode, initialView, mapCenter, mapZoomScale, includeCityNames, precise, cityDataAvailable]);
+  }), [source.kind, source.initialBounds, template, title, subtitle, keywords, selectedPhotoIds, photoDisplay, showPhotoBubble, posterBubbleStyle, outputPrivacyCover, tripEdges, trailStyle, readoutSettings.nativeMapDark, includePhotos, includeRoute, mapLayerMode, showTrailLine, cameraMode, initialView, mapCenter, mapZoomScale, includeCityNames, precise, cityDataAvailable]);
   const model = useMemo(() => buildSharePosterModel(source.photos, spec), [source.photos, spec]);
   const posterDuration = useMemo(() => recommendedPosterDuration(model, playbackDuration), [model, playbackDuration]);
   const eligiblePhotos = useMemo(() => source.photos.filter(photo => Boolean(photo.thumbnail || photo.src)), [source.photos]);
@@ -324,8 +326,9 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
   const maskingPreview = Boolean(outputPrivacyCover && renderedModel?.spec.privacyCover !== outputPrivacyCover);
   const motionAvailable = (includeRoute && model.points.length > 1) || (includePhotos && model.coverPhotos.length > 1);
   const format = motionAvailable ? requestedFormat : 'png';
-  const useWeather = readoutLayers.weather && readoutSettings.weatherAvailable;
-  const useReadouts = useWeather || readoutLayers.holiday || readoutLayers.date;
+  const outputReadoutLayers = useMemo(() => ({ ...readoutLayers, place: includeCityNames && readoutLayers.place }), [readoutLayers, includeCityNames]);
+  const useWeather = outputReadoutLayers.weather && readoutSettings.weatherAvailable;
+  const useReadouts = useWeather || outputReadoutLayers.holiday || outputReadoutLayers.date || outputReadoutLayers.place;
   const previewMapLayout = posterMapLayout(model);
   const zoomLimit = previewMapLayout ? posterZoomLimit(model.points, previewMapLayout.width, previewMapLayout.height, {
     initialView, initialBounds: precise ? source.initialBounds : undefined, center: precise ? mapCenter : undefined, precise,
@@ -374,7 +377,8 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
       const progress = format === 'png' ? undefined : 0;
       const photo = useWeather ? posterFramePhoto(model, progress) : undefined;
       const weather = photo ? await readCachedPhotoWeather(path, [photo], controller.signal) : undefined;
-      const readouts = useReadouts ? prepareShareReadouts(readoutSettings, readoutLayers, weather) : undefined;
+      const cityIndex = outputReadoutLayers.place ? await loadCityIndex().catch(() => undefined) : undefined;
+      const readouts = useReadouts ? prepareShareReadouts(readoutSettings, outputReadoutLayers, weather, cityIndex) : undefined;
       await renderSharePoster(rendered, model, { signal: controller.signal, preview: true, captureMap, progress, readouts });
     })().then(() => {
       if (controller.signal.aborted) return;
@@ -391,7 +395,7 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
     });
     const timer = window.setTimeout(render, useNativeMap ? 100 : 0);
     return () => { window.clearTimeout(timer); controller.abort(); releaseSharePoster(model); };
-  }, [model, path, useNativeMap, previewRetry, format, readoutSettings, readoutLayers, useWeather, useReadouts]);
+  }, [model, path, useNativeMap, previewRetry, format, readoutSettings, outputReadoutLayers, useWeather, useReadouts]);
 
   useEffect(() => {
     closed.current = false;
@@ -479,7 +483,9 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
         controller.signal.throwIfAborted();
         setReadingWeather(false);
       }
-      const readouts = useReadouts ? prepareShareReadouts(readoutSettings, readoutLayers, weather) : undefined;
+      const cityIndex = outputReadoutLayers.place ? await loadCityIndex().catch(() => undefined) : undefined;
+      controller.signal.throwIfAborted();
+      const readouts = useReadouts ? prepareShareReadouts(readoutSettings, outputReadoutLayers, weather, cityIndex) : undefined;
       loadingMap = Boolean(captureMap);
       if (loadingMap) setMapProgress(mapStatus);
       const options = {
@@ -786,6 +792,8 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
               </div>}
             </div>
             {mapLayerMode !== 'heat' && <label className="share-privacy-child"><span>展示轨迹连线</span><input type="checkbox" checked={showTrailLine} onChange={event => setShowTrailLine(event.target.checked)} disabled={progress !== undefined}/></label>}
+            {(useNativeMap || (mapLayerMode !== 'heat' && showTrailLine)) && <button className="share-trail-style" type="button"
+              onClick={onConfigureTrailStyle} disabled={progress !== undefined}>轨迹线样式</button>}
             <label className="share-privacy-child"><span>播放照片气泡</span><input type="checkbox" checked={showPhotoBubble} onChange={event => setShowPhotoBubble(event.target.checked)} disabled={progress !== undefined}/></label>
             {showPhotoBubble && <div className={'share-bubble-settings' + (progress !== undefined ? ' is-disabled' : '')}>
               <BubbleSettings value={posterBubbleStyle} onChange={setPosterBubbleStyle}/>
@@ -812,8 +820,8 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
         <section className="share-editor-section share-privacy" aria-label="回放文字">
           <h2>回放文字</h2>
           <div className="share-readout-choices">
-            {MAP_TEXT_LAYERS.map(layer => <label key={layer}><span>{READOUT_LABELS[layer]}</span>
-              <input type="checkbox" checked={readoutLayers[layer]} disabled={progress !== undefined}
+            {MAP_TEXT_LAYERS.map(layer => <label key={layer}><span>{MAP_TEXT_LAYER_NAMES[layer]}</span>
+              <input type="checkbox" checked={outputReadoutLayers[layer]} disabled={progress !== undefined || (layer === 'place' && !includeCityNames)}
                 onChange={event => setReadoutLayers({ ...readoutLayers, [layer]: event.target.checked })}/>
             </label>)}
           </div>

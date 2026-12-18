@@ -1,6 +1,7 @@
 import type { Photo } from '../../src/data.ts';
 import { DEFAULT_BUBBLE_STYLE, type BubbleStyle } from './bubbleSettings.ts';
 import { DEFAULT_PRIVACY_EMOJI, PRIVACY_COVER_BACKGROUND, type PrivacyCover } from './privacyCover.ts';
+import { normalizeTrailStyle, trailStrokeColor, type TrailStyle } from './trailStyle.ts';
 import { MAX_POSTER_MAP_CAPTURE_HEIGHT, type PosterMapFrame, type PosterMapFrameRequest } from './posterMapCapture.ts';
 import type { SharePosterReadouts } from './sharePosterContext.ts';
 import { drawShareReadouts, loadShareReadoutFont } from './sharePosterReadout.ts';
@@ -42,6 +43,8 @@ export type SharePosterSpec = {
   showPhotoBubble?: boolean;
   bubbleStyle?: BubbleStyle;
   privacyCover?: PrivacyCover;
+  trailStyle?: TrailStyle;
+  nativeMapDark?: boolean;
   /** Static exports keep the selected montage; animations may follow the chronological photo. */
   photoDisplay?: 'selected' | 'follow';
   mapZoomScale?: number;
@@ -194,6 +197,8 @@ function normalizedSpec(spec: SharePosterSpec): SharePosterModel['spec'] {
     bubbleStyle: spec.bubbleStyle && ['circle', 'rounded', 'square'].includes(spec.bubbleStyle.shape)
       && ['small', 'medium', 'large'].includes(spec.bubbleStyle.size) ? spec.bubbleStyle : DEFAULT_BUBBLE_STYLE,
     privacyCover: spec.privacyCover ?? null,
+    trailStyle: normalizeTrailStyle(spec.trailStyle),
+    nativeMapDark: spec.nativeMapDark ?? spec.template === 'night',
     photoDisplay: spec.photoDisplay === 'follow' ? 'follow' : 'selected',
     mapZoomScale: clamp(spec.mapZoomScale ?? 1, POSTER_MIN_ZOOM, spec.includePreciseLocation === false ? 1 : POSTER_MAX_ZOOM),
     cameraMode: spec.cameraMode === 'fixed' ? 'fixed' : 'follow',
@@ -749,13 +754,12 @@ function drawPosterPhotoBubble(context: CanvasRenderingContext2D, model: SharePo
 }
 
 function drawPosterLines(context: CanvasRenderingContext2D, points: readonly PosterPoint[],
-  projected: readonly { x: number; y: number }[], color: string) {
+  projected: readonly { x: number; y: number }[], style: TrailStyle, color: string) {
   context.save();
   context.strokeStyle = color; context.lineCap = 'round'; context.lineJoin = 'round';
   const isTransfer = (index: number) => points[index].startsSegment || points[index].edgeKind === 'transfer';
   for (const dashed of [false, true]) {
-    context.globalAlpha = dashed ? 0.72 : 0.94;
-    context.lineWidth = dashed ? 3.5 : 6;
+    const width = style.width * (dashed ? 1.65 : 2.25);
     context.setLineDash(dashed ? [8, 11] : []);
     context.beginPath();
     let active = false;
@@ -765,6 +769,13 @@ function drawPosterLines(context: CanvasRenderingContext2D, points: readonly Pos
       context.lineTo(projected[index].x, projected[index].y);
       active = true;
     }
+    if (style.glow) {
+      context.globalAlpha = .22;
+      context.lineWidth = width + 10;
+      context.stroke();
+    }
+    context.globalAlpha = dashed ? .89 : .97;
+    context.lineWidth = width;
     context.stroke();
   }
   context.restore();
@@ -1145,6 +1156,7 @@ function nativeCaptureRequest(model: SharePosterModel, rect: PosterMapRect, prog
     pixelWidth,
     pixelHeight,
     cityNames: model.spec.includeCityNames,
+    simplifyLabels: model.spec.trailStyle.simplifyLabels,
     points: model.points.map(point => ({ lat: point.lat, lng: point.lng })),
   };
 }
@@ -1173,7 +1185,8 @@ function drawNativeRoute(context: CanvasRenderingContext2D, model: SharePosterMo
   const showRouteMode = model.spec.mapLayerMode === 'route' || model.spec.mapLayerMode === 'both';
   if (showHeat) drawPosterHeat(context, overlayProjected.slice(0, routeIndex + 1).filter((_, index) => Boolean(visiblePoints[index].photoId)),
     x, y, width, Math.max(1, protectedTop - y), showRouteMode ? 0.62 : 0.9);
-  if (showRouteMode && model.spec.showTrailLine) drawPosterLines(context, visiblePoints, overlayProjected, colors.line);
+  if (showRouteMode && model.spec.showTrailLine) drawPosterLines(context, visiblePoints, overlayProjected, model.spec.trailStyle,
+    trailStrokeColor(model.spec.trailStyle, model.spec.nativeMapDark));
   overlayProjected.forEach((point, index) => {
     const last = index === overlayProjected.length - 1;
     if (!last && !visiblePoints[index].photoId) return;
@@ -1240,7 +1253,8 @@ function drawRoute(context: CanvasRenderingContext2D, model: SharePosterModel, x
   if (showHeat) {
     drawPosterHeat(context, visitedProjected, x, y, width, height, showRouteMode ? 0.62 : 0.9);
   }
-  if (showRouteMode && model.spec.showTrailLine) drawPosterLines(context, visiblePoints, visibleProjected, colors.line);
+  if (showRouteMode && model.spec.showTrailLine) drawPosterLines(context, visiblePoints, visibleProjected, model.spec.trailStyle,
+    trailStrokeColor(model.spec.trailStyle, model.spec.template === 'night'));
   visibleProjected.forEach((point, index) => {
     if (index !== visible - 1 && !visiblePoints[index].photoId) return;
     const showMarker = !showHeat || index === visible - 1 || (showRouteMode && (!index || visiblePoints[index].startsSegment));

@@ -5,6 +5,7 @@ import { photoTrail } from '../../android/web/trail.ts';
 import { readBirthdayYear } from '../../android/web/useBirthdayDates.ts';
 import { readFestivalSelection } from '../../android/web/photoContext.ts';
 import { contextWeatherTarget, photoCelebrations, trailCelebrations, uniqueWeatherTargets, weatherDisplay, type WeatherResult } from '../../android/web/weatherDisplay.ts';
+import { filterPhotosByWeather } from '../../android/web/weatherFilter.ts';
 
 function picture(id: string, instant: string, lat = 30.25, lng = 120.17): Photo {
   const time = Date.parse(instant);
@@ -35,8 +36,18 @@ test('无拍摄小时数据时明确显示当日温度范围，空数据及失�
   assert.equal(weatherDisplay(target, summary)?.hourly, false);
   assert.equal(weatherDisplay(target, summary)?.thermal, 'cold');
   assert.equal(weatherDisplay(target, summary)?.temperature, '-3～-1℃');
+  assert.equal(weatherDisplay(target, { ...summary, weather: { ...summary.weather!,
+    hours: [{ time: target.time, code: null, temp: -2 }] } })?.kind, 'snow');
   assert.equal(weatherDisplay(target, { ...summary, status: 'error' }), undefined);
   assert.equal(weatherDisplay(target, { ...summary, weather: { ...summary.weather!, code: null, min: null, max: null } }), undefined);
+});
+
+test('天气筛选可以多选，并按独立条件查找无天气记录的照片', () => {
+  const photos = [{ id: 'missing' }, { id: 'rain' }, { id: 'sun' }, { id: 'snow' }];
+  const index = new Map([['rain', 'rain'], ['sun', 'sun'], ['snow', 'snow']] as const);
+  assert.deepEqual(filterPhotosByWeather(photos, index, ['rain', 'snow']), [photos[1], photos[3]]);
+  assert.deepEqual(filterPhotosByWeather(photos, index, ['none']), [photos[0]]);
+  assert.equal(filterPhotosByWeather(photos, index, []), photos);
 });
 
 test('轨迹节日与生日标记落在当日第一张照片，后续同日照片复用标签', () => {

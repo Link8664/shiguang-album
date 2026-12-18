@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Photo } from '../../src/data';
+import { haversineKm } from '../../src/lib/photos.ts';
 import { emptyGeoAlbumSnapshot, readGeoAlbumSnapshot, writeGeoAlbumSnapshot, type GeoAlbumSnapshot, type StoredClassification, type StoredPlace } from './geoAlbumStore.ts';
 
 export type GeoAlbum = { id: string; name: string; subtitle?: string; level: 'city' | 'region'; photos: Photo[] };
@@ -48,6 +49,13 @@ export function createCityIndex(cities: readonly CityRecord[]): CityIndex {
   const valid = cities.filter(city => Number.isFinite(city[3]) && Number.isFinite(city[4]) && city[3] >= -90 && city[3] <= 90 && city[4] >= -180 && city[4] <= 180);
   return { root: buildTree(valid.map(city => ({ city, point: sphericalPoint(city[3], city[4]) }))) };
 }
+
+let cityIndexPromise: Promise<CityIndex> | undefined;
+export function loadCityIndex(): Promise<CityIndex> {
+  cityIndexPromise ??= import('./cities.json').then(({ default: cities }) => createCityIndex(cities as unknown as CityRecord[]))
+    .catch(error => { cityIndexPromise = undefined; throw error; });
+  return cityIndexPromise;
+}
 function squaredDistance(a: readonly number[], b: readonly number[]) {
   const x = a[0] - b[0]; const y = a[1] - b[1]; const z = a[2] - b[2]; return x * x + y * y + z * z;
 }
@@ -86,6 +94,19 @@ export function regionForCity(city: CityRecord): StoredPlace {
   const unresolved = country === '中国' ? '省份待确认' : '地区待确认';
   const name = admin || unresolved; const subtitle = admin ? country || undefined : country || '国家待确认';
   return { id: placeId('region', name, subtitle), name, subtitle };
+}
+
+export function playbackPlace(index: CityIndex, { lat, lng }: Pick<Photo, 'lat' | 'lng'>): string[] | undefined {
+  if (lat === undefined || lng === undefined) return undefined;
+  const city = nearestCity(index, lat, lng);
+  if (!city) return undefined;
+  const region = regionForCity(city);
+  const nearby = haversineKm(lat, lng, city[3], city[4]) > 22;
+  const direct = MUNICIPALITY[city[0]];
+  const cityLabel = (direct || city[0]) + (nearby ? '附近' : '');
+  if (direct) return [cityLabel];
+  const regionLabel = region.name.endsWith('待确认') ? region.subtitle : region.name;
+  return regionLabel && regionLabel !== city[0] && !regionLabel.endsWith('待确认') ? [cityLabel, regionLabel] : [cityLabel];
 }
 export function classifyPhotos(photos: readonly Photo[], index: CityIndex, maxKm = 75): Record<string, StoredClassification> {
   const result: Record<string, StoredClassification> = {}; const coordinateCache = new Map<string, CityRecord | null>();
@@ -189,9 +210,9 @@ export function useGeoAlbums(photos: readonly Photo[], enabled: boolean, pruneMi
     const stillActive = () => analysisEpoch.current === epoch && activeInputs.current.enabled;
     setAnalyzing(true); setError(undefined);
     try {
-      const { default: cities } = await import('./cities.json');
+      const index = await loadCityIndex();
       if (!stillActive()) return;
-      const analyzed = await classifyPhotosAsync(photos, createCityIndex(cities as unknown as CityRecord[]), 75, stillActive);
+      const analyzed = await classifyPhotosAsync(photos, index, 75, stillActive);
       if (!stillActive()) return;
       const authorizedIdentities = new Set(photos.map(photoIdentity));
       const analyzedIdentities = new Set(photos.filter(photo => photo.metadataPending !== true).map(photoIdentity));

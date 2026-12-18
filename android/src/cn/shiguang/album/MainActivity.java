@@ -1220,6 +1220,7 @@ public final class MainActivity extends Activity {
                 case "place-target": nativeMap.showPlace(command); break;
                 case "trail": nativeMap.updateTrail(command); break;
                 case "trail-context": nativeMap.updateTrailContext(command); break;
+                case "trail-style": nativeMap.updateTrailStyle(command); break;
                 case "bubble-style": nativeMap.updateBubbleStyle(command); break;
                 case "locate": nativeMap.locate(instance); break;
                 case "device-position": nativeMap.showDevicePosition(command); break;

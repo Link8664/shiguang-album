@@ -23,8 +23,8 @@ async function requestWeather(path: string, targets: readonly WeatherTarget[], u
   return read<WeatherResult[]>(path + 'weather-request/' + encode({ items, urgent, cacheOnly }), signal);
 }
 
-/** Reads the weather already on the phone without scheduling network lookups for an export. */
-export async function readCachedPhotoWeather(path: string, photos: readonly Photo[], signal: AbortSignal) {
+/** Reads weather already on the phone without scheduling network lookups. */
+export async function readCachedPhotoWeather(path: string, photos: readonly Photo[], signal: AbortSignal, strict = false) {
   const targets = uniqueWeatherTargets(photos);
   const cached = new Map<string, WeatherResult>();
   for (let start = 0; start < targets.length; start += BATCH_SIZE) {
@@ -32,8 +32,9 @@ export async function readCachedPhotoWeather(path: string, photos: readonly Phot
     try {
       const rows = await requestWeather(path, targets.slice(start, start + BATCH_SIZE), false, signal, true);
       for (const row of rows) if (row.status === 'ready') cached.set(row.key, row);
-    } catch {
+    } catch (error) {
       signal.throwIfAborted();
+      if (strict) throw error;
       break;
     }
   }

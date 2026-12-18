@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { calendarText, festivalsForDate } from '../../android/web/photoContext.ts';
 import { mapCelebrationLanguage, mapTextLanguage, mapTextReadouts, mapTextVerticalUnits, readMapTextPreferences } from '../../android/web/mapText.ts';
+import { createCityIndex, playbackPlace } from '../../android/web/geoAlbums.ts';
 
 test('地图文字保留旧版天气样式并校正超出范围的字体和位置', () => {
   const migrated = readMapTextPreferences(null, 'glass');
@@ -14,6 +15,17 @@ test('地图文字保留旧版天气样式并校正超出范围的字体和位�
   assert.equal(saved.dateSource, 'today');
   assert.equal(saved.language, 'zh-Hant');
   assert.deepEqual(readMapTextPreferences(JSON.stringify(saved)), saved);
+});
+
+test('地名使用离线省市信息，远离城市中心时标为附近，并忽略无匹配坐标', () => {
+  const cities = createCityIndex([['苏州', '', 'Jiangsu · China', 31.3, 120.6, 5_000_000]]);
+  assert.deepEqual(playbackPlace(cities, { lat: 31.3, lng: 120.6 }), ['苏州', '江苏省']);
+  assert.deepEqual(playbackPlace(cities, { lat: 31.6, lng: 120.6 }), ['苏州附近', '江苏省']);
+  assert.equal(playbackPlace(cities, { lat: 40, lng: 116 }), undefined);
+  assert.equal(playbackPlace(cities, {}), undefined);
+  const saved = readMapTextPreferences('{"placeEnabled":false}');
+  assert.equal(saved.placeEnabled, false);
+  assert.deepEqual(mapTextReadouts(saved, { place: ['苏州', '江苏省'] }), []);
 });
 
 test('公历、星期和闰月农历按同一天独立显示，支持繁体', () => {

@@ -9,6 +9,7 @@ import { MAX_TRAIL_CHUNK_SIZE, trailChunk } from './trailTransport';
 import { mapTextVerticalUnits } from './mapText.ts';
 import type { PlaceResult } from './PlaceSearch';
 import type { PrivacyCover } from './privacyCover';
+import { DEFAULT_TRAIL_STYLE, TRAIL_COLORS } from './trailStyle';
 import CoordinateProgress, { type PhotoProgress } from './CoordinateProgress';
 
 type Lookup = { keyword: string; request: number };
@@ -38,7 +39,8 @@ function clipped(value: string, maximum: number) {
 
 export default function NativePhotoMap({ path, photos, contextPhotos, selection, viewKey, onSelect, holdCenter, followOutside, onViewportChange, onBrowseViewport,
   onOpenPhoto, onFailure, onMenu, onAlbums, onDiscovery, onShare, shareAvailable, topInset = 0, covered, lookup, onSearch, target, onPlaceArea, trail, onReadyChange,
-  devicePosition, onLocateDevice, locateDeviceUrl, locating, progress, onTrailFrame, onInspectProgress, loading, bubbleStyle, trailContext, privacyCover }: PhotoMapProps & {
+  devicePosition, onLocateDevice, locateDeviceUrl, locating, progress, onTrailFrame, onInspectProgress, loading, bubbleStyle, trailContext, privacyCover,
+  trailStyle = DEFAULT_TRAIL_STYLE }: PhotoMapProps & {
   path: string;
   covered: boolean;
   privacyCover?: PrivacyCover;
@@ -299,6 +301,12 @@ export default function NativePhotoMap({ path, photos, contextPhotos, selection,
   useEffect(() => {
     if (ready && !covered && bubbleStyle) command(path, instance, { type: 'bubble-style', ...bubbleStyle });
   }, [path, instance, ready, covered, bubbleStyle]);
+
+  const simplifyLabels = Boolean(trail) && trailStyle.simplifyLabels;
+  useEffect(() => {
+    if (ready && !covered) command(path, instance, { type: 'trail-style', ...TRAIL_COLORS[trailStyle.color],
+      width: trailStyle.width, glow: trailStyle.glow, simplifyLabels });
+  }, [path, instance, ready, covered, trailStyle, simplifyLabels]);
 
   useEffect(() => {
     if (!ready || covered) { lastTrailContext.current = undefined; return; }

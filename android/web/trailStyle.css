@@ -1,0 +1,9 @@
+.trail-style-settings { padding: 5px 0 2px; }
+.trail-style-sample {
+  display: grid; place-items: center; min-height: 48px; overflow: hidden;
+  border: 1px solid var(--app-line); border-radius: 11px; background: var(--app-soft-surface);
+}
+.trail-style-sample span { display: block; width: 72%; border-radius: 999px; }
+.trail-style-colors { margin: 9px 0 4px; }
+.trail-style-colors button { display: flex; align-items: center; justify-content: center; gap: 4px; }
+.trail-style-colors button span { display: inline-block; width: 9px; height: 9px; border-radius: 50%; flex: none; }

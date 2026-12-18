@@ -75,10 +75,11 @@ final class PosterMapCapture {
         final double longitude;
         final double pixelsPerDegree;
         final boolean cityNames;
+        final boolean simplifyLabels;
         final List<LatLng> points;
 
         private Request(long id, long generation, int width, int height, double latitude,
-                double longitude, double pixelsPerDegree, boolean cityNames, List<LatLng> points) {
+                double longitude, double pixelsPerDegree, boolean cityNames, boolean simplifyLabels, List<LatLng> points) {
             this.id = id;
             this.generation = generation;
             this.width = width;
@@ -87,6 +88,7 @@ final class PosterMapCapture {
             this.longitude = longitude;
             this.pixelsPerDegree = pixelsPerDegree;
             this.cityNames = cityNames;
+            this.simplifyLabels = simplifyLabels;
             this.points = points;
         }
 
@@ -117,7 +119,7 @@ final class PosterMapCapture {
                 points.add(new LatLng(lat, lng));
             }
             return new Request(id, generation, width, height, latitude, longitude, scale,
-                    json.optBoolean("cityNames", true), points);
+                    json.optBoolean("cityNames", true), json.optBoolean("simplifyLabels"), points);
         }
     }
 
@@ -352,7 +354,7 @@ final class PosterMapCapture {
             }
             if (screenshotScheduled || screenshotInFlight) return;
             owner.applySharedQuickFilters(map, center, view.getWidth(), view.getHeight(),
-                    "poster", pending.cityNames, settled.zoom);
+                    "poster", pending.cityNames, settled.zoom, pending.simplifyLabels);
             screenshotScheduled = true;
             ui.postDelayed(() -> screenshot(active), 180);
         } catch (RuntimeException error) {

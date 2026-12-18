@@ -2,13 +2,12 @@ import { useMemo, useState } from 'react';
 import AlbumBottomSheet from './AlbumBottomSheet.tsx';
 import MapTextReadouts from './MapTextReadouts.tsx';
 import {
-  dateForDevice, defaultMapTextLayout, defaultMapTextSize, mapTextLanguage, mapTextReadouts, MAP_TEXT_LAYERS, MAP_TEXT_MAX_SIZE,
+  dateForDevice, defaultMapTextLayout, defaultMapTextSize, mapTextLanguage, mapTextReadouts, MAP_TEXT_LAYERS, MAP_TEXT_LAYER_NAMES, MAP_TEXT_MAX_SIZE,
   MAP_TEXT_MIN_SIZE, MAP_TEXT_STYLES, type MapTextLayer, type MapTextLayout, type MapTextPreferences, type MapTextStyle,
 } from './mapText.ts';
 import type { TrailWeather } from './TrailMapContext.ts';
 import { calendarText } from './photoContext.ts';
 
-const layerNames = { weather: '天气', holiday: '节日', date: '日期' };
 const styleNames = { overlay: '浮光大字', glass: '磨砂卡片', plain: '极简文字', stamp: '印章边框' };
 const dateFieldNames = { gregorian: '公历年月日', weekday: '星期', lunar: '农历' };
 const sampleWeather: TrailWeather = { label: '多云', temperature: '21℃', kind: 'cloud', thermal: 'normal' };
@@ -30,9 +29,9 @@ export default function MapTextSettings({ value, onChange, onClose, weatherOpaci
   });
   const previewDay = value.dateSource === 'today' ? dateForDevice() : '2026-10-01';
   const previewDate = useMemo(() => calendarText(previewDay), [previewDay]);
-  const preview = mapTextReadouts({ ...value, dateEnabled: true }, {
+  const preview = mapTextReadouts({ ...value, dateEnabled: true, placeEnabled: true }, {
     weather: sampleWeather, holiday: mapTextLanguage('国庆节', value.language),
-    date: previewDate,
+    date: previewDate, place: ['苏州', '江苏省'],
   });
   const position = (key: 'x' | 'y', name: string) => <label className="map-text-slider">
     <span>{name}</span><input type="range" min={0} max={100} value={layout[key]}
@@ -44,7 +43,7 @@ export default function MapTextSettings({ value, onChange, onClose, weatherOpaci
     <div className="map-text-settings">
       <div className="map-text-choices map-text-layer-choices" role="group" aria-label="地图文字类别">
         {MAP_TEXT_LAYERS.map(item => <button key={item} type="button" aria-pressed={item === layer}
-          onClick={() => setLayer(item)}>{layerNames[item]}</button>)}
+          onClick={() => setLayer(item)}>{MAP_TEXT_LAYER_NAMES[item]}</button>)}
       </div>
       <div className="map-text-preview" aria-label="样式预览" lang={value.language}>
         <MapTextReadouts readouts={preview} weatherKind={sampleWeather.kind} weatherOpacity={weatherOpacity / 100}
@@ -53,7 +52,7 @@ export default function MapTextSettings({ value, onChange, onClose, weatherOpaci
       <div className="map-text-preview-actions"><span>拖动选中的文字调整位置</span>
         <button type="button" onClick={() => updateLayout(defaultMapTextLayout(layer))}>重置当前样式</button>
       </div>
-      <div className="map-text-choices map-text-style-choices" role="group" aria-label={`${layerNames[layer]}样式`}>
+      <div className="map-text-choices map-text-style-choices" role="group" aria-label={`${MAP_TEXT_LAYER_NAMES[layer]}样式`}>
         {MAP_TEXT_STYLES.map(style => <button key={style} type="button" aria-pressed={layout.style === style}
           onClick={() => chooseStyle(style)}>{styleNames[style]}</button>)}
       </div>
@@ -77,6 +76,10 @@ export default function MapTextSettings({ value, onChange, onClose, weatherOpaci
         <input type="range" min={20} max={80} step={5} value={weatherOpacity} aria-valuetext={`${weatherOpacity}%`}
           onChange={event => onWeatherOpacityChange(event.target.valueAsNumber)}/><output>{weatherOpacity}%</output>
       </label>}
+      {layer === 'place' && <div className="map-text-calendar-fields">
+        <label><input type="checkbox" checked={value.placeEnabled}
+          onChange={event => onChange({ ...value, placeEnabled: event.target.checked })}/>回放时显示地名</label>
+      </div>}
       {layer === 'date' && <div className="map-text-calendar-fields">
         <label><input type="checkbox" checked={value.dateEnabled}
           onChange={event => onChange({ ...value, dateEnabled: event.target.checked })}/>地图上显示日期</label>

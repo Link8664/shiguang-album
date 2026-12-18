@@ -46,13 +46,13 @@ final class MapText {
 
     static List<Readout> read(JSONArray values, String language) {
         if (values == null) return Collections.emptyList();
-        List<Readout> output = new ArrayList<>(3);
-        for (int index = 0; index < Math.min(values.length(), 3); index++) {
+        List<Readout> output = new ArrayList<>(4);
+        for (int index = 0; index < Math.min(values.length(), 4); index++) {
             JSONObject value = values.optJSONObject(index);
             if (value == null) continue;
             JSONArray lines = value.optJSONArray("lines");
             String layer = value.optString("layer"), style = value.optString("style");
-            if (lines == null || !("weather".equals(layer) || "holiday".equals(layer) || "date".equals(layer))
+            if (lines == null || !("weather".equals(layer) || "holiday".equals(layer) || "date".equals(layer) || "place".equals(layer))
                     || !("overlay".equals(style) || "glass".equals(style) || "plain".equals(style) || "stamp".equals(style))) continue;
             List<List<String>> content = new ArrayList<>(3);
             for (int line = 0; line < Math.min(lines.length(), 3); line++) {

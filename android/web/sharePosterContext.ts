@@ -3,6 +3,7 @@ import { mapTextReadouts, type MapTextLayer, type MapTextPreferences } from './m
 import { calendarText, type FestivalFilter } from './photoContext.ts';
 import { contextDay, mapCelebrationLabel, photoCelebrations, type BirthdayDates } from './weatherDisplay.ts';
 import type { TrailWeather } from './TrailMapContext.ts';
+import { playbackPlace, type CityIndex } from './geoAlbums.ts';
 
 export type ShareReadoutLayers = Record<MapTextLayer, boolean>;
 
@@ -18,8 +19,8 @@ export type ShareReadoutSettings = {
 const noBirthdays: BirthdayDates = new Map();
 
 export function prepareShareReadouts(settings: ShareReadoutSettings, layers: ShareReadoutLayers,
-  cachedWeather?: ReadonlyMap<string, TrailWeather>) {
-  const preferences = { ...settings.preferences, dateEnabled: layers.date };
+  cachedWeather?: ReadonlyMap<string, TrailWeather>, cityIndex?: CityIndex) {
+  const preferences = { ...settings.preferences, dateEnabled: layers.date, placeEnabled: layers.place };
   const readouts = new Map<string, { text: ReturnType<typeof mapTextReadouts>; weatherKind?: TrailWeather['kind'] }>();
   const calendars = new Map<string, ReturnType<typeof calendarText>>();
   return {
@@ -34,7 +35,8 @@ export function prepareShareReadouts(settings: ShareReadoutSettings, layers: Sha
       if (day && !calendars.has(day)) calendars.set(day, calendarText(day));
       const holiday = layers.holiday
         ? mapCelebrationLabel(photoCelebrations(photo, settings.festivalSelection, noBirthdays), preferences.language) : undefined;
-      const frame = { text: mapTextReadouts(preferences, { date: day ? calendars.get(day) : undefined, holiday, weather }),
+      const place = layers.place && cityIndex ? playbackPlace(cityIndex, photo) : undefined;
+      const frame = { text: mapTextReadouts(preferences, { date: day ? calendars.get(day) : undefined, holiday, weather, place }),
         weatherKind: weather?.kind };
       readouts.set(photo.id, frame);
       return frame;

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ArrowLeft, Check, Images, Image as ImageIcon, CalendarDays, Search, Play, Pause, Maximize2, Minimize2, X, Database, ChevronRight, Settings, Share2, PanelsTopLeft, Pin, Map, Train, MoreHorizontal } from 'lucide-react';
+import { ArrowLeft, Check, Images, Image as ImageIcon, CalendarDays, CloudSun, Search, Play, Pause, Maximize2, Minimize2, X, Database, ChevronRight, Settings, Share2, PanelsTopLeft, Pin, Map, Train, MoreHorizontal } from 'lucide-react';
 import { demoAlbums, type Photo } from '../../src/data';
 import { localDemoPhotos } from '../../src/localExamples';
 import { filterPhotos, formatPhotoDate, haversineKm } from '../../src/lib/photos';
@@ -28,11 +28,16 @@ import TrailProgress from './TrailProgress';
 import AlbumBottomSheet from './AlbumBottomSheet';
 import FestivalPicker from './FestivalPicker';
 import MapTextSettings from './MapTextSettings';
+import TrailStyleSettings from './TrailStyleSettings';
+import { readTrailStyle, TRAIL_STYLE_STORAGE_KEY } from './trailStyle';
 import PrivacyCoverArtwork, { PrivacyCoverContext } from './PrivacyCoverArtwork';
 import PrivacyCoverSettings from './PrivacyCoverSettings';
 import { PRIVACY_ENABLED_KEY } from './privacyCover';
 import usePrivacyCover from './usePrivacyCover';
 import WeatherReading from './WeatherReading';
+import WeatherFilterDialog from './WeatherFilterDialog';
+import { filterPhotosByWeather, WEATHER_FILTER_LABELS } from './weatherFilter';
+import useWeatherFilterIndex from './useWeatherFilterIndex';
 import CacheDialog from './CacheDialog';
 import DiscoveryPage from './DiscoveryPage';
 import { AnniversaryMapYearSelector } from './OnThisDay.tsx';
@@ -45,7 +50,7 @@ import BubbleSettings from './BubbleSettings.tsx';
 import { readBubbleStyle, type BubbleStyle } from './bubbleSettings';
 import { CAMERA_SPEEDS, readCameraSpeed } from './cameraMotion';
 import { pickStartupAlbum, readDefaultAlbumPreference, readLastAlbumId, saveDefaultAlbumPreference, saveLastAlbumId, type DefaultAlbumPreference } from './defaultAlbum';
-import { useGeoAlbums, type GeoAlbum } from './geoAlbums';
+import { loadCityIndex, playbackPlace, useGeoAlbums, type CityIndex, type GeoAlbum } from './geoAlbums';
 import { encodeWidgetPlaces, parseWidgetOpenRequest, resolveWidgetTimeRange, summarizeWidgetPlaces, widgetBoundsView, type WidgetOpenRequest } from './widgetSync';
 import { buildTripEdges, readTransportEmojis, type TripEdge, type TransportEmoji } from './roadRoutes';
 import RoadNetworkDialog from './RoadNetworkDialog';
@@ -56,7 +61,7 @@ import { contextDay, photoCelebrations, celebrationLabel, mapCelebrationLabel, t
 import { calendarText, FESTIVAL_SELECTION_KEY, readFestivalSelection } from './photoContext';
 import { usePhotoWeather } from './usePhotoWeather';
 import { useBirthdayDates } from './useBirthdayDates';
-import type { TrailMapContext } from './TrailMapContext';
+import type { TrailMapContext, TrailWeatherKind } from './TrailMapContext';
 import { dateForDevice, MAP_TEXT_STORAGE_KEY, mapCelebrationLanguage, mapTextLanguage, mapTextReadouts, readMapTextPreferences } from './mapText';
 import ChoiceSelect, { closeChoiceSelect } from './ChoiceSelect';
 import '../../src/styles.css';
@@ -164,6 +169,9 @@ function App() {
   const [libraryRevision, setLibraryRevision] = useState(0);
   const [visible, setVisible] = useState<Photo[]>([]);
   const [range, setRange] = useState<[number, number] | null>(null);
+  const [weatherFilter, setWeatherFilter] = useState<TrailWeatherKind[]>([]);
+  const [weatherFilterOpen, setWeatherFilterOpen] = useState(false);
+  const activeWeatherFilter = useRef(false);
   const [anniversary, setAnniversary] = useState<AnniversarySelection | null>(null);
   const [anniversaryDate, setAnniversaryDate] = useState<AnniversaryDate>();
   const [overviewFit, setOverviewFit] = useState(0);
@@ -247,10 +255,13 @@ function App() {
   const [festivalSelection, setFestivalSelection] = useState(() => readFestivalSelection(localStorage.getItem(FESTIVAL_SELECTION_KEY)));
   const [festivalPicker, setFestivalPicker] = useState(false);
   const [playbackOptionsOpen, setPlaybackOptionsOpen] = useState(false);
+  const [trailStyleOpen, setTrailStyleOpen] = useState(false);
+  const [trailStyle, setTrailStyle] = useState(() => readTrailStyle(localStorage.getItem(TRAIL_STYLE_STORAGE_KEY)));
   const [contextEffects, setContextEffects] = useState(() => localStorage.getItem('shiguang-hide-context-effects') !== 'true');
   const [mapWeatherVisible, setMapWeatherVisible] = useState(() => localStorage.getItem('shiguang-hide-map-weather') !== 'true');
   const [mapTextSettingsOpen, setMapTextSettingsOpen] = useState(false);
   const [mapText, setMapText] = useState(() => readMapTextPreferences(localStorage.getItem(MAP_TEXT_STORAGE_KEY), localStorage.getItem('shiguang-map-weather-style')));
+  const [playbackCityIndex, setPlaybackCityIndex] = useState<CityIndex>();
   const [today, setToday] = useState(dateForDevice);
   const [mapWeatherOpacity, setMapWeatherOpacity] = useState(() => Math.max(20, Math.min(80,
     Number(localStorage.getItem('shiguang-map-weather-opacity')) || 45)));
@@ -284,7 +295,7 @@ function App() {
   const lastHeatPublish = useRef(0);
   const recordMap = (message: string) => setMapLog(entries => appendMapLog(entries, message));
   const mapActive = online && Boolean(album);
-  const scope = useMemo(() => crypto.randomUUID(), [album?.id, geoAlbumId, range?.[0], range?.[1], anniversary?.month, anniversary?.day, anniversary?.year]);
+  const scope = useMemo(() => crypto.randomUUID(), [album?.id, geoAlbumId, range?.[0], range?.[1], anniversary?.month, anniversary?.day, anniversary?.year, weatherFilter]);
   const follow = usePhotoFollow(scope);
   const avatarUrl = path + 'trail-avatar?v=' + avatarRevision;
   const locateReset = useRef(0);
@@ -360,6 +371,7 @@ function App() {
     return () => document.removeEventListener('visibilitychange', visibility);
   }, []);
   useEffect(() => { localStorage.setItem(MAP_TEXT_STORAGE_KEY, JSON.stringify(mapText)); }, [mapText]);
+  useEffect(() => { localStorage.setItem(TRAIL_STYLE_STORAGE_KEY, JSON.stringify(trailStyle)); }, [trailStyle]);
   useEffect(() => {
     if (!activePage) return;
     let timer: number;
@@ -424,6 +436,13 @@ function App() {
   };
   const resetFilters = () => {
     clearArea(); stopPlayback(); closeSearch(); setCalendarOpen(false); setRange(null); setAnniversary(null); setWidgetRoute(null); setWidgetPlaybackArea(undefined); setWholeYearPlayback(false); setVisible([]); setOpened(undefined);
+    setWeatherFilter([]); setWeatherFilterOpen(false);
+  };
+  const applyWeatherFilter = (value: TrailWeatherKind[]) => {
+    setWeatherFilterOpen(false);
+    if (!value.length && !weatherFilter.length) return;
+    stopPlayback(); follow.reset(); setVisible([]); setScrolled(false);
+    setWeatherFilter(value);
   };
   const updateDefaultAlbum = (next: DefaultAlbumPreference) => {
     setDefaultAlbumPref(saveDefaultAlbumPreference(next));
@@ -491,7 +510,11 @@ function App() {
       if (detail.refreshBirthdays) setBirthdayRefresh(value => value + 1);
       if (detail.error) setDeletedNotice(detail.error);
     };
-    const weatherCleared = () => { setCacheRevision(value => value + 1); setDeletedNotice('已清除历史天气缓存'); };
+    const weatherCleared = () => {
+      if (activeWeatherFilter.current) { stopPlayback(); follow.reset(); setVisible([]); }
+      setCacheRevision(value => value + 1);
+      setDeletedNotice('已清除历史天气缓存');
+    };
     window.addEventListener('album-device-position', position);
     window.addEventListener('album-device-position-error', locationError);
     window.addEventListener('album-photo-trash', trash);
@@ -776,7 +799,26 @@ function App() {
   const anniversaryItems = useMemo(() => anniversaryModel && anniversary ? [...anniversaryPhotos(anniversaryModel, anniversary.year)].sort((a,b) => Date.parse(b.takenAt) - Date.parse(a.takenAt)) : null,
     [anniversaryModel, anniversary?.year]);
   const dateScopePhotos = anniversaryItems ?? availablePhotos;
-  const timePhotos = useMemo(() => range ? filterPhotos(dateScopePhotos, { start: range[0], end: range[1] }) : dateScopePhotos, [dateScopePhotos, range]);
+  const datePhotos = useMemo(() => range ? filterPhotos(dateScopePhotos, { start: range[0], end: range[1] }) : dateScopePhotos, [dateScopePhotos, range]);
+  const weatherEnabled = Boolean(access?.weatherEnabled && access.location);
+  const usingWeatherFilter = weatherFilter.length > 0 && weatherEnabled;
+  activeWeatherFilter.current = usingWeatherFilter;
+  const needsWeatherIndex = weatherEnabled && (weatherFilterOpen || usingWeatherFilter);
+  const weatherFilterPhotos = useMemo(() => needsWeatherIndex && reader.current ? datePhotos.map(reader.current.lookup) : datePhotos,
+    [needsWeatherIndex, datePhotos, heatRevision]);
+  const weatherFilterCandidates = useMemo(() => {
+    if (!weatherFilterOpen || (!place && !bounds)) return datePhotos;
+    if (place) return filterPhotos(weatherFilterPhotos, { near: place });
+    return bounds ? weatherFilterPhotos.filter(photo => inViewport(photo, bounds)) : datePhotos;
+  }, [weatherFilterOpen, weatherFilterPhotos, datePhotos, place, bounds]);
+  const weatherIndex = useWeatherFilterIndex(path, weatherFilterPhotos,
+    needsWeatherIndex && activePage && !cacheWorking && (!playback || weatherFilterOpen), cacheRevision);
+  const timePhotos = useMemo(() => usingWeatherFilter ? filterPhotosByWeather(datePhotos, weatherIndex.index, weatherFilter) : datePhotos,
+    [datePhotos, weatherIndex.index, weatherFilter, usingWeatherFilter]);
+  useEffect(() => {
+    if (weatherEnabled || !weatherFilter.length) return;
+    stopPlayback(); follow.reset(); setWeatherFilter([]); setVisible([]);
+  }, [weatherEnabled, weatherFilter.length]);
   const roadLibrary = useMemo(() => roadOpen ? (reader.current ? photos.map(reader.current.lookup) : photos) : emptyPhotos,
     [roadOpen, photos, heatRevision]);
   // Refresh individual bubbles during scrolling and rebuild the full heat input
@@ -890,18 +932,20 @@ function App() {
     ? reader.current?.lookup(following) ?? following : undefined;
   const mapped = useMemo(() => {
     const photos = reader.current ? visible.map(reader.current.lookup) : visible;
-    return pendingPhoto ? [pendingPhoto, ...photos.filter(photo => photo.id !== pendingPhoto.id)] : photos;
-  }, [visible, revision, pendingPhoto]);
-  const browseDates = useMemo(() => playbackDates(range, dateScopePhotos), [range, dateScopePhotos]);
+    const candidates = pendingPhoto ? [pendingPhoto, ...photos.filter(photo => photo.id !== pendingPhoto.id)] : photos;
+    return usingWeatherFilter ? filterPhotosByWeather(candidates, weatherIndex.index, weatherFilter) : candidates;
+  }, [visible, revision, pendingPhoto, usingWeatherFilter, weatherIndex.index, weatherFilter]);
+  const playbackScopePhotos = usingWeatherFilter ? timePhotos : dateScopePhotos;
+  const browseDates = useMemo(() => playbackDates(range, playbackScopePhotos), [range, playbackScopePhotos]);
   const coordinateProgress = reader.current?.progress() ?? (access?.location || (album && samples.some(item => item.id === album.id))
     ? {total:photos.length, resolved:photos.length, located:located.length} : null);
   const selectedPlaybackDates = playback?.dates ?? browseDates;
   const playbackDateStart = selectedPlaybackDates?.[0];
   const playbackDateEnd = selectedPlaybackDates?.[1];
   const playbackArea = playback?.area;
-  const playbackPhotos = useMemo(() => playbackDateStart === undefined ? emptyPhotos : filterPhotos(dateScopePhotos, {
+  const playbackPhotos = useMemo(() => playbackDateStart === undefined ? emptyPhotos : filterPhotos(playbackScopePhotos, {
     start: playbackDateStart, end: playbackDateEnd,
-  }), [dateScopePhotos, playbackDateStart, playbackDateEnd]);
+  }), [playbackScopePhotos, playbackDateStart, playbackDateEnd]);
   const trackPending = useMemo(() => playbackPhotos.some(photo =>
     (reader.current?.lookup(photo) ?? photo).metadataPending), [playbackPhotos, heatRevision]);
   const readyTrail = (area: { bounds: Viewport | null; place: MapSelection | null }) => {
@@ -912,8 +956,10 @@ function App() {
   useEffect(() => {
     if (scanPaused || cacheWorking || discoverySeparate) { reader.current?.focus([]); return; }
     reader.current?.focus(selectedPhoto ? [selectedPhoto, ...visible] : visible,
-      cacheOpen || discoveryOpen || geoAlbumId ? photos : playback?.status === 'loading' ? playbackPhotos : needsScan ? timePhotos : undefined);
-  }, [visible, selectedPhoto, photos, timePhotos, needsScan, playback?.status, playbackPhotos, scanPaused, cacheWorking, cacheOpen, discoveryOpen, discoverySeparate, geoAlbumId]);
+      cacheOpen || discoveryOpen || geoAlbumId ? photos : needsWeatherIndex ? datePhotos
+        : playback?.status === 'loading' ? playbackPhotos : needsScan ? timePhotos : undefined);
+  }, [visible, selectedPhoto, photos, timePhotos, needsScan, playback?.status, playbackPhotos, scanPaused, cacheWorking, cacheOpen,
+    discoveryOpen, discoverySeparate, geoAlbumId, needsWeatherIndex, datePhotos]);
 
   const startTrail = (allowWaiting: boolean, forcedArea?: StopPlayback['area']) => {
     if (!selectedPlaybackDates) {
@@ -1014,7 +1060,7 @@ function App() {
   const deliveryReady = Boolean(playback && trailFrameDelivered?.route === playback.id
     && trailFrameDelivered.step === playback.step && trailFrameDelivered.seek === playback.seek);
   useEffect(() => {
-    if (playback?.status !== 'playing' || roadMatching || choiceOpen || playbackOptionsOpen || mapTextSettingsOpen || privacyCoverOpen || seekDraft !== null || !activePage || startup || panel || discoveryOpen || albumPickerOpen || opened || searching || calendarOpen || iconPicker || speedPicker || cacheOpen || roadOpen || connectionsOpen || shareSource
+    if (playback?.status !== 'playing' || roadMatching || choiceOpen || playbackOptionsOpen || mapTextSettingsOpen || trailStyleOpen || privacyCoverOpen || seekDraft !== null || !activePage || startup || panel || discoveryOpen || albumPickerOpen || opened || searching || calendarOpen || weatherFilterOpen || iconPicker || speedPicker || cacheOpen || roadOpen || connectionsOpen || shareSource
         || !deliveryReady || (online && !mapReady)) return;
     const advance = () => setPlayback(current => {
       if (!current || current.status !== 'playing') return current;
@@ -1023,13 +1069,21 @@ function App() {
     });
     const timer = window.setTimeout(advance, intervalMs);
     return () => window.clearTimeout(timer);
-  }, [playback?.id, playback?.step, playback?.seek, playback?.status, roadMatching, choiceOpen, playbackOptionsOpen, mapTextSettingsOpen, privacyCoverOpen, seekDraft !== null, deliveryReady, activePage, startup, panel, discoveryOpen, albumPickerOpen, opened, searching, calendarOpen, iconPicker, speedPicker, cacheOpen, roadOpen, connectionsOpen, shareSource, online, mapReady, intervalMs]);
+  }, [playback?.id, playback?.step, playback?.seek, playback?.status, roadMatching, choiceOpen, playbackOptionsOpen, mapTextSettingsOpen, trailStyleOpen, privacyCoverOpen, seekDraft !== null, deliveryReady, activePage, startup, panel, discoveryOpen, albumPickerOpen, opened, searching, calendarOpen, weatherFilterOpen, iconPicker, speedPicker, cacheOpen, roadOpen, connectionsOpen, shareSource, online, mapReady, intervalMs]);
 
   const activeStop = playback?.stops[playback.step];
+  const showPlaybackPlace = Boolean(activeStop && mapText.placeEnabled);
+  useEffect(() => {
+    if (!showPlaybackPlace || playbackCityIndex) return;
+    let active = true;
+    void loadCityIndex().then(index => { if (active) setPlaybackCityIndex(index); }).catch(() => {});
+    return () => { active = false; };
+  }, [showPlaybackPlace, playbackCityIndex]);
+  const playbackPlaceLines = useMemo(() => showPlaybackPlace && playbackCityIndex && activeStop
+    ? playbackPlace(playbackCityIndex, activeStop.photo) : undefined, [showPlaybackPlace, playbackCityIndex, activeStop]);
   const mapContextPhoto = playback ? activeStop?.photo : mapped[0];
   const displayStep = seekDraft ?? playback?.step ?? 0;
   const displayStop = playback?.stops[displayStep];
-  const weatherEnabled = Boolean(access?.weatherEnabled && access.location);
   const birthdayEnabled = Boolean(access?.birthdayEnabled && access.allowed);
   const weatherUrgentPhotos = useMemo(() => {
     const upcoming = tripStops?.slice(playback?.step ?? 0, (playback?.step ?? 0) + 64).map(stop => stop.photo) ?? mapped.slice(0, 8);
@@ -1072,11 +1126,11 @@ function App() {
   const mapWeather = mapWeatherVisible ? photoWeather.stateFor(mapContextPhoto).display : undefined;
   const mapDate = mapText.dateSource === 'today' || !mapContextPhoto ? today : contextDay(mapContextPhoto)?.date;
   const mapCalendar = useMemo(() => mapText.dateEnabled && mapDate ? calendarText(mapDate) : undefined, [mapDate, mapText.dateEnabled]);
-  const mapReadouts = mapTextReadouts(mapText, { date: mapCalendar, holiday: mapCelebration, weather: mapWeather });
+  const mapReadouts = mapTextReadouts(mapText, { date: mapCalendar, holiday: mapCelebration, weather: mapWeather, place: playbackPlaceLines });
   const nativeMapDark = root.dataset.colorScheme === 'dark';
   const shareReadoutSettings = useMemo(() => ({
     preferences: mapText,
-    layers: { weather: weatherEnabled && mapWeatherVisible, holiday: showFestivals, date: mapText.dateEnabled },
+    layers: { weather: weatherEnabled && mapWeatherVisible, holiday: showFestivals, date: mapText.dateEnabled, place: mapText.placeEnabled },
     weatherAvailable: weatherEnabled,
     weatherOpacity: mapWeatherOpacity / 100,
     festivalSelection: festivalSelection ?? true,
@@ -1121,7 +1175,7 @@ function App() {
     }
     return false;
   }, [playback?.status, playbackArea, playbackPhotos, heatRevision]);
-  const isMapCovered = startup || panel || discoveryOpen || albumPickerOpen || searching || calendarOpen || iconPicker || speedPicker || cacheOpen || roadOpen || connectionsOpen || choiceOpen || playbackOptionsOpen || mapTextSettingsOpen || privacyCoverOpen || Boolean(opened || shareSource);
+  const isMapCovered = startup || panel || discoveryOpen || albumPickerOpen || searching || calendarOpen || weatherFilterOpen || iconPicker || speedPicker || cacheOpen || roadOpen || connectionsOpen || choiceOpen || playbackOptionsOpen || mapTextSettingsOpen || trailStyleOpen || privacyCoverOpen || Boolean(opened || shareSource);
   const trailContext: TrailMapContext | undefined = seekDraft === null && (mapReadouts.length || mapWeather) ? {
     readouts: mapReadouts,
     language: mapText.language,
@@ -1290,7 +1344,7 @@ function App() {
     current?.route === route && current.step === step && current.seek === seek ? current : {route,step,seek});
   const mapProps = {
     photos: mapped, selection: place, viewKey: scope, followVisible: true,
-    contextPhotos: located, holdCenter: Boolean(place || bounds || target || playback || devicePosition), trail, trailContext, bubbleStyle, onTrailFrame,
+    contextPhotos: located, holdCenter: Boolean(place || bounds || target || playback || devicePosition), trail, trailContext, trailStyle, bubbleStyle, onTrailFrame,
     followOutside: scrolled && !playback,
     devicePosition, locateDeviceUrl: path + 'locate-device', locating,
     onLocateDevice: () => {
@@ -1322,6 +1376,8 @@ function App() {
       else if (connectionsOpen) setConnectionsOpen(false);
       else if (roadOpen) setRoadOpen(false);
       else if (privacyCoverOpen) setPrivacyCoverOpen(false);
+      else if (trailStyleOpen) setTrailStyleOpen(false);
+      else if (weatherFilterOpen) setWeatherFilterOpen(false);
       else if (shareSource) closeShare();
       else if (startup) setStartup(false);
       else if (speedPicker) setSpeedPicker(false);
@@ -1343,6 +1399,7 @@ function App() {
       else if (mapExpanded) setMapExpanded(false);
       else if (playback) stopPlayback();
       else if (place || bounds) clearArea();
+      else if (usingWeatherFilter) applyWeatherFilter([]);
       else if (range || anniversary) resetFilters();
       else if (geoAlbumId) { resetFilters(); setGeoAlbumId(undefined); }
       else return false;
@@ -1350,7 +1407,7 @@ function App() {
     };
     return () => { delete window.albumBack; };
   });
-  usePageSwipe(Boolean(album) && !startup && !panel && !albumPickerOpen && !cacheOpen && !roadOpen && !connectionsOpen && !searching && !calendarOpen && !iconPicker && !speedPicker && !choiceOpen && !playbackOptionsOpen && !mapTextSettingsOpen && !privacyCoverOpen && !opened && !shareSource,
+  usePageSwipe(Boolean(album) && !startup && !panel && !albumPickerOpen && !cacheOpen && !roadOpen && !connectionsOpen && !searching && !calendarOpen && !weatherFilterOpen && !iconPicker && !speedPicker && !choiceOpen && !playbackOptionsOpen && !mapTextSettingsOpen && !trailStyleOpen && !privacyCoverOpen && !opened && !shareSource,
     discoveryOpen, openDiscovery, () => setDiscoveryOpen(false));
   const listItem = (item: Album) => {
     const cover = item.coverId ? path + 'thumb/' + item.coverId : newestDemo.find(p => p.albumId === item.id)?.thumbnail;
@@ -1406,7 +1463,7 @@ function App() {
     </header>
     {albumControls}
   </section>;
-  const settings = panel && <section className="chooser settings-page" aria-label="设置" inert={cacheOpen || roadOpen || iconPicker || festivalPicker || mapTextSettingsOpen || privacyCoverOpen}>
+  const settings = panel && <section className="chooser settings-page" aria-label="设置" inert={cacheOpen || roadOpen || iconPicker || festivalPicker || mapTextSettingsOpen || trailStyleOpen || privacyCoverOpen}>
     <header><button className="icon-button settings-back" aria-label="返回" onClick={() => setPanel(false)}><ArrowLeft/></button><strong>设置</strong></header>
     <div className="settings-options"><SkinPicker value={skin} onChange={chooseSkin}/></div>
     {access && <div className="map-option">
@@ -1428,7 +1485,10 @@ function App() {
     </div>}
     <div className="settings-options">
       <BubbleSettings value={bubbleStyle} onChange={chooseBubbleStyle}/>
-      <label className="native-setting-row"><span>跨地点镜头动画</span><input type="checkbox" checked={cameraMotion} onChange={event => {
+      <button className="native-setting-row settings-entry" type="button" onClick={() => setTrailStyleOpen(true)}>
+        <span>轨迹线样式</span><ChevronRight size={18}/>
+      </button>
+      <label className="native-setting-row"><span>跨地点缩放转场</span><input type="checkbox" checked={cameraMotion} onChange={event => {
         setCameraMotion(event.target.checked); localStorage.setItem('shiguang-camera-motion', String(event.target.checked));
       }}/></label>
       {cameraMotion && <div className="camera-speed-setting">
@@ -1540,8 +1600,10 @@ function App() {
   </div>;
   const privacyDialog = privacyCoverOpen && <PrivacyCoverSettings path={path} choice={privacy.choice} revision={privacy.revision}
     error={privacy.error} onChoose={privacy.choose} onClose={() => setPrivacyCoverOpen(false)}/>;
+  const trailStyleDialog = trailStyleOpen && <TrailStyleSettings value={trailStyle} dark={nativeMapDark}
+    onChange={setTrailStyle} onClose={() => setTrailStyleOpen(false)}/>;
   if (!album) return <PrivacyCoverContext.Provider value={activePrivacyCover}>
-    {chooser}{settings}{iconDialog}{cacheDialog}{roadDialog}{festivalDialog}{mapTextDialog}{privacyDialog}{welcome}
+    {chooser}{settings}{iconDialog}{cacheDialog}{roadDialog}{festivalDialog}{mapTextDialog}{privacyDialog}{trailStyleDialog}{welcome}
   </PrivacyCoverContext.Provider>;
 
   const title = loading ? '正在打开相册…' : scrolled && visible[0] ? formatPhotoDate(visible[0])
@@ -1619,6 +1681,11 @@ function App() {
       }}/>
     </label>}
     <label className="playback-option-row">
+      <span>跨地点缩放转场</span><input type="checkbox" checked={cameraMotion} onChange={event => {
+        setCameraMotion(event.target.checked); localStorage.setItem('shiguang-camera-motion', String(event.target.checked));
+      }}/>
+    </label>
+    <label className="playback-option-row">
       <span>照片气泡</span><input type="checkbox" checked={showTrailPhoto}
         onChange={event => toggleTrailPhoto(event.target.checked)}/>
     </label>
@@ -1634,6 +1701,13 @@ function App() {
         setShowTrailLine(event.target.checked);
         localStorage.setItem('shiguang-hide-trail', String(!event.target.checked));
       }}/>
+    </label>
+    <button className="playback-option-row" type="button" onClick={() => {
+      setPlaybackOptionsOpen(false); setTrailStyleOpen(true);
+    }}><span>轨迹线样式</span><ChevronRight size={18}/></button>
+    <label className="playback-option-row">
+      <span>显示省市地名</span><input type="checkbox" checked={mapText.placeEnabled}
+        onChange={event => setMapText({ ...mapText, placeEnabled: event.target.checked })}/>
     </label>
     <button className="playback-option-row" type="button" onClick={() => {
       setPlaybackOptionsOpen(false); setMapTextSettingsOpen(true);
@@ -1681,8 +1755,13 @@ function App() {
         <section className="photo-sheet" aria-label={geoAlbumId ? geoAlbum?.name ?? geoAlbumName : albumName(album)}>
           <SheetHandle text={privacyEnabled ? `${title} · 隐私演示` : title} percent={mapHeight} setPercent={setMapHeight} expanded={mapExpanded}
             setExpanded={setMapExpanded}/>
-          {!activeStop && !mapExpanded && <button className="track-toggle" type="button" disabled={loading}
+          {!activeStop && !mapExpanded && <button className="track-toggle" type="button" disabled={loading || (usingWeatherFilter && weatherIndex.pending)}
             aria-label="播放轨迹" onClick={togglePlayback}><Play size={18}/></button>}
+          {!mapExpanded && <button className="weather-filter-toggle" type="button" aria-pressed={usingWeatherFilter}
+            aria-label="按天气筛选" title={usingWeatherFilter ? weatherFilter.map(kind => WEATHER_FILTER_LABELS[kind]).join('、') : '按天气筛选'}
+            aria-haspopup="dialog" disabled={loading} onClick={() => { follow.reset(); weatherIndex.retry(); setWeatherFilterOpen(true); }}>
+            <CloudSun size={18}/>
+          </button>}
           {!mapExpanded && <button className="calendar-toggle" aria-label="选择起止日期" aria-expanded={calendarOpen} onClick={() => {
             follow.reset(); setCalendarOpen(true);
           }}><CalendarDays size={18}/></button>}
@@ -1714,7 +1793,9 @@ function App() {
                 const finalPhoto = currentLocated.find(photo => photo.id === passedPhoto?.id) ?? currentLocated[0];
                 follow.follow(passedPhoto ?? finalPhoto, finalPhoto);
               }}/>}
-            {!loading && !shown.length && !scanning && !error && <p className="blank-library">{place || bounds ? '这片区域没有已定位的照片' : '这段时间没有照片'}</p>}
+            {!loading && !shown.length && !scanning && !error && <p className="blank-library">{usingWeatherFilter
+              ? (weatherIndex.pending ? '正在读取天气记录…' : weatherIndex.error || '当前范围没有符合天气条件的照片')
+              : place || bounds ? '这片区域没有已定位的照片' : '这段时间没有照片'}</p>}
           </section>
         </section>
       </div>
@@ -1740,12 +1821,19 @@ function App() {
     {discoveryPage}
     {shareSource && <ShareComposer source={shareSource} path={path} onlineMap={online}
       bubbleStyle={bubbleStyle} readoutSettings={shareReadoutSettings} privacyEnabled={privacyEnabled}
-      privacyCover={privacy.cover} onConfigurePrivacy={openPrivacyCover} onClose={closeShare}/>}
+      privacyCover={privacy.cover} onConfigurePrivacy={openPrivacyCover} trailStyle={trailStyle}
+      onConfigureTrailStyle={() => setTrailStyleOpen(true)} onClose={closeShare}/>}
     {chooser}
     {settings}
     {festivalDialog}
     {mapTextDialog}
     {privacyDialog}
+    {trailStyleDialog}
+    {weatherFilterOpen && <WeatherFilterDialog value={weatherFilter} photos={weatherFilterCandidates} index={weatherIndex.index}
+      pending={weatherIndex.pending} error={weatherIndex.error} canRead={weatherEnabled}
+      permissionAction={access?.location ? { href: path + 'weather-toggle', label: '开启历史天气' }
+        : { href: path + 'request', label: '申请照片位置权限' }}
+      onRetry={weatherIndex.retry} onApply={applyWeatherFilter} onClose={() => setWeatherFilterOpen(false)}/>}
     {playbackOptions}
     {cacheDialog}
     {roadDialog}

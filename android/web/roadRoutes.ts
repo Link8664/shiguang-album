@@ -1,6 +1,6 @@
 import type { Photo } from '../../src/data.ts';
 import { haversineKm } from '../../src/lib/photos.ts';
-import { createCityIndex, nearestCity, photoIdentity, type CityIndex, type CityRecord } from './geoAlbums.ts';
+import { loadCityIndex, nearestCity, photoIdentity, type CityIndex, type CityRecord } from './geoAlbums.ts';
 import type { TrailStop } from './trail.ts';
 
 export type RouteCoordinate = [number, number];
@@ -52,7 +52,6 @@ const EMOJI_STORAGE = 'shiguang-trip-emoji-v1';
 const EMOJIS: readonly TransportEmoji[] = ['', '✈️', '🚄', '🚗', '🚢', '🚌'];
 const EARTH_KM = 6371.0088;
 let nativeQueue: Promise<void> = Promise.resolve();
-let cityIndexPromise: Promise<CityIndex> | undefined;
 let routeRequestSequence = Math.floor(Date.now() * 1000);
 
 function wrapLongitude(value: number) {
@@ -218,12 +217,9 @@ export function buildTripEdges(stops: readonly StopLike[], options: BuildTripEdg
 
 /** Lazily loads the city index so the startup bundle can render a provisional model immediately. */
 export async function prepareTripEdges(stops: readonly StopLike[], options: Omit<BuildTripEdgeOptions, 'cityIndex'> = {}): Promise<TripEdge[]> {
-  cityIndexPromise ??= import('./cities.json').then(({ default: records }) =>
-    createCityIndex(records as unknown as readonly CityRecord[]));
   try {
-    return buildTripEdges(stops, { ...options, cityIndex: await cityIndexPromise });
+    return buildTripEdges(stops, { ...options, cityIndex: await loadCityIndex() });
   } catch {
-    cityIndexPromise = undefined;
     return buildTripEdges(stops, options);
   }
 }

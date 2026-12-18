@@ -7,6 +7,7 @@ export type PosterMapFrameRequest = {
   pixelWidth: number;
   pixelHeight: number;
   cityNames: boolean;
+  simplifyLabels?: boolean;
   points: readonly { lat: number; lng: number }[];
 };
 
@@ -34,6 +35,7 @@ type NativeRequest = {
   lng: number;
   pixelsPerDegree: number;
   cityNames: boolean;
+  simplifyLabels: boolean;
   points: [number, number][];
 };
 
@@ -133,7 +135,8 @@ function nativeRequest(request: PosterMapFrameRequest, generation: number, id: n
   });
   return {
     id, generation, width: pixelWidth, height: pixelHeight, lat,
-    lng: normalizeLongitude(lng), pixelsPerDegree, cityNames: Boolean(request.cityNames), points,
+    lng: normalizeLongitude(lng), pixelsPerDegree, cityNames: Boolean(request.cityNames),
+    simplifyLabels: Boolean(request.simplifyLabels), points,
   };
 }
 

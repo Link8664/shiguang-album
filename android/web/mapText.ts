@@ -2,7 +2,8 @@ import type { calendarText, Celebration } from './photoContext.ts';
 import type { TrailWeather } from './TrailMapContext.ts';
 
 export const MAP_TEXT_STORAGE_KEY = 'shiguang-map-text';
-export const MAP_TEXT_LAYERS = ['weather', 'holiday', 'date'] as const;
+export const MAP_TEXT_LAYERS = ['weather', 'holiday', 'date', 'place'] as const;
+export const MAP_TEXT_LAYER_NAMES = { weather: '天气', holiday: '节日', date: '日期', place: '地名' } as const;
 export const MAP_TEXT_STYLES = ['overlay', 'glass', 'plain', 'stamp'] as const;
 export const MAP_TEXT_MIN_SIZE = 12;
 export const MAP_TEXT_MAX_SIZE = 68;
@@ -18,17 +19,20 @@ export type MapTextPreferences = {
   dateEnabled: boolean;
   dateSource: 'photo' | 'today';
   dateFields: { gregorian: boolean; weekday: boolean; lunar: boolean };
+  placeEnabled: boolean;
 };
 
 const templates: Record<MapTextLayer, MapTextLayout> = {
   weather: { style: 'overlay', size: 54, x: 1, y: 0, vertical: false },
   holiday: { style: 'overlay', size: 23, x: 99, y: 27, vertical: false },
   date: { style: 'glass', size: 17, x: 50, y: 99, vertical: false },
+  place: { style: 'glass', size: 18, x: 100, y: 0, vertical: false },
 };
 const sizes: Record<MapTextLayer, Record<MapTextStyle, number>> = {
   weather: { overlay: 54, glass: 26, plain: 23, stamp: 25 },
   holiday: { overlay: 23, glass: 20, plain: 20, stamp: 24 },
   date: { overlay: 21, glass: 17, plain: 16, stamp: 18 },
+  place: { overlay: 22, glass: 18, plain: 17, stamp: 19 },
 };
 
 export function defaultMapTextSize(layer: MapTextLayer, style: MapTextStyle) {
@@ -65,19 +69,25 @@ export function readMapTextPreferences(raw: string | null, legacyWeatherStyle: s
   const dateFields = record(saved.dateFields);
   return {
     language: saved.language === 'zh-Hant' ? 'zh-Hant' : 'zh-Hans',
-    layouts: { weather: layout('weather'), holiday: layout('holiday'), date: layout('date') },
+    layouts: { weather: layout('weather'), holiday: layout('holiday'), date: layout('date'), place: layout('place') },
     dateEnabled: saved.dateEnabled !== false,
     dateSource: saved.dateSource === 'today' ? 'today' : 'photo',
     dateFields: { gregorian: dateFields.gregorian !== false, weekday: dateFields.weekday !== false, lunar: dateFields.lunar !== false },
+    placeEnabled: saved.placeEnabled !== false,
   };
 }
 
-// Built-in weather terms, festival names, and lunar calendar vocabulary.
+// Built-in weather, festival, lunar calendar and place names.
 const traditional: Record<string, string> = {
   节: '節', 劳: '勞', 动: '動', 国: '國', 庆: '慶', 战: '戰', 胜: '勝', 龙: '龍', 头: '頭', 阳: '陽',
   腊: '臘', 妇: '婦', 树: '樹', 费: '費', 权: '權', 儿: '兒', 党: '黨', 军: '軍', 师: '師',
   万: '萬', 圣: '聖', 诞: '誕', 学: '學', 亲: '親', 残: '殘', 云: '雲', 阴: '陰', 雾: '霧', 冻: '凍',
   阵: '陣', 气: '氣', 温: '溫', 农: '農', 历: '曆', 闰: '閏',
+  广: '廣', 东: '東', 苏: '蘇', 宁: '寧', 辽: '遼', 滨: '濱', 陕: '陝', 贵: '貴', 内: '內', 壮: '壯',
+  维: '維', 尔: '爾', 区: '區', 门: '門', 台: '臺', 湾: '灣',
+  乌: '烏', 齐: '齊', 兰: '蘭', 银: '銀', 郑: '鄭', 济: '濟', 长: '長',
+  汉: '漢', 沈: '瀋', 张: '張', 连: '連', 厦: '廈', 绍: '紹', 锡: '錫',
+  无: '無', 兴: '興', 锦: '錦', 义: '義', 赣: '贛', 许: '許', 盘: '盤', 乐: '樂', 鹤: '鶴',
 };
 
 export function mapTextLanguage(text: string, language: MapTextLanguage) {
@@ -93,7 +103,8 @@ export function dateForDevice(now = new Date()) {
 }
 
 export function mapTextReadouts(preferences: MapTextPreferences,
-  { date, holiday, weather }: { date?: ReturnType<typeof calendarText>; holiday?: string; weather?: TrailWeather }): MapTextReadout[] {
+  { date, holiday, weather, place }: { date?: ReturnType<typeof calendarText>; holiday?: string; weather?: TrailWeather;
+    place?: readonly string[] }): MapTextReadout[] {
   const result: MapTextReadout[] = [];
   const add = (layer: MapTextLayer, lines: readonly string[]) => {
     const text = lines.filter(Boolean);
@@ -103,6 +114,7 @@ export function mapTextReadouts(preferences: MapTextPreferences,
   if (holiday) add('holiday', [holiday]);
   if (date && preferences.dateEnabled) add('date', (['gregorian', 'weekday', 'lunar'] as const)
     .filter(field => preferences.dateFields[field]).map(field => mapTextLanguage(date[field], preferences.language)));
+  if (place && preferences.placeEnabled) add('place', place.map(line => mapTextLanguage(line, preferences.language)));
   return result;
 }
 

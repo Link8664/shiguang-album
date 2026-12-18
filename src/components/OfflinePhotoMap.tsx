@@ -15,6 +15,7 @@ import { routePosition, routePrefix, type RouteCoordinate, type TripEdge } from 
 import type { TrailMapContext } from '../../android/web/TrailMapContext';
 import { WeatherAtmosphere } from '../../android/web/WeatherReading';
 import MapTextReadouts from '../../android/web/MapTextReadouts';
+import { DEFAULT_TRAIL_STYLE, trailStrokeColor, type TrailStyle } from '../../android/web/trailStyle';
 
 export type MapSelection = {
   lat: number;
@@ -66,6 +67,7 @@ export type PhotoMapProps = {
   scanLocations?: boolean;
   bubbleStyle?: BubbleStyle;
   trailContext?: TrailMapContext;
+  trailStyle?: TrailStyle;
 };
 
 type GeoPhoto = Photo & { lat: number; lng: number };
@@ -75,6 +77,7 @@ const DEFAULT_ZOOM = 5;
 const SELECT_RADIUS_KM = 20;
 const EMPTY_PHOTOS: Photo[] = [];
 const MAX_ROUTE_PART_POINTS = 256;
+const TRAIL_PANE = 'trailFootprints';
 
 type RouteLinePart = {
   line: L.Polyline;
@@ -92,6 +95,14 @@ function heatSpotSize(zoom: number, compact = false) {
 
 function mapColor(host: HTMLElement, name: string, fallback: string) {
   return getComputedStyle(host).getPropertyValue(name).trim() || fallback;
+}
+
+function trailLinePaint(style: TrailStyle, color: string, kind: TripEdge['kind'], visible: boolean): L.PathOptions {
+  return {
+    color, weight: style.width * (kind === 'road' ? 1 : .84), opacity: visible ? (kind === 'local' ? .82 : .96) : 0,
+    dashArray: kind === 'transfer' ? '8 8' : undefined, lineCap: 'round', lineJoin: 'round',
+    pane: TRAIL_PANE, interactive: false,
+  };
 }
 
 function hasValidGps(photo: Photo): photo is GeoPhoto {
@@ -227,6 +238,7 @@ export default function PhotoMap({
   scanLocations = false,
   bubbleStyle,
   trailContext,
+  trailStyle = DEFAULT_TRAIL_STYLE,
 }: PhotoMapProps) {
   const mapElementRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -236,6 +248,9 @@ export default function PhotoMap({
   const routePartsRef = useRef<RouteLinePart[]>([]);
   const routeEmojiMarkersRef = useRef(new Map<number, L.Marker>());
   const routeProgressRef = useRef<L.Polyline | null>(null);
+  const routeProgressKind = useRef<TripEdge['kind']>('road');
+  const trailStyleRef = useRef(trailStyle);
+  trailStyleRef.current = trailStyle;
   const routeLineStepRef = useRef(0);
   const routeShowLineRef = useRef(true);
   const routePointRef = useRef<L.Marker | null>(null);
@@ -257,6 +272,7 @@ export default function PhotoMap({
     target: L.LatLng;
     restoreZoom: number;
     finish: () => void;
+    moveEnded: () => void;
   } | null>(null);
   const cancelCameraMotionRef = useRef<(restoreZoom?: boolean) => void>(() => {});
   const restoringCameraZoomRef = useRef(false);
@@ -416,17 +432,12 @@ export default function PhotoMap({
     const logicalTripId = trail.tripId ?? trail.id;
     const newTrip = prior?.tripId !== logicalTripId;
     const stepChanged = newRoute || prior.step !== trail.step;
+    const jumped = !newRoute && prior.seek !== trail.seek;
     const edgeByIndex = new Map(trail.edges?.map(edge => [edge.index, edge]));
     const routeGeometry = trail.edges?.flatMap(edge => edge.points) ?? trail.points;
-    const lineStyle = (kind: TripEdge['kind'] = 'road') => ({
-      color: mapColor(map.getContainer(), '--map-trail', '#286d62'),
-      weight: kind === 'local' ? 1.5 : 2,
-      opacity: routeShowLineRef.current ? (kind === 'local' ? .42 : kind === 'transfer' ? .68 : .82) : 0,
-      dashArray: kind === 'transfer' ? '8 8' : undefined,
-      lineCap: 'round' as const,
-      lineJoin: 'round' as const,
-      interactive: false,
-    });
+    const style = trailStyleRef.current;
+    const strokeColor = trailStrokeColor(style, document.documentElement.dataset.colorScheme === 'dark');
+    const lineStyle = (kind: TripEdge['kind'] = 'road') => trailLinePaint(style, strokeColor, kind, routeShowLineRef.current);
     const edgeCoordinates = (end: number): { kind: TripEdge['kind']; points: readonly RouteCoordinate[]; emoji?: string } | undefined => {
       const edge = edgeByIndex.get(end);
       if (edge?.points.length && edge.points.length > 1) return edge;
@@ -506,10 +517,9 @@ export default function PhotoMap({
       }
     } else if (trail.showLine !== routeShowLineRef.current) {
       routeShowLineRef.current = trail.showLine;
-      routePartsRef.current.forEach((part) => part.line.setStyle({ opacity: trail.showLine
-        ? (part.kind === 'local' ? .42 : part.kind === 'transfer' ? .68 : .82) : 0 }));
+      routePartsRef.current.forEach(part => part.line.setStyle(lineStyle(part.kind)));
       routeEmojiMarkersRef.current.forEach(marker => marker.setOpacity(trail.showLine ? 1 : 0));
-      routeProgressRef.current?.setStyle({ opacity: trail.showLine ? .82 : 0 });
+      routeProgressRef.current?.setStyle(lineStyle(routeProgressKind.current));
     }
     let marker = routePointRef.current;
     if (marker) {
@@ -540,7 +550,8 @@ export default function PhotoMap({
         map.panTo(start, { animate: false });
       }
       const startTime = performance.now();
-      routeProgressRef.current = L.polyline([start, start], lineStyle(activeEdge?.kind));
+      routeProgressKind.current = activeEdge?.kind ?? 'road';
+      routeProgressRef.current = L.polyline([start, start], lineStyle(routeProgressKind.current));
       routeLayerRef.current?.addLayer(routeProgressRef.current);
       marker.getElement()?.classList.add('trail-walker--moving');
       const advance = (now: number) => {
@@ -579,9 +590,9 @@ export default function PhotoMap({
       if (touching.current) {
         if (!roadFollowActive) pendingTrailFollow.current = followTarget;
       }
-      else if (!roadFollowActive && !trail.cameraMotion && trailPointOutside(map, followTarget)) {
+      else if (!roadFollowActive && (!trail.cameraMotion || jumped) && trailPointOutside(map, followTarget)) {
         pendingTrailFollow.current = null;
-        map.panTo(followTarget, { animate: true, duration: Math.min(.25, trail.duration / 1000) });
+        map.panTo(followTarget, { animate: trail.duration > 0 && !jumped, duration: Math.min(.25, trail.duration / 1000) });
       }
     }
     routeBubbleRef.current();
@@ -594,55 +605,76 @@ export default function PhotoMap({
     if (cameraMotionRef.current?.key === frameKey) return;
     const cameraTarget = trailPointNearMap(map, target);
     const size = map.getSize();
-    const pixel = map.latLngToContainerPoint(cameraTarget);
-    const outsideViewport = size.x > 0 && size.y > 0
-      && (pixel.x < 0 || pixel.x > size.x || pixel.y < 0 || pixel.y > size.y);
-    if (!trail.cameraMotion || trail.duration === 0 || touching.current || !outsideViewport) {
+    if (!trail.cameraMotion || trail.duration === 0 || jumped || touching.current || size.x <= 0 || size.y <= 0) {
       acknowledgeFrame();
       return;
     }
 
     const center = map.getCenter();
+    const pixel = map.latLngToContainerPoint(cameraTarget);
     const centerPixel = L.point(size.x / 2, size.y / 2);
     const viewportRatio = Math.max(
       Math.abs(pixel.x - centerPixel.x) / Math.max(1, centerPixel.x),
       Math.abs(pixel.y - centerPixel.y) / Math.max(1, centerPixel.y),
     );
+    const crossCity = activeEdge?.kind === 'transfer' && viewportRatio >= .45
+      && map.distance(routeLatLng(activeEdge.points[0], cameraTarget.lng), cameraTarget) >= 25_000;
+    if (viewportRatio <= 1 && !crossCity) {
+      acknowledgeFrame();
+      return;
+    }
     const distance = map.distance(center, cameraTarget) / 1000;
     const duration = cameraMotionDuration(distance, viewportRatio, trail.cameraSpeed ?? 1);
     const restoreZoom = map.getZoom();
+    const wideZoom = Math.max(map.getMinZoom(), restoreZoom - Math.max(2, Math.ceil(Math.log2(Math.max(1, viewportRatio)) + .6)));
+    let pullingOut = (crossCity || viewportRatio > 1.45) && wideZoom < restoreZoom;
     let completed = false;
     let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
     const finishCameraMotion = () => {
       if (completed) return;
       completed = true;
       if (fallbackTimer) clearTimeout(fallbackTimer);
-      map.off('moveend', finishCameraMotion);
+      map.off('moveend', moveEnded);
       if (cameraMotionRef.current?.key === frameKey) cameraMotionRef.current = null;
       routeBubbleRef.current();
       acknowledgeFrame();
     };
-    cameraMotionRef.current = { key: frameKey, target: cameraTarget, restoreZoom, finish: finishCameraMotion };
-    map.once('moveend', finishCameraMotion);
+    const moveEnded = () => {
+      if (!pullingOut) { finishCameraMotion(); return; }
+      pullingOut = false;
+      map.once('moveend', moveEnded);
+      map.flyTo(cameraTarget, restoreZoom, { animate: true, duration: duration * .55 / 1000 });
+    };
+    cameraMotionRef.current = { key: frameKey, target: cameraTarget, restoreZoom, finish: finishCameraMotion, moveEnded };
+    map.once('moveend', moveEnded);
     fallbackTimer = setTimeout(() => {
       const motion = cameraMotionRef.current;
       if (!motion || motion.key !== frameKey) return;
       cameraMotionRef.current = null;
-      map.off('moveend', finishCameraMotion);
+      map.off('moveend', moveEnded);
       map.stop();
       restoringCameraZoomRef.current = true;
       map.setView(motion.target, motion.restoreZoom, { animate: false });
       restoringCameraZoomRef.current = false;
       finishCameraMotion();
     }, duration + 500);
-    if (viewportRatio <= 1.45) {
-      map.panTo(cameraTarget, { animate: true, duration: duration / 1000, easeLinearity: .35 });
-    } else {
-      // Leaflet's same-zoom flyTo follows a zoom-out/pan/zoom-in curve, so the
-      // user's zoom is restored naturally after a long camera move.
-      map.flyTo(cameraTarget, restoreZoom, { animate: true, duration: duration / 1000, easeLinearity: .2 });
-    }
+    if (pullingOut) {
+      const midpoint = map.unproject(map.project(center, restoreZoom).add(map.project(cameraTarget, restoreZoom)).divideBy(2), restoreZoom);
+      map.flyTo(midpoint, wideZoom, { animate: true, duration: duration * .45 / 1000 });
+    } else map.panTo(cameraTarget, { animate: true, duration: duration / 1000, easeLinearity: .35 });
   }, [trail, mapReady]);
+
+  const refreshTrailPaint = useRef(() => {});
+  refreshTrailPaint.current = () => {
+    const pane = mapRef.current?.getPane(TRAIL_PANE);
+    if (!pane) return;
+    const color = trailStrokeColor(trailStyle, document.documentElement.dataset.colorScheme === 'dark');
+    const paint = (kind: TripEdge['kind']) => trailLinePaint(trailStyle, color, kind, routeShowLineRef.current);
+    routePartsRef.current.forEach(part => part.line.setStyle(paint(part.kind)));
+    routeProgressRef.current?.setStyle(paint(routeProgressKind.current));
+    pane.style.filter = trailStyle.glow ? `drop-shadow(0 0 ${trailStyle.width}px ${color}a0)` : '';
+  };
+  useEffect(() => { refreshTrailPaint.current(); }, [trailStyle, mapReady]);
 
   useEffect(() => {
     onSelectRef.current = onSelect;
@@ -675,7 +707,7 @@ export default function PhotoMap({
       const motion = cameraMotionRef.current;
       if (!motion) return;
       cameraMotionRef.current = null;
-      map.off('moveend', motion.finish);
+      map.off('moveend', motion.moveEnded);
       map.stop();
       if (restoreZoom && map.getZoom() !== motion.restoreZoom && map.getSize().x > 0 && map.getSize().y > 0) {
         restoringCameraZoomRef.current = true;
@@ -800,6 +832,9 @@ export default function PhotoMap({
     const basemapPane = map.createPane('offlineBasemap');
     basemapPane.style.zIndex = '200';
     basemapPane.style.pointerEvents = 'none';
+    const trailPane = map.createPane(TRAIL_PANE);
+    trailPane.style.zIndex = '420';
+    trailPane.style.pointerEvents = 'none';
     map.attributionControl.addAttribution('Natural Earth (public domain)');
 
     const basemapAbortController = new AbortController();
@@ -817,9 +852,7 @@ export default function PhotoMap({
     const refreshMapColors = () => {
       countriesLayer?.setStyle(basemapStyle());
       selectionLayerRef.current?.setStyle(selectionStyle());
-      const color = mapColor(mapElement, '--map-trail', '#286d62');
-      routePartsRef.current.forEach((part) => part.line.setStyle({ color }));
-      routeProgressRef.current?.setStyle({ color });
+      refreshTrailPaint.current();
     };
     const documentTheme = new MutationObserver(refreshMapColors);
     documentTheme.observe(document.documentElement, { attributes: true, attributeFilter: ['data-color-scheme', 'data-skin'] });
