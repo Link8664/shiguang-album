@@ -7,12 +7,13 @@ type Gesture = {
   height: number;
   snap: number;
   moved: boolean;
+  startedExpanded: boolean;
 };
 
 const MIN_MAP_HEIGHT = 22;
 const MAX_MAP_HEIGHT = 68;
 const DRAG_THRESHOLD = 4;
-const SNAP_DISTANCE = 36;
+const SNAP_DISTANCE = 24;
 
 const clamp = (value: number) => Math.min(MAX_MAP_HEIGHT, Math.max(MIN_MAP_HEIGHT, value));
 
@@ -25,12 +26,14 @@ export default function SheetHandle({ text, percent, setPercent, expanded, setEx
   const restore = () => setExpanded(false);
   const collapse = () => setExpanded(true);
 
-  const applyPosition = (active: Gesture, clientY: number) => {
+  const applyPosition = (active: Gesture, clientY: number, released = false) => {
     const delta = clientY - active.y;
     if (!active.moved && Math.abs(delta) < DRAG_THRESHOLD) return;
     active.moved = true;
+    if (active.startedExpanded && delta >= 0) return;
     const value = active.initial + delta / active.height * 100;
-    if (canExpand && value >= MAX_MAP_HEIGHT + active.snap) {
+    const snapAt = MAX_MAP_HEIGHT + (released ? -active.snap : active.snap);
+    if (canExpand && delta > 0 && value >= snapAt) {
       collapse();
       return;
     }
@@ -42,7 +45,7 @@ export default function SheetHandle({ text, percent, setPercent, expanded, setEx
   const finish = (pointerId: number, clientY?: number, activateTap = false) => {
     const active = gesture.current;
     if (!active || active.id !== pointerId) return;
-    if (clientY !== undefined) applyPosition(active, clientY);
+    if (clientY !== undefined) applyPosition(active, clientY, activateTap);
     gesture.current = null;
 
     if (activateTap && !active.moved) {
@@ -89,7 +92,7 @@ export default function SheetHandle({ text, percent, setPercent, expanded, setEx
     }}
     onPointerDown={event => {
       if (!event.isPrimary || event.button !== 0) return;
-      const container = event.currentTarget.closest('.album-map-view');
+      const container = event.currentTarget.closest('.album-workspace');
       const height = Math.max(1, container?.getBoundingClientRect().height ?? event.currentTarget.parentElement?.getBoundingClientRect().height ?? window.innerHeight);
       const snap = SNAP_DISTANCE / height * 100;
       event.currentTarget.setPointerCapture(event.pointerId);
@@ -102,6 +105,7 @@ export default function SheetHandle({ text, percent, setPercent, expanded, setEx
         height,
         snap,
         moved: false,
+        startedExpanded: expanded,
       };
     }}
     onPointerMove={move}

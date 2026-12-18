@@ -6,7 +6,7 @@ import lunarModule from 'lunar-javascript';
 // @ts-expect-error tz-lookup 6.1.25 has no bundled declarations
 import tzLookupModule from 'tz-lookup';
 
-export type Celebration = { id: string; label: string; icon: string };
+export type Celebration = { id: string; label: string };
 
 export type WeatherTarget = {
   key: string;
@@ -37,7 +37,10 @@ type Holiday = {
 
 type LunarPackage = {
   Solar: { fromYmd(year: number, month: number, day: number): SolarDate };
+  SolarUtil: { FESTIVAL: Record<string, string>; WEEK_FESTIVAL: Record<string, string> };
+  LunarUtil: { FESTIVAL: Record<string, string> };
   HolidayUtil: {
+    NAMES: string[];
     getHoliday(year: number, month: number, day: number): Holiday | null;
   };
 };
@@ -45,20 +48,40 @@ type LunarPackage = {
 const lunar = lunarModule as LunarPackage;
 const lookupZone = tzLookupModule as (lat: number, lng: number) => string;
 
-const ICONS: Readonly<Record<string, string>> = {
-  元旦节: '🎆',
-  春节: '🧧',
-  元宵节: '🏮',
-  清明: '🌿',
-  清明节: '🌿',
-  劳动节: '🛠️',
-  端午节: '🐉',
-  中秋节: '🌕',
-  重阳节: '⛰️',
-  国庆节: '🇨🇳',
-  除夕: '🧨',
-  圣诞节: '🎄',
-};
+export const FESTIVAL_SELECTION_KEY = 'shiguang-selected-festivals';
+
+const statutory = new Set(lunar.HolidayUtil.NAMES.filter(name => name !== '国庆中秋'));
+const traditional = new Set([...Object.values(lunar.LunarUtil.FESTIVAL), '除夕'].filter(name => !statutory.has(name)));
+const other = new Set([...Object.values(lunar.SolarUtil.FESTIVAL), ...Object.values(lunar.SolarUtil.WEEK_FESTIVAL)]
+  .filter(name => !statutory.has(name) && !traditional.has(name)));
+
+export const FESTIVAL_GROUPS = [
+  { title: '法定节假日', names: [...statutory] },
+  { title: '传统节日', names: [...traditional] },
+  { title: '纪念日与其他节日', names: [...other] },
+] as const;
+
+export const FESTIVAL_NAMES = FESTIVAL_GROUPS.flatMap(group => group.names);
+const supportedFestivals = new Set(FESTIVAL_NAMES);
+
+export type FestivalFilter = boolean | ReadonlySet<string>;
+
+export function readFestivalSelection(value: string | null): ReadonlySet<string> | null {
+  if (value === null) return null;
+  try {
+    const names: unknown = JSON.parse(value);
+    return Array.isArray(names) ? new Set(names.filter(name => supportedFestivals.has(name))) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function festivalSelected(festival: Celebration, filter: FestivalFilter) {
+  if (typeof filter === 'boolean') return filter;
+  const name = festival.label.replace(/假期$/, '');
+  if (name === '国庆中秋') return filter.has('国庆节') || filter.has('中秋节');
+  return filter.has(name);
+}
 
 function parseDate(date: string): { year: number; month: number; day: number } | undefined {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
@@ -143,10 +166,6 @@ export function photoDay(photo: Photo): { date: string; zone?: string; time?: nu
   return time === undefined ? { date } : { date, time };
 }
 
-function celebration(kind: string, label: string, icon = ICONS[label] ?? '🎉'): Celebration {
-  return { id: `${kind}:${label}`, label, icon };
-}
-
 /** Offline solar, Chinese-lunar and published statutory-holiday recognition. */
 export function festivalsForDate(date: string): Celebration[] {
   const parsed = parseDate(date);
@@ -161,10 +180,10 @@ export function festivalsForDate(date: string): Celebration[] {
 
   const result: Celebration[] = [];
   const labels = new Set<string>();
-  const add = (kind: string, label: string, icon?: string) => {
+  const add = (kind: string, label: string) => {
     if (!label || labels.has(label)) return;
     labels.add(label);
-    result.push(celebration(kind, label, icon));
+    result.push({ id: `${kind}:${label}`, label });
   };
 
   for (const label of solar.getFestivals()) add('solar', label);
@@ -181,7 +200,7 @@ export function festivalsForDate(date: string): Celebration[] {
   if (holiday && !holiday.isWork() && result.length === 0) {
     const isFestivalDay = holiday.getTarget() === date;
     const label = isFestivalDay ? holiday.getName() : `${holiday.getName()}假期`;
-    add(isFestivalDay ? 'holiday' : 'holiday-break', label, isFestivalDay ? undefined : '🗓️');
+    add(isFestivalDay ? 'holiday' : 'holiday-break', label);
   }
 
   return result;

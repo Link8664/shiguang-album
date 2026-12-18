@@ -3,6 +3,7 @@ import test from 'node:test';
 import type { Photo } from '../data.ts';
 import { photoTrail } from '../../android/web/trail.ts';
 import { readBirthdayYear } from '../../android/web/useBirthdayDates.ts';
+import { readFestivalSelection } from '../../android/web/photoContext.ts';
 import { contextWeatherTarget, photoCelebrations, trailCelebrations, uniqueWeatherTargets, weatherDisplay, type WeatherResult } from '../../android/web/weatherDisplay.ts';
 
 function picture(id: string, instant: string, lat = 30.25, lng = 120.17): Photo {
@@ -47,6 +48,21 @@ test('轨迹节日与生日标记落在当日第一张照片，后续同日照�
   const marks = trailCelebrations(photoTrail(photos), true, birthdays);
   assert.deepEqual(marks.map(mark => mark.step), [0, 2]);
   assert.match(marks[0].label, /朋友生日/);
+});
+
+test('所选节日限制回放节点与当天标签，生日仍由独立设置控制', () => {
+  const nationalDay = picture('national-day', '2019-10-01T02:00:00.000Z');
+  const christmas = picture('christmas', '2019-12-25T02:00:00.000Z');
+  const ordinary = picture('ordinary', '2019-12-27T02:00:00.000Z');
+  const birthdays = new Map([['2019-12-25', ['朋友生日']]]);
+  const onlyNationalDay = readFestivalSelection('["国庆节","国庆节","未知项"]')!;
+  assert.deepEqual([...onlyNationalDay], ['国庆节']);
+  assert.deepEqual(photoCelebrations(nationalDay, onlyNationalDay, birthdays).map(item => item.label), ['国庆节']);
+  assert.deepEqual(photoCelebrations(christmas, onlyNationalDay, birthdays).map(item => item.label), ['朋友生日']);
+  assert.deepEqual(photoCelebrations(ordinary, onlyNationalDay, birthdays), []);
+  assert.deepEqual(trailCelebrations(photoTrail([nationalDay, christmas, ordinary]), onlyNationalDay, birthdays)
+    .map(({ step, date }) => ({ step, date })), [{ step: 0, date: '2019-10-01' }, { step: 1, date: '2019-12-25' }]);
+  assert.deepEqual(photoCelebrations(nationalDay, readFestivalSelection('[]')!, birthdays), []);
 });
 
 test('设备时区夏令时回拨时轨迹仍按真实拍摄时刻排序', () => {

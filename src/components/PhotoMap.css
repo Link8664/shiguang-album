@@ -41,102 +41,75 @@
   font-size: 9px;
 }
 
-.trail-context-marker {
-  display: flex !important;
+.weather-reading {
+  display: inline-flex;
   align-items: center;
-  gap: 4px;
-  width: max-content !important;
-  max-width: 112px;
-  min-height: 26px;
-  padding: 3px 7px 3px 4px;
-  border: 1px solid rgb(88 72 46 / 18%);
-  border-radius: 999px;
-  background: rgb(255 252 241 / 92%);
-  color: #594f3e;
-  box-shadow: 0 2px 8px rgb(52 43 26 / 16%);
-  font: 600 10px/1.1 ui-sans-serif, system-ui, sans-serif;
+  gap: 6px;
+  min-width: 0;
+  font: 500 12px/1.2 system-ui, sans-serif;
   white-space: nowrap;
-  pointer-events: none !important;
-  transform: translateY(-2px);
 }
 
-.trail-context-marker span:first-child {
-  font-size: 15px;
+.weather-reading svg { flex: none; }
+.weather-reading strong { font-weight: 650; font-variant-numeric: tabular-nums; }
+
+.weather-reading--glass {
+  gap: 8px;
+  min-height: 36px;
+  padding: 5px 11px;
+  border: 1px solid rgb(255 255 255 / 72%);
+  border-radius: 14px;
+  background: linear-gradient(155deg, rgb(250 254 253 / 88%), rgb(223 239 244 / 62%));
+  color: #153238;
+  box-shadow: 0 4px 15px rgb(13 35 47 / 16%), inset 0 1px rgb(255 255 255 / 44%);
+  -webkit-backdrop-filter: blur(14px) saturate(1.2);
+  backdrop-filter: blur(14px) saturate(1.2);
 }
 
-.trail-context-marker span:last-child {
-  overflow: hidden;
-  text-overflow: ellipsis;
+.weather-reading--glass strong { font-size: 17px; letter-spacing: -.35px; }
+
+:root[data-color-scheme='dark'] .weather-reading--glass {
+  background: linear-gradient(155deg, rgb(61 90 104 / 80%), rgb(25 48 62 / 67%));
+  border-color: rgb(190 225 237 / 35%);
+  color: #eef8fc;
+  box-shadow: 0 4px 15px rgb(5 15 22 / 27%), inset 0 1px rgb(220 245 253 / 12%);
 }
 
-.trail-context-status {
+.trail-map-conditions {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
   position: absolute;
   z-index: 640;
   top: 10px;
   left: 50%;
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  max-width: min(58%, 360px);
-  min-height: 32px;
-  padding: 5px 9px;
-  border: 1px solid rgb(68 82 73 / 16%);
-  border-radius: 10px;
-  background: rgb(255 255 255 / 90%);
-  color: #394b42;
-  box-shadow: 0 3px 12px rgb(29 44 35 / 12%);
-  font: 600 11px/1.15 ui-sans-serif, system-ui, sans-serif;
+  width: max-content;
+  max-width: calc(100% - 28px);
   transform: translateX(-50%);
-  backdrop-filter: blur(7px);
   pointer-events: none;
 }
 
-.trail-context-status__event,
-.trail-context-status__weather {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  min-width: 0;
+.trail-map-holiday {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
+  font: 640 clamp(17px, 5vw, 24px)/1.25 var(--app-display-font, "Noto Serif SC", "Songti SC", serif);
+  letter-spacing: .12em;
+  color: rgb(29 57 54 / 82%);
+  text-shadow: 0 1px 7px rgb(255 255 255 / 70%);
+  animation: trail-holiday-in .28s ease-out both;
 }
 
-.trail-context-status b { font-size: 16px; }
-.trail-context-status small { font-size: 9px; font-weight: 500; opacity: .7; }
-.trail-context-status__source { margin-left: auto; white-space: nowrap; }
-
-.trail-context-status.is-celebrating {
-  animation: trail-context-pop 720ms cubic-bezier(.2, .8, .25, 1) both;
+:root[data-color-scheme='dark'] .trail-map-holiday {
+  color: rgb(241 246 235 / 83%);
+  text-shadow: 0 1px 8px rgb(5 23 30 / 70%);
 }
 
-.trail-context-celebration {
-  position: absolute;
-  z-index: 635;
-  top: 24px;
-  left: 50%;
-  width: 1px;
-  height: 1px;
-  pointer-events: none;
+@keyframes trail-holiday-in {
+  from { opacity: 0; transform: translateY(3px); }
+  to { opacity: 1; transform: translateY(0); }
 }
-
-.trail-context-celebration i {
-  --celebration-angle: 0deg;
-  --celebration-distance: 42px;
-  position: absolute;
-  color: #e8a73d;
-  font: 700 11px/1 ui-sans-serif, system-ui, sans-serif;
-  opacity: 0;
-  animation: trail-context-spark 1.35s ease-out both;
-}
-
-.trail-context-celebration i:nth-child(2) { --celebration-angle: 36deg; --celebration-distance: 54px; }
-.trail-context-celebration i:nth-child(3) { --celebration-angle: 72deg; --celebration-distance: 46px; }
-.trail-context-celebration i:nth-child(4) { --celebration-angle: 108deg; --celebration-distance: 58px; }
-.trail-context-celebration i:nth-child(5) { --celebration-angle: 144deg; --celebration-distance: 43px; }
-.trail-context-celebration i:nth-child(6) { --celebration-angle: 180deg; --celebration-distance: 55px; }
-.trail-context-celebration i:nth-child(7) { --celebration-angle: 216deg; --celebration-distance: 47px; }
-.trail-context-celebration i:nth-child(8) { --celebration-angle: 252deg; --celebration-distance: 59px; }
-.trail-context-celebration i:nth-child(9) { --celebration-angle: 288deg; --celebration-distance: 44px; }
-.trail-context-celebration i:nth-child(10) { --celebration-angle: 324deg; --celebration-distance: 53px; }
 
 .trail-weather-effect {
   position: absolute;
@@ -144,79 +117,85 @@
   inset: 0;
   overflow: hidden;
   pointer-events: none;
+  container-type: size;
+  --weather-light: 110 154 173;
 }
+
+:root[data-color-scheme='dark'] .trail-weather-effect { --weather-light: 206 231 245; }
 
 .trail-weather-effect::before,
 .trail-weather-effect::after {
   content: '';
   position: absolute;
   inset: 0;
-  pointer-events: none;
 }
 
-.trail-weather-effect--sun::before,
-.trail-weather-effect--hot::after {
-  background: radial-gradient(circle at 82% 17%, rgb(255 224 112 / 24%), transparent 34%);
+.trail-weather-effect--sun::before {
+  background: radial-gradient(ellipse at 86% 6%, rgb(255 217 154 / 31%), rgb(250 203 142 / 8%) 42%, transparent 75%);
 }
-
-.trail-weather-effect--cold::after { background: linear-gradient(180deg, rgb(136 205 232 / 10%), transparent 52%); }
-.trail-weather-effect--cloud::before { background: linear-gradient(180deg, rgb(99 113 124 / 14%), transparent 42%); }
-.trail-weather-effect--fog::before { background: repeating-linear-gradient(0deg, transparent 0 24px, rgb(242 247 246 / 28%) 25px 38px); }
-.trail-weather-effect--storm::before { background: rgb(43 53 69 / 9%); }
+.trail-weather-effect--cloud::before {
+  background: radial-gradient(ellipse at 14% 0%, rgb(199 220 230 / 29%), transparent 68%),
+    radial-gradient(ellipse at 91% 23%, rgb(120 156 175 / 15%), transparent 70%);
+}
+.trail-weather-effect--rain::before,
+.trail-weather-effect--storm::before {
+  background: linear-gradient(178deg, rgb(75 116 148 / 20%), transparent 88%),
+    radial-gradient(ellipse at 83% 26%, rgb(170 202 225 / 17%), transparent 70%);
+}
+.trail-weather-effect--storm::before {
+  background: linear-gradient(182deg, rgb(57 77 115 / 24%), transparent 90%),
+    radial-gradient(ellipse at 22% 36%, rgb(160 182 210 / 18%), transparent 76%);
+}
+.trail-weather-effect--snow::before {
+  background: radial-gradient(ellipse at 67% 4%, rgb(215 239 250 / 34%), transparent 72%);
+}
+.trail-weather-effect--fog::before {
+  background: radial-gradient(ellipse 76% 30% at 21% 32%, rgb(231 245 244 / 39%), transparent 100%),
+    radial-gradient(ellipse 83% 29% at 81% 70%, rgb(223 240 241 / 36%), transparent 100%);
+}
+.trail-weather-effect--cold::after { background: radial-gradient(ellipse at 66% 2%, rgb(155 218 247 / 14%), transparent 63%); }
+.trail-weather-effect--hot::after { background: radial-gradient(ellipse at 20% 5%, rgb(255 194 134 / 16%), transparent 65%); }
 
 .trail-weather-effect i {
   position: absolute;
-  top: -12%;
-  left: calc((var(--weather-i, 0) + 1) * 7.5%);
-  width: 1.5px;
-  height: 13px;
+  top: var(--particle-y);
+  left: var(--particle-x);
+  width: calc(1px * var(--particle-size));
+  height: calc(15px * var(--particle-size));
   border-radius: 999px;
-  background: rgb(86 151 184 / 54%);
-  opacity: 0;
+  transform: rotate(17deg);
+  background: linear-gradient(180deg, transparent, rgb(var(--weather-light) / 54%) 77%, transparent);
+  opacity: .9;
 }
-
-.trail-weather-effect i:nth-child(1) { --weather-i: 0; --weather-delay: -.2s; }
-.trail-weather-effect i:nth-child(2) { --weather-i: 1; --weather-delay: -.8s; }
-.trail-weather-effect i:nth-child(3) { --weather-i: 2; --weather-delay: -1.4s; }
-.trail-weather-effect i:nth-child(4) { --weather-i: 3; --weather-delay: -.5s; }
-.trail-weather-effect i:nth-child(5) { --weather-i: 4; --weather-delay: -1.8s; }
-.trail-weather-effect i:nth-child(6) { --weather-i: 5; --weather-delay: -1.1s; }
-.trail-weather-effect i:nth-child(7) { --weather-i: 6; --weather-delay: -.35s; }
-.trail-weather-effect i:nth-child(8) { --weather-i: 7; --weather-delay: -1.55s; }
-.trail-weather-effect i:nth-child(9) { --weather-i: 8; --weather-delay: -.7s; }
-.trail-weather-effect i:nth-child(10) { --weather-i: 9; --weather-delay: -1.25s; }
-.trail-weather-effect i:nth-child(11) { --weather-i: 10; --weather-delay: -.1s; }
-.trail-weather-effect i:nth-child(12) { --weather-i: 11; --weather-delay: -1.65s; }
-
 .trail-weather-effect--snow i {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: rgb(255 255 255 / 82%);
-  box-shadow: 0 0 3px rgb(93 153 177 / 35%);
-  opacity: .65;
+  width: calc(4px * var(--particle-size));
+  height: calc(4px * var(--particle-size));
+  background: radial-gradient(circle, rgb(252 255 255 / 87%), rgb(237 248 255 / 18%) 66%, transparent 79%);
 }
-
-.trail-weather-effect--rain i,
-.trail-weather-effect--storm i { opacity: .65; }
-
 .trail-weather-effect--rain.is-animated i,
-.trail-weather-effect--storm.is-animated i { animation: trail-weather-rain 1.9s linear infinite var(--weather-delay); }
-.trail-weather-effect--snow.is-animated i { animation: trail-weather-snow 4.8s linear infinite var(--weather-delay); }
-.trail-weather-effect--fog.is-animated::before { animation: trail-weather-fog 8s ease-in-out infinite alternate; }
-.trail-weather-effect--storm.is-animated::after { animation: trail-weather-flash 7s steps(1) infinite; }
-.trail-weather-effect--sun.is-animated::before { animation: trail-weather-sun 5s ease-in-out infinite alternate; }
-
-@keyframes trail-weather-rain { to { transform: translate(-22px, 430px); } }
-@keyframes trail-weather-snow { to { transform: translate(24px, 430px) rotate(180deg); } }
-@keyframes trail-weather-fog { from { transform: translateX(-2%); opacity: .55; } to { transform: translateX(2%); opacity: .9; } }
-@keyframes trail-weather-flash { 0%, 92%, 95%, 100% { background: transparent; } 93% { background: rgb(238 244 255 / 20%); } }
-@keyframes trail-weather-sun { from { opacity: .72; } to { opacity: 1; } }
-@keyframes trail-context-pop { 0% { transform: translateX(-50%) scale(.94); } 45% { transform: translateX(-50%) scale(1.045); } 100% { transform: translateX(-50%) scale(1); } }
-@keyframes trail-context-spark {
-  0% { opacity: 0; transform: rotate(var(--celebration-angle)) translateX(8px) scale(.55); }
-  22% { opacity: .9; }
-  100% { opacity: 0; transform: rotate(var(--celebration-angle)) translateX(var(--celebration-distance)) scale(1); }
+.trail-weather-effect--storm.is-animated i {
+  top: -28px;
+  animation: weather-rain calc(1.5s / var(--particle-size)) linear infinite var(--particle-delay);
+}
+.trail-weather-effect--snow.is-animated i {
+  top: -8px;
+  animation: weather-snow calc(6s / var(--particle-size)) linear infinite var(--particle-delay);
+}
+.trail-weather-effect.is-animated::before {
+  animation: weather-drift 12s ease-in-out infinite alternate;
+}
+@keyframes weather-rain {
+  from { transform: rotate(17deg); }
+  to { transform: translate(-27vw, 84vh) rotate(17deg); transform: translate(-27cqw, calc(100cqh + 40px)) rotate(17deg); }
+}
+@keyframes weather-snow {
+  35% { transform: translate(8px, 32vh); transform: translate(8px, 32cqh); }
+  65% { transform: translate(-6px, 55vh); transform: translate(-6px, 64cqh); }
+  to { transform: translate(5px, 84vh); transform: translate(5px, calc(100cqh + 12px)); }
+}
+@keyframes weather-drift {
+  from { opacity: .72; transform: scale(1.02) translateX(-1%); }
+  to { opacity: 1; transform: scale(1.08) translateX(1%); }
 }
 
 .photo-map__count-icon {
@@ -396,9 +375,7 @@
     top: 82px;
   }
 
-  .trail-context-status { top: 7px; max-width: calc(100% - 104px); }
-  .trail-context-status__source { display: none; }
-  .trail-context-marker { max-width: 86px; }
+  .trail-map-conditions { top: 7px; max-width: calc(100% - 32px); }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -408,6 +385,5 @@
   .trail-weather-effect *,
   .trail-weather-effect::before,
   .trail-weather-effect::after,
-  .trail-context-status,
-  .trail-context-celebration * { animation: none !important; }
+  .trail-map-holiday { animation: none !important; }
 }

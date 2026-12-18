@@ -4,6 +4,7 @@ import type { Photo } from '../../src/data';
 import { formatPhotoDate } from '../../src/lib/photos';
 import type { Celebration } from './photoContext';
 import type { WeatherDisplay } from './weatherDisplay';
+import WeatherReading from './WeatherReading';
 import './photoViewer.css';
 
 type PhotoViewerProps = {
@@ -26,7 +27,6 @@ type PhotoViewerProps = {
   weather?: WeatherDisplay;
   weatherStatus?: string;
   contextDate?: string;
-  weatherSourceUrl?: string;
 };
 
 type PointerStart = { id: number; x: number; y: number };
@@ -51,7 +51,6 @@ export default function PhotoViewer({
   weather,
   weatherStatus,
   contextDate,
-  weatherSourceUrl,
 }: PhotoViewerProps) {
   const index = photos.findIndex(item => item.id === photo.id);
   const pointer = useRef<PointerStart | null>(null);
@@ -218,12 +217,10 @@ export default function PhotoViewer({
         {(celebrations.length > 0 || weather || weatherStatus) && <div className="photo-viewer-context">
           {contextDate && contextDate !== photo.takenAt.slice(0, 10) && <small className="photo-context-date">拍摄地日期 {contextDate}</small>}
           {celebrations.length > 0 && <div className="photo-context-celebrations">
-            {celebrations.slice(0, 4).map(item => <span className="photo-context-chip" key={item.id}>{item.icon} {item.label}</span>)}
+            {celebrations.slice(0, 4).map(item => <span className="photo-context-chip" key={item.id}>{item.label}</span>)}
             {celebrations.length > 4 && <span className="photo-context-chip" title={celebrations.slice(4).map(item => item.label).join('、')}>+{celebrations.length - 4}</span>}
           </div>}
-          {weather && <div className="photo-context-weather"><span><b>{weather.icon} {weather.temperature}</b> {weather.label}</span>
-            <small>{weather.hourly ? '拍摄小时' : '当日概况'} · {weather.provisional ? '近期天气估算' : '历史天气估算'} · <a href={weatherSourceUrl}>Open-Meteo</a></small>
-          </div>}
+          {weather && <WeatherReading weather={weather}/>}
           {weatherStatus && <small className="photo-context-date" role="status">{weatherStatus}</small>}
         </div>}
       </footer>

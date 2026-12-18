@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ArrowLeft, Check, Images, Image as ImageIcon, ImageOff, CalendarDays, Search, Play, Pause, Route, Maximize2, Minimize2, X, Database, ChevronRight, Settings, Share2, PanelsTopLeft, Pin, Map, Train } from 'lucide-react';
+import { ArrowLeft, Check, Images, Image as ImageIcon, CalendarDays, Search, Play, Pause, Maximize2, Minimize2, X, Database, ChevronRight, Settings, Share2, PanelsTopLeft, Pin, Map, Train, MoreHorizontal } from 'lucide-react';
 import { demoAlbums, type Photo } from '../../src/data';
 import { localDemoPhotos } from '../../src/localExamples';
 import { filterPhotos, formatPhotoDate, haversineKm } from '../../src/lib/photos';
@@ -25,6 +25,9 @@ import AlbumMark from './AlbumMark';
 import CoordinateProgress from './CoordinateProgress';
 import TrailSpeedPicker from './TrailSpeedPicker';
 import TrailProgress from './TrailProgress';
+import AlbumBottomSheet from './AlbumBottomSheet';
+import FestivalPicker from './FestivalPicker';
+import WeatherReading from './WeatherReading';
 import CacheDialog from './CacheDialog';
 import DiscoveryPage from './DiscoveryPage';
 import { AnniversaryMapYearSelector } from './OnThisDay.tsx';
@@ -45,6 +48,7 @@ import TripConnections from './TripConnections';
 import { readPlaybackRouteMode, usePlaybackRoutes, type PlaybackRouteMode } from './usePlaybackRoutes';
 import { ROAD_MOVE_LIMITS, readRoadMoveLimit, roadMotionDuration } from './routeMotion';
 import { contextDay, photoCelebrations, celebrationLabel, trailCelebrations, weatherStatusLabel } from './weatherDisplay';
+import { FESTIVAL_SELECTION_KEY, readFestivalSelection } from './photoContext';
 import { usePhotoWeather } from './usePhotoWeather';
 import { useBirthdayDates } from './useBirthdayDates';
 import type { TrailMapContext } from './TrailMapContext';
@@ -222,6 +226,9 @@ function App() {
   const [showTrailLine, setShowTrailLine] = useState(() => localStorage.getItem('shiguang-hide-trail') !== 'true');
   const [showTrailPhoto, setShowTrailPhoto] = useState(() => localStorage.getItem('shiguang-hide-trail-photo') !== 'true');
   const [showFestivals, setShowFestivals] = useState(() => localStorage.getItem('shiguang-hide-festivals') !== 'true');
+  const [festivalSelection, setFestivalSelection] = useState(() => readFestivalSelection(localStorage.getItem(FESTIVAL_SELECTION_KEY)));
+  const [festivalPicker, setFestivalPicker] = useState(false);
+  const [playbackOptionsOpen, setPlaybackOptionsOpen] = useState(false);
   const [contextEffects, setContextEffects] = useState(() => localStorage.getItem('shiguang-hide-context-effects') !== 'true');
   const [birthdayRefresh, setBirthdayRefresh] = useState(0);
   const [routeMode, setRouteMode] = useState(() => readPlaybackRouteMode(localStorage.getItem('shiguang-playback-route')));
@@ -348,6 +355,7 @@ function App() {
     setOverviewFit(0);
   };
   const stopPlayback = () => {
+    setPlaybackOptionsOpen(false);
     setConnectionsOpen(false);
     setPlayback(null); setSeekDraft(null); setPlaybackMessage(''); setSpeedPicker(false);
   };
@@ -968,7 +976,7 @@ function App() {
   const deliveryReady = Boolean(playback && trailFrameDelivered?.route === playback.id
     && trailFrameDelivered.step === playback.step && trailFrameDelivered.seek === playback.seek);
   useEffect(() => {
-    if (playback?.status !== 'playing' || roadMatching || choiceOpen || seekDraft !== null || !activePage || startup || panel || discoveryOpen || albumPickerOpen || opened || searching || calendarOpen || iconPicker || speedPicker || cacheOpen || roadOpen || connectionsOpen || shareSource
+    if (playback?.status !== 'playing' || roadMatching || choiceOpen || playbackOptionsOpen || seekDraft !== null || !activePage || startup || panel || discoveryOpen || albumPickerOpen || opened || searching || calendarOpen || iconPicker || speedPicker || cacheOpen || roadOpen || connectionsOpen || shareSource
         || !deliveryReady || (online && !mapReady)) return;
     const advance = () => setPlayback(current => {
       if (!current || current.status !== 'playing') return current;
@@ -977,7 +985,7 @@ function App() {
     });
     const timer = window.setTimeout(advance, intervalMs);
     return () => window.clearTimeout(timer);
-  }, [playback?.id, playback?.step, playback?.seek, playback?.status, roadMatching, choiceOpen, seekDraft !== null, deliveryReady, activePage, startup, panel, discoveryOpen, albumPickerOpen, opened, searching, calendarOpen, iconPicker, speedPicker, cacheOpen, roadOpen, connectionsOpen, shareSource, online, mapReady, intervalMs]);
+  }, [playback?.id, playback?.step, playback?.seek, playback?.status, roadMatching, choiceOpen, playbackOptionsOpen, seekDraft !== null, deliveryReady, activePage, startup, panel, discoveryOpen, albumPickerOpen, opened, searching, calendarOpen, iconPicker, speedPicker, cacheOpen, roadOpen, connectionsOpen, shareSource, online, mapReady, intervalMs]);
 
   const activeStop = playback?.stops[playback.step];
   const displayStep = seekDraft ?? playback?.step ?? 0;
@@ -1015,13 +1023,17 @@ function App() {
   }, [birthdayEnabled, preview, activeStop?.photo, routeBirthdayYears]);
   const birthdayData = useBirthdayDates(path, birthdayEnabled, activePage, birthdayYears, birthdayRefresh);
   const birthdays = birthdayData.dates;
+  const festivalFilter = showFestivals && (festivalSelection ?? true);
   const milestones = useMemo(() => tripStops && (showFestivals || birthdayEnabled)
-    ? trailCelebrations(tripStops, showFestivals, birthdays) : [], [tripStops, showFestivals, birthdayEnabled, birthdays]);
-  const activeCelebration = activeStop ? celebrationLabel(photoCelebrations(activeStop.photo, showFestivals, birthdays)) : undefined;
+    ? trailCelebrations(tripStops, festivalFilter, birthdays) : [], [tripStops, showFestivals, festivalFilter, birthdayEnabled, birthdays]);
+  const mapCelebration = activeStop ? celebrationLabel(photoCelebrations(activeStop.photo, festivalFilter, birthdays)
+    .filter(item => !item.id.startsWith('holiday-break:'))) : undefined;
   const activeWeather = photoWeather.stateFor(activeStop?.photo);
-  const displayCelebration = displayStop ? celebrationLabel(photoCelebrations(displayStop.photo, showFestivals, birthdays)) : undefined;
+  const displayDay = displayStop ? contextDay(displayStop.photo)?.date : undefined;
+  const localDay = displayDay && displayDay !== displayStop?.photo.takenAt.slice(0, 10) ? displayDay : undefined;
+  const displayCelebration = displayStop ? celebrationLabel(photoCelebrations(displayStop.photo, festivalFilter, birthdays)) : undefined;
   const displayWeather = photoWeather.stateFor(displayStop?.photo);
-  const previewCelebrations = preview ? photoCelebrations(preview, showFestivals, birthdays) : [];
+  const previewCelebrations = preview ? photoCelebrations(preview, festivalFilter, birthdays) : [];
   const previewWeather = photoWeather.stateFor(preview);
   const routeNotice = routeMode === 'photo' ? undefined : playbackRoutes.busy
     ? playbackRoutes.status === 'resolving' && playbackRoutes.progress
@@ -1056,10 +1068,9 @@ function App() {
     }
     return false;
   }, [playback?.status, playbackArea, playbackPhotos, heatRevision]);
-  const isMapCovered = startup || panel || discoveryOpen || albumPickerOpen || searching || calendarOpen || iconPicker || speedPicker || cacheOpen || roadOpen || connectionsOpen || choiceOpen || Boolean(opened || shareSource);
-  const trailContext: TrailMapContext | undefined = activeStop && playback && (milestones.length > 0 || activeCelebration || activeWeather.display) ? {
-    markers: milestones.filter(item => item.step <= playback.step),
-    current: activeCelebration ? { ...activeCelebration, pulseKey: `${tripId}:${contextDay(activeStop.photo)?.date}` } : undefined,
+  const isMapCovered = startup || panel || discoveryOpen || albumPickerOpen || searching || calendarOpen || iconPicker || speedPicker || cacheOpen || roadOpen || connectionsOpen || choiceOpen || playbackOptionsOpen || Boolean(opened || shareSource);
+  const trailContext: TrailMapContext | undefined = playback && seekDraft === null && (mapCelebration || activeWeather.display) ? {
+    holiday: mapCelebration,
     weather: activeWeather.display,
     effects: contextEffects,
     animate: playback.status === 'playing' && !roadMatching && !reducedMotion && activePage && !isMapCovered,
@@ -1257,6 +1268,8 @@ function App() {
       else if (startup) setStartup(false);
       else if (speedPicker) setSpeedPicker(false);
       else if (iconPicker) setIconPicker(false);
+      else if (festivalPicker) setFestivalPicker(false);
+      else if (playbackOptionsOpen) setPlaybackOptionsOpen(false);
       else if (opened) setOpened(undefined);
       else if (cacheOpen) { if (!cacheWorking) setCacheOpen(false); }
       else if (panel) setPanel(false);
@@ -1278,7 +1291,7 @@ function App() {
     };
     return () => { delete window.albumBack; };
   });
-  usePageSwipe(Boolean(album) && !startup && !panel && !albumPickerOpen && !cacheOpen && !roadOpen && !connectionsOpen && !searching && !calendarOpen && !iconPicker && !speedPicker && !choiceOpen && !opened && !shareSource,
+  usePageSwipe(Boolean(album) && !startup && !panel && !albumPickerOpen && !cacheOpen && !roadOpen && !connectionsOpen && !searching && !calendarOpen && !iconPicker && !speedPicker && !choiceOpen && !playbackOptionsOpen && !opened && !shareSource,
     discoveryOpen, openDiscovery, () => setDiscoveryOpen(false));
   const listItem = (item: Album) => {
     const cover = item.coverId ? path + 'thumb/' + item.coverId : newestDemo.find(p => p.albumId === item.id)?.thumbnail;
@@ -1333,7 +1346,7 @@ function App() {
     </header>
     {albumControls}
   </section>;
-  const settings = panel && <section className="chooser settings-page" aria-label="设置" inert={cacheOpen || roadOpen || iconPicker}>
+  const settings = panel && <section className="chooser settings-page" aria-label="设置" inert={cacheOpen || roadOpen || iconPicker || festivalPicker}>
     <header><button className="icon-button settings-back" aria-label="返回" onClick={() => setPanel(false)}><ArrowLeft/></button><strong>设置</strong></header>
     <div className="settings-options"><SkinPicker value={skin} onChange={chooseSkin}/></div>
     {access && <div className="map-option">
@@ -1398,21 +1411,25 @@ function App() {
       <label className="native-setting-row"><span>节日标记</span><input type="checkbox" checked={showFestivals} onChange={event => {
         setShowFestivals(event.target.checked); localStorage.setItem('shiguang-hide-festivals', String(!event.target.checked));
       }}/></label>
+      <button className="native-setting-row settings-entry" type="button" onClick={() => setFestivalPicker(true)}>
+        <span>选择节假日</span><span className="settings-row-status">{festivalSelection ? `已选 ${festivalSelection.size} 项` : '全部'}<ChevronRight size={18}/></span>
+      </button>
       <a className="native-setting-row" href={path + 'birthday-toggle'} role="switch" aria-checked={Boolean(access?.birthdayEnabled)}>
         <span>系统日历生日</span><span className={'context-switch' + (access?.birthdayEnabled ? ' is-on' : '')} aria-hidden="true"/>
       </a>
       <a className="native-setting-row" href={path + 'weather-toggle'} role="switch" aria-checked={Boolean(access?.weatherEnabled)}>
         <span>历史天气与后台缓存</span><span className={'context-switch' + (access?.weatherEnabled ? ' is-on' : '')} aria-hidden="true"/>
       </a>
-      <label className="native-setting-row"><span>天气和节日动态特效</span><input type="checkbox" checked={contextEffects} onChange={event => {
+      <label className="native-setting-row"><span>天气动态效果</span><input type="checkbox" checked={contextEffects} onChange={event => {
         setContextEffects(event.target.checked); localStorage.setItem('shiguang-hide-context-effects', String(!event.target.checked));
       }}/></label>
-      <p className="context-settings-note">节日离线识别。生日读取经授权的本地日历。天气根据拍摄日期和区域查询，按天保存供离线回放。<a href={path + 'weather-source'}>Open-Meteo · CC BY 4.0</a></p>
+      <p className="context-settings-note">节日离线识别。生日读取经授权的本地日历。天气按拍摄日期和区域查询，保存供离线回放。</p>
       {birthdayEnabled && birthdayData.unavailable && <p className="context-settings-note" role="status">部分生日暂未读取，返回应用后会重试。</p>}
     </div>
     <div className="settings-options">
       <a className="native-setting-row" href={path+'settings'}>照片访问权限 <ChevronRight size={18}/></a>
       <a className="native-setting-row" href={path+'address-settings'}>地址查询授权 <span className="settings-row-status">{access?.addressConsent ? '已授权' : '未授权'}<ChevronRight size={18}/></span></a>
+      <a className="native-setting-row" href={path+'weather-source'}>天气数据许可 <ChevronRight size={18}/></a>
       <MapDiagnostics path={path} direct={mapConfigured} entries={mapLog}/>
     </div>
   </section>;
@@ -1428,6 +1445,12 @@ function App() {
     onClose={() => setRoadOpen(false)} onChanged={() => setRouteRevision(value => value + 1)}/>;
   const connectionsDialog = connectionsOpen && playback?.edges && <TripConnectionsSheet edges={playback.edges}
     onChange={changeTransferEmoji} onClose={() => setConnectionsOpen(false)}/>;
+  const festivalDialog = festivalPicker && <FestivalPicker selection={festivalSelection} onClose={() => setFestivalPicker(false)}
+    onChange={selection => {
+      setFestivalSelection(selection);
+      if (selection === null) localStorage.removeItem(FESTIVAL_SELECTION_KEY);
+      else localStorage.setItem(FESTIVAL_SELECTION_KEY, JSON.stringify([...selection]));
+    }}/>;
   const discoveryProgress = discoverySeparate ? discoveryReader.current?.progress() : coordinateProgress;
   const discoveryPage = discoveryOpen && <div className="discovery-wrapper" inert={panel || cacheOpen || Boolean(shareSource)}>
     <DiscoveryPage photos={resolvedDiscovery} geoState={discoveryReadError ? { ...geoState, error: '部分照片读取失败' } : geoState}
@@ -1440,133 +1463,171 @@ function App() {
       onRequestLocation={access?.location ? undefined : () => { setDiscoveryOpen(false); setAlbumPickerOpen(true); }}
       onRetry={discoveryReadError ? () => { if (discoverySeparate) setDiscoveryRetry(value => value + 1); else if (album) { setError(''); setLoading(true); setAlbum({ ...album }); } } : undefined}/>
   </div>;
-  if (!album) return <>{chooser}{settings}{iconDialog}{cacheDialog}{roadDialog}{welcome}</>;
+  if (!album) return <>{chooser}{settings}{iconDialog}{cacheDialog}{roadDialog}{festivalDialog}{welcome}</>;
 
   const title = loading ? '正在打开相册…' : scrolled && visible[0] ? formatPhotoDate(visible[0])
     : scanning && !shown.length ? '正在查找照片…' : shown.length.toLocaleString() + ' 张照片';
+  const playbackDock = (playback || playbackMessage) && <section className="trail-status" aria-label="轨迹回放">
+    <div className="trail-summary">
+      {summaryStop && <button className="trail-preview" type="button" disabled={seekDraft !== null}
+        onClick={() => setOpened(summaryStop.photo.id)} aria-label="查看当前轨迹照片">
+        {showTrailPhoto ? <img src={summaryStop.photo.thumbnail} alt=""/> : <ImageIcon size={19}/>}
+      </button>}
+      <div className="trail-summary-text">
+        <div className="trail-summary-date" role="status">
+          {displayStop ? formatPhotoDate(displayStop.photo) : playbackMessage
+            || (trackPending ? '正在准备当前范围的拍摄位置' : '正在等待地图加载')}
+        </div>
+        {displayStop && (displayCelebration || displayWeather.display || localDay) &&
+          <div className="trail-context-summary">
+            {displayCelebration && <span className="trail-current-holiday">{displayCelebration}</span>}
+            {displayWeather.display && <WeatherReading weather={displayWeather.display}/>}
+            {localDay && <small>当地 {localDay}</small>}
+          </div>}
+      </div>
+      {displayStop && playback && <small className="route-counter">
+        {(displayStep + 1).toLocaleString()} / {playback.stops.length.toLocaleString()}
+      </small>}
+    </div>
+    {activeStop && playback && <TrailProgress key={playback.id} total={playback.stops.length} step={displayStep}
+      first={contextDay(playback.stops[0].photo)?.date ?? playback.stops[0].photo.takenAt.slice(0, 10)}
+      last={contextDay(playback.stops.at(-1)!.photo)?.date ?? playback.stops.at(-1)!.photo.takenAt.slice(0, 10)}
+      waiting={seekSynchronizing} milestones={milestones} currentDate={displayDay}
+      onPreview={previewSeek} onCommit={seekTo} onCancel={() => setSeekDraft(null)}/>}
+    {roadMatching && routeNotice && <small className="trail-routing-progress" role="status">{routeNotice}</small>}
+    <div className="trail-controls">
+      {playback?.status === 'loading' && <button type="button" className="trail-play-now"
+        onClick={() => startTrail(false)} title="播放当前已解析位置的照片"
+        disabled={!canPlayNow || (online && !mapReady)}>立即播放</button>}
+      {activeStop && <>
+        <button type="button" className="trail-control trail-play"
+          aria-label={playback?.status === 'playing' ? '暂停轨迹' : '播放轨迹'} onClick={togglePlayback}>
+          {playback?.status === 'playing' ? <Pause size={20}/> : <Play size={20}/>}
+        </button>
+        <button type="button" className="trail-control trail-speed" aria-label={'播放速度 ' + playbackSpeed + '倍'}
+          aria-haspopup="dialog" onClick={() => setSpeedPicker(true)}>{playbackSpeed}×</button>
+        <button type="button" className="trail-control" aria-label={mapExpanded ? '展开相册' : '全屏地图'}
+          aria-pressed={mapExpanded} onClick={() => setMapExpanded(value => !value)}>
+          {mapExpanded ? <Minimize2 size={19}/> : <Maximize2 size={19}/>}
+        </button>
+        <button type="button" className="trail-control" aria-label="回放选项" aria-haspopup="dialog"
+          onClick={() => setPlaybackOptionsOpen(true)}><MoreHorizontal size={21}/></button>
+      </>}
+      <button type="button" className="trail-control trail-exit" aria-label="退出轨迹" onClick={stopPlayback}><X size={19}/></button>
+    </div>
+  </section>;
+
+  const playbackOptions = playbackOptionsOpen && activeStop && <AlbumBottomSheet title="回放选项" onClose={() => setPlaybackOptionsOpen(false)}>
+    <div className="playback-option-route">
+      <div className="playback-option-row">
+        <span>路线方式</span>
+        <ChoiceSelect label="主页面轨迹路线" value={routeMode} options={routeOptions} onOpenChange={setChoiceOpen}
+          onChange={value => choosePlaybackRoute(readPlaybackRouteMode(value))}/>
+      </div>
+      {routeNotice && <small role="status">{routeNotice}</small>}
+      {routeMode !== 'photo' && !roadMatching && (playbackRoutes.status === 'unavailable' || playbackRoutes.status === 'approximate'
+        || playbackRoutes.plan?.edges.some(edge => edge.kind === 'local')) &&
+        <button type="button" className="playback-option-link" onClick={() => {
+          setPlaybackOptionsOpen(false); setRoadOpen(true);
+        }}>离线路网</button>}
+    </div>
+    <label className="playback-option-row">
+      <span>照片气泡</span><input type="checkbox" checked={showTrailPhoto}
+        onChange={event => toggleTrailPhoto(event.target.checked)}/>
+    </label>
+    <label className="playback-option-row">
+      <span>轨迹线</span><input type="checkbox" checked={showTrailLine} onChange={event => {
+        setShowTrailLine(event.target.checked);
+        localStorage.setItem('shiguang-hide-trail', String(!event.target.checked));
+      }}/>
+    </label>
+    <button className="playback-option-row" type="button" onClick={() => {
+      setPlaybackOptionsOpen(false); openTrailIcons();
+    }}><span><TrailIconPreview icon={trailIcon} photoUrl={avatarUrl}/> 更换回放图标</span><ChevronRight size={18}/></button>
+    {playback?.edges?.some(edge => edge.kind === 'transfer') && <button className="playback-option-row" type="button"
+      onClick={() => { setPlaybackOptionsOpen(false); setConnectionsOpen(true); }}>
+      <span><Train size={18}/> 跨城交通方式</span><ChevronRight size={18}/>
+    </button>}
+    <button className="playback-option-row" type="button" onClick={() => {
+      setPlaybackOptionsOpen(false); shareCurrent();
+    }}><span><Share2 size={18}/> 分享轨迹</span><ChevronRight size={18}/></button>
+  </AlbumBottomSheet>;
+
   return <>
     <main className={'album-map-view' + (mapExpanded ? ' is-map-expanded' : '')} style={{ '--map-height': mapHeight + '%' } as React.CSSProperties} inert={isMapCovered}>
-      <div className={'map-region' + (anniversaryModel ? ' has-anniversary' : '')}>
-        {online ? <NativePhotoMap {...mapProps} path={path} covered={isMapCovered}
-          onInspectProgress={inspectProgress}
-          locating={locating} loading={loading} progress={coordinateProgress}
-          onMenu={openSettings} onAlbums={() => setAlbumPickerOpen(true)} onDiscovery={openDiscovery} onShare={shareCurrent} shareAvailable={!loading && shown.length > 0}
-          topInset={anniversaryModel ? 46 : 0}
-          onSearch={openSearch} lookup={lookup} target={target} onPlaceArea={onPlaceArea}
-          onReadyChange={ready => { setMapReady(ready); if (!ready) setTrailFrameDelivered(undefined); }} onFailure={reason => {
-          recordMap(reason);
-          setLookup(null); setOnline(false); if (!offlineTarget) clearArea(); setMapError(reason);
-        }}/> : <>
-          <OfflinePhotoMap {...mapProps} cameraTarget={offlineTarget ?? undefined}
-            onCameraReady={area => { if (target?.filterViewport) setBounds(area); }}/>
-          <div className="offline-map-tools">
-            <button type="button" className="offline-map-button" aria-label="选择相册" onClick={() => setAlbumPickerOpen(true)}><Images size={20}/></button>
-            {coordinateProgress && <CoordinateProgress progress={coordinateProgress} converting={loading} onInspect={inspectProgress}/>}
-            <button className="map-discovery-button" type="button" onClick={openDiscovery} aria-label="打开回忆与地点相册">历年今日<ChevronRight size={13}/></button>
-            <button className="offline-map-button" aria-label="搜索地名" onClick={openSearch}><Search size={20}/></button>
-            <button type="button" className="offline-map-button map-share-button" aria-label="制作分享海报" onClick={shareCurrent} disabled={loading || !shown.length}><Share2 size={20}/></button>
-            <button className="offline-map-button" aria-label="设置" onClick={openSettings}><Settings size={20}/></button>
-          </div>
-        </>}
-        {anniversaryModel && anniversary && <AnniversaryMapYearSelector model={anniversaryModel} value={anniversary.year}
-          onChange={switchAnniversaryYear} onReset={resetFilters} onOpenDiscovery={openDiscovery}/>} 
-      </div>
-      <section className="photo-sheet" aria-label={geoAlbumId ? geoAlbum?.name ?? geoAlbumName : albumName(album)}>
-        <SheetHandle text={title} percent={mapHeight} setPercent={setMapHeight} expanded={mapExpanded}
-          setExpanded={setMapExpanded}/>
-        {!activeStop && !mapExpanded && <button className="track-toggle" type="button" disabled={loading}
-          aria-label="播放轨迹" onClick={togglePlayback}><Play size={18}/></button>}
-        {!mapExpanded && <button className="calendar-toggle" aria-label="选择起止日期" aria-expanded={calendarOpen} onClick={() => {
-          follow.reset(); setCalendarOpen(true);
-        }}><CalendarDays size={18}/></button>}
-        {!mapExpanded && (place || bounds || target?.filterViewport || range || geoAlbumId) && <button className="area-reset" aria-label="清除筛选" onClick={() => {
-          if (place || bounds || target?.filterViewport) clearArea();
-          else if (range) resetFilters();
-          else { resetFilters(); setGeoAlbumId(undefined); }
-        }}><X size={15}/><span>{targetLabel || (place ? '附近' : bounds ? '地图范围' : range ? '日期' : geoAlbum?.name ?? geoAlbumName)}</span></button>}
-        {(playback || playbackMessage) && <div className="trail-status">
-          <div className="trail-summary">
-            {summaryStop && <button className="trail-preview" type="button" disabled={seekDraft !== null} onClick={() => setOpened(summaryStop.photo.id)}
-              aria-label="查看当前轨迹照片">{showTrailPhoto ? <img src={summaryStop.photo.thumbnail} alt=""/> : <ImageIcon size={20}/>}</button>}
-            <span role="status">{displayStop ? <>{formatPhotoDate(displayStop.photo)}<small className="route-counter">{(displayStep+1).toLocaleString()} / {playback!.stops.length.toLocaleString()}</small></> : playbackMessage ||
-              (trackPending ? '正在准备当前范围的拍摄位置' : '正在等待地图加载')}</span>
-          </div>
-          {displayStop && (displayCelebration || displayWeather.target) && <div className="trail-context-summary">
-            {contextDay(displayStop.photo)?.date && contextDay(displayStop.photo)?.date !== displayStop.photo.takenAt.slice(0, 10) && <small>当地 {contextDay(displayStop.photo)?.date}</small>}
-            {displayCelebration && <span>{displayCelebration.icon} {displayCelebration.label}</span>}
-            {displayWeather.display ? <span>{displayWeather.display.icon} {displayWeather.display.label} {displayWeather.display.temperature}</span>
-              : displayWeather.target && <small>{weatherStatusLabel(displayWeather.row)}</small>}
+      <div className="album-workspace">
+        <div className={'map-region' + (anniversaryModel ? ' has-anniversary' : '')}>
+          {online ? <NativePhotoMap {...mapProps} path={path} covered={isMapCovered}
+            onInspectProgress={inspectProgress}
+            locating={locating} loading={loading} progress={coordinateProgress}
+            onMenu={openSettings} onAlbums={() => setAlbumPickerOpen(true)} onDiscovery={openDiscovery} onShare={shareCurrent} shareAvailable={!loading && shown.length > 0}
+            topInset={anniversaryModel ? 46 : 0}
+            onSearch={openSearch} lookup={lookup} target={target} onPlaceArea={onPlaceArea}
+            onReadyChange={ready => { setMapReady(ready); if (!ready) setTrailFrameDelivered(undefined); }} onFailure={reason => {
+              recordMap(reason);
+              setLookup(null); setOnline(false); if (!offlineTarget) clearArea(); setMapError(reason);
+            }}/> : <>
+            <OfflinePhotoMap {...mapProps} cameraTarget={offlineTarget ?? undefined}
+              onCameraReady={area => { if (target?.filterViewport) setBounds(area); }}/>
+            <div className="offline-map-tools">
+              <button type="button" className="offline-map-button" aria-label="选择相册" onClick={() => setAlbumPickerOpen(true)}><Images size={20}/></button>
+              {coordinateProgress && <CoordinateProgress progress={coordinateProgress} converting={loading} onInspect={inspectProgress}/>}
+              <button className="map-discovery-button" type="button" onClick={openDiscovery} aria-label="打开回忆与地点相册">历年今日<ChevronRight size={13}/></button>
+              <button className="offline-map-button" aria-label="搜索地名" onClick={openSearch}><Search size={20}/></button>
+              <button type="button" className="offline-map-button map-share-button" aria-label="制作分享海报" onClick={shareCurrent} disabled={loading || !shown.length}><Share2 size={20}/></button>
+              <button className="offline-map-button" aria-label="设置" onClick={openSettings}><Settings size={20}/></button>
+            </div>
+          </>}
+          {anniversaryModel && anniversary && <AnniversaryMapYearSelector model={anniversaryModel} value={anniversary.year}
+            onChange={switchAnniversaryYear} onReset={resetFilters} onOpenDiscovery={openDiscovery}/>}
+        </div>
+        <section className="photo-sheet" aria-label={geoAlbumId ? geoAlbum?.name ?? geoAlbumName : albumName(album)}>
+          <SheetHandle text={title} percent={mapHeight} setPercent={setMapHeight} expanded={mapExpanded}
+            setExpanded={setMapExpanded}/>
+          {!activeStop && !mapExpanded && <button className="track-toggle" type="button" disabled={loading}
+            aria-label="播放轨迹" onClick={togglePlayback}><Play size={18}/></button>}
+          {!mapExpanded && <button className="calendar-toggle" aria-label="选择起止日期" aria-expanded={calendarOpen} onClick={() => {
+            follow.reset(); setCalendarOpen(true);
+          }}><CalendarDays size={18}/></button>}
+          {!mapExpanded && (place || bounds || target?.filterViewport || range || geoAlbumId) && <button className="area-reset" aria-label="清除筛选" onClick={() => {
+            if (place || bounds || target?.filterViewport) clearArea();
+            else if (range) resetFilters();
+            else { resetFilters(); setGeoAlbumId(undefined); }
+          }}><X size={15}/><span>{targetLabel || (place ? '附近' : bounds ? '地图范围' : range ? '日期' : geoAlbum?.name ?? geoAlbumName)}</span></button>}
+          {(error || mapError || positionError) && <div className="phone-note" role="status">
+            <span>{error || mapError || '读取拍摄地点失败'}</span>
+            <button onClick={() => {
+              if (error) { setError(''); setAlbum({ ...album }); setLoading(true); }
+              else if (mapError) { setMapError(''); setOnline(mapConfigured); }
+              else { setPositionError(false); reader.current?.retry(); }
+            }}>重试</button>
+            <button onClick={() => { setError(''); setMapError(''); setPositionError(false); }}>关闭</button>
           </div>}
-          {activeStop && playback && <TrailProgress key={playback.id} total={playback.stops.length} step={displayStep}
-            first={contextDay(playback.stops[0].photo)?.date ?? playback.stops[0].photo.takenAt.slice(0,10)}
-            last={contextDay(playback.stops.at(-1)!.photo)?.date ?? playback.stops.at(-1)!.photo.takenAt.slice(0,10)}
-            waiting={seekSynchronizing} milestones={milestones}
-            onPreview={previewSeek} onCommit={seekTo} onCancel={() => setSeekDraft(null)}/>}
-          {activeStop && <div className="trail-route-mode"><div className="trail-route-selector"><span>路线</span>
-            <ChoiceSelect label="主页面轨迹路线" value={routeMode} options={routeOptions} onOpenChange={setChoiceOpen}
-              onChange={value => choosePlaybackRoute(readPlaybackRouteMode(value))}/></div>{routeNotice && <small role="status">{routeNotice}</small>}
-            {routeMode !== 'photo' && !roadMatching && (playbackRoutes.status === 'unavailable' || playbackRoutes.status === 'approximate' || playbackRoutes.plan?.edges.some(edge => edge.kind === 'local')) && <button type="button" onClick={() => setRoadOpen(true)}>离线路网</button>}
-          </div>}
-          <div className="trail-controls">
-            {playback?.status === 'loading' && <button type="button" onClick={() => startTrail(false)}
-              title="播放当前已解析位置的照片" disabled={!canPlayNow || (online && !mapReady)}>立即播放</button>}
-            {activeStop && <>
-              <button type="button" className="trail-control" aria-label={playback?.status === 'playing' ? '暂停轨迹' : '播放轨迹'} onClick={togglePlayback}>
-                {playback?.status === 'playing' ? <Pause size={20}/> : <Play size={20}/>}
-              </button>
-              <button type="button" className="trail-control trail-speed" aria-label={'播放速度 ' + playbackSpeed + '倍'} aria-haspopup="dialog" onClick={() => setSpeedPicker(true)}>{playbackSpeed}×</button>
-              <button type="button" className="trail-control" aria-pressed={showTrailPhoto} aria-label="显示照片气泡" title="照片气泡" onClick={() => toggleTrailPhoto(!showTrailPhoto)}>
-                {showTrailPhoto ? <ImageIcon size={19}/> : <ImageOff size={19}/>}
-              </button>
-              <button className="trail-control" type="button" aria-pressed={showTrailLine} aria-label="显示轨迹线" title="轨迹线" onClick={() => {
-                setShowTrailLine(!showTrailLine);
-                localStorage.setItem('shiguang-hide-trail', String(showTrailLine));
-              }}><Route size={19}/></button>
-              <button className="trail-control trail-icon-trigger" type="button" aria-label="更换回放图标" onClick={openTrailIcons}>
-                <TrailIconPreview icon={trailIcon} photoUrl={avatarUrl}/>
-              </button>
-              <button type="button" className="trail-control" aria-label="分享轨迹" onClick={shareCurrent}><Share2 size={18}/></button>
-              {playback?.edges?.some(edge => edge.kind === 'transfer') && <button type="button" className="trail-control" aria-label="配置跨城交通" onClick={() => setConnectionsOpen(true)}><Train size={18}/></button>}
-              <button type="button" className="trail-control" aria-label={mapExpanded ? '展开相册' : '全屏地图'}
-                aria-pressed={mapExpanded} title={mapExpanded ? '展开相册' : '全屏地图'} onClick={() => setMapExpanded(value => !value)}>
-                {mapExpanded ? <Minimize2 size={19}/> : <Maximize2 size={19}/>}
-              </button>
-            </>}
-            <button type="button" className="trail-control" aria-label="退出轨迹" onClick={stopPlayback}><X size={19}/></button>
-          </div>
-        </div>}
-    {(error || mapError || positionError) && <div className="phone-note" role="status">
-      <span>{error || mapError || '读取拍摄地点失败'}</span>
-      <button onClick={() => {
-        if (error) { setError(''); setAlbum({ ...album }); setLoading(true); }
-        else if (mapError) { setMapError(''); setOnline(mapConfigured); }
-        else { setPositionError(false); reader.current?.retry(); }
-      }}>重试</button>
-      <button onClick={() => { setError(''); setMapError(''); setPositionError(false); }}>关闭</button>
-    </div>}
-        <section key={scope} className="gallery-section" ref={gallery} aria-label="照片列表" inert={mapExpanded} aria-hidden={mapExpanded || undefined}>
-          {!loading && <DayGrid photos={shown} onOpen={openPhoto} scrollRoot={gallery}
-            collapsed={mapExpanded}
-            onUserScroll={() => { lastScrollAt.current = Date.now(); setScrolled(true); }} onVisiblePhotosChange={setVisible}
-            onScrubStart={follow.reset}
-            onPassPhotos={(passed, current) => {
-              if (playback) return;
-              const locatePhotos = (items: Photo[]) => items.map(photo => reader.current?.lookup(photo) ?? photo);
-              const passedLocated = locatePhotos(passed).filter(photo => photo.lat !== undefined && photo.lng !== undefined);
-              const currentLocated = locatePhotos(current).filter(photo => photo.lat !== undefined && photo.lng !== undefined);
-              const passedPhoto = passedLocated.at(-1);
-              const finalPhoto = currentLocated.find(photo => photo.id === passedPhoto?.id) ?? currentLocated[0];
-              follow.follow(passedPhoto ?? finalPhoto, finalPhoto);
-            }}/>}
-          {!loading && !shown.length && !scanning && !error && <p className="blank-library">{place || bounds ? '这片区域没有已定位的照片' : '这段时间没有照片'}</p>}
+          <section key={scope} className="gallery-section" ref={gallery} aria-label="照片列表" inert={mapExpanded} aria-hidden={mapExpanded || undefined}>
+            {!loading && <DayGrid photos={shown} onOpen={openPhoto} scrollRoot={gallery}
+              collapsed={mapExpanded}
+              onUserScroll={() => { lastScrollAt.current = Date.now(); setScrolled(true); }} onVisiblePhotosChange={setVisible}
+              onScrubStart={follow.reset}
+              onPassPhotos={(passed, current) => {
+                if (playback) return;
+                const locatePhotos = (items: Photo[]) => items.map(photo => reader.current?.lookup(photo) ?? photo);
+                const passedLocated = locatePhotos(passed).filter(photo => photo.lat !== undefined && photo.lng !== undefined);
+                const currentLocated = locatePhotos(current).filter(photo => photo.lat !== undefined && photo.lng !== undefined);
+                const passedPhoto = passedLocated.at(-1);
+                const finalPhoto = currentLocated.find(photo => photo.id === passedPhoto?.id) ?? currentLocated[0];
+                follow.follow(passedPhoto ?? finalPhoto, finalPhoto);
+              }}/>}
+            {!loading && !shown.length && !scanning && !error && <p className="blank-library">{place || bounds ? '这片区域没有已定位的照片' : '这段时间没有照片'}</p>}
+          </section>
         </section>
-      </section>
+      </div>
+      {playbackDock}
     </main>
     {preview && <PhotoViewer photo={preview} photos={previewPhotos}
       onClose={() => setOpened(undefined)} onChange={photo => setOpened(photo.id)}
       celebrations={previewCelebrations} weather={previewWeather.display}
       weatherStatus={previewWeather.target && !previewWeather.display ? weatherStatusLabel(previewWeather.row) : undefined}
-      contextDate={contextDay(preview)?.date} weatherSourceUrl={path + 'weather-source'}
+      contextDate={contextDay(preview)?.date}
       deleteUrl={geoAlbumId ? undefined : path + 'trash-photo/' + preview.id}
       onDelete={geoAlbumId ? undefined : queueDelete} deletePending={Boolean(pendingDelete) || removingGeoPhoto}
       onRemoveFromGeoAlbum={geoAlbumId ? removeFromGeoAlbum : undefined}
@@ -1583,6 +1644,8 @@ function App() {
       bubbleStyle={bubbleStyle} showTrailPhoto={showTrailPhoto} onClose={closeShare}/>}
     {chooser}
     {settings}
+    {festivalDialog}
+    {playbackOptions}
     {cacheDialog}
     {roadDialog}
     {connectionsDialog}

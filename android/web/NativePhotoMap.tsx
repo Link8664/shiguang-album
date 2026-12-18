@@ -8,7 +8,6 @@ import { command, newMapInstance } from './mapCommand';
 import { MAX_TRAIL_CHUNK_SIZE, trailChunk } from './trailTransport';
 import type { PlaceResult } from './PlaceSearch';
 import CoordinateProgress, { type PhotoProgress } from './CoordinateProgress';
-import { limitedTrailMarkers } from './TrailMapContext';
 
 type Lookup = { keyword: string; request: number };
 
@@ -299,15 +298,12 @@ export default function NativePhotoMap({ path, photos, contextPhotos, selection,
     if (!ready || covered) return;
     command(path, instance, { type: 'trail-context', context: trailContext
       ? {
-        ...trailContext,
-        markers: limitedTrailMarkers(trailContext.markers),
-        current: trailContext.current && {
-          icon: clipped(trailContext.current.icon, 8), label: clipped(trailContext.current.label, 44),
-          pulseKey: trailContext.current.pulseKey && clipped(trailContext.current.pulseKey, 96),
-        },
+        holiday: trailContext.holiday && clipped(trailContext.holiday, 44),
+        effects: trailContext.effects,
+        animate: trailContext.animate,
         weather: trailContext.weather && {
-          ...trailContext.weather,
-          icon: clipped(trailContext.weather.icon, 8),
+          kind: trailContext.weather.kind,
+          thermal: trailContext.weather.thermal,
           label: clipped(trailContext.weather.label, 28),
           temperature: clipped(trailContext.weather.temperature, 12),
         },

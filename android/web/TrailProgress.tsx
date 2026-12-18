@@ -2,14 +2,16 @@ import { useRef, type CSSProperties, type PointerEvent } from 'react';
 import type { TrailMilestone } from './TrailMapContext';
 
 const navigationKeys = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown']);
+const markerIntervals = 10;
 
-export default function TrailProgress({ total, step, first, last, waiting, milestones = [], onPreview, onCommit, onCancel }: {
+export default function TrailProgress({ total, step, first, last, waiting, milestones = [], currentDate, onPreview, onCommit, onCancel }: {
   total: number;
   step: number;
   first: string;
   last: string;
   waiting: boolean;
   milestones?: readonly TrailMilestone[];
+  currentDate?: string;
   onPreview: (step: number) => void;
   onCommit: (step: number) => void;
   onCancel: () => void;
@@ -20,7 +22,7 @@ export default function TrailProgress({ total, step, first, last, waiting, miles
   const percent = maximum ? step / maximum * 100 : 100;
   const markers = new Map<number, TrailMilestone[]>();
   for (const marker of milestones) {
-    const position = maximum ? Math.round(marker.step / maximum * 18) : 0;
+    const position = maximum ? Math.round(marker.step / maximum * markerIntervals) : markerIntervals / 2;
     const group = markers.get(position) ?? [];
     group.push(marker);
     markers.set(position, group);
@@ -39,12 +41,11 @@ export default function TrailProgress({ total, step, first, last, waiting, miles
     {markers.size > 0 && <div className="trail-milestones" aria-label="节日及生日节点">
       {[...markers].map(([position, group]) => {
         const item = group.find(marker => marker.step > step) ?? group[0];
-        const label = group.map(marker => marker.label).join('、');
-        return <button key={position} type="button" title={label} aria-label={`跳转到${item.label}，第 ${item.step + 1} 张照片`}
-          className={group.some(marker => marker.step === step) ? 'is-current' : ''}
-          style={{ left: `${maximum ? position / 18 * 100 : 50}%` }} onClick={() => onCommit(item.step)}>
-          {group.length === 1 ? item.icon : <>{item.icon}<sup>{group.length}</sup></>}
-        </button>;
+        const current = group.some(marker => currentDate === marker.date);
+        return <button key={position} type="button" title={item.label}
+          aria-label={`跳转到${item.label}，第 ${item.step + 1} 张照片`}
+          className={current ? 'is-current' : ''}
+          style={{ left: `${position / markerIntervals * 100}%` }} onClick={() => onCommit(item.step)}/>;
       })}
     </div>}
     <input type="range" min={0} max={maximum} step={1} value={step} disabled={maximum === 0}

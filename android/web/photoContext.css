@@ -10,51 +10,96 @@
 .context-switch.is-on { background: var(--app-accent); border-color: var(--app-accent); }
 .context-switch.is-on::after { transform: translateX(18px); background: #fff; }
 .context-settings-note { margin: 9px 0 5px; color: var(--app-muted); font-size: 12px; line-height: 1.55; }
-.context-settings-note a { display: inline-block; margin-inline-start: 4px; color: var(--app-accent); }
 .context-route-setting > .choice-select { max-width: 54%; }
-.trail-route-mode {
-  display: flex; align-items: center; flex-wrap: wrap; gap: 5px 9px; min-width: 0;
-  padding: 2px 4px; color: var(--app-muted); font-size: 12px;
+
+.trail-context-summary {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px;
+  min-width: 0; color: var(--app-muted); font-size: 12px;
 }
-.trail-route-selector { display: flex; align-items: center; gap: 6px; }
-.trail-route-mode .choice-select__trigger { min-height: 34px; padding: 0 10px; color: var(--app-text); background: var(--app-surface); border: 1px solid var(--app-line); }
-.trail-route-mode small { font: inherit; color: inherit; }
-.trail-route-mode button:not(.choice-select__trigger) { min-height: 29px; padding: 0 6px; color: var(--app-accent); }
-.trail-context-summary { display: flex; flex-wrap: wrap; gap: 4px 9px; padding: 2px 4px; align-items: center; min-width: 0; }
-.trail-context-summary span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
-.trail-context-summary small { color: var(--app-muted); font-size: 11px; }
-.trail-milestones { height: 25px; position: relative; margin: 1px 8px -2px; }
+.trail-current-holiday {
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-family: var(--app-display-font); font-size: 13px; font-weight: 650; color: var(--app-accent);
+}
+.trail-context-summary .weather-reading { gap: 4px; }
+.trail-context-summary small { font-size: 11px; }
+.trail-milestones { position: relative; height: 17px; margin: 0 11px; }
 .trail-milestones button {
-  position: absolute; top: 0; transform: translateX(-50%); min-height: 24px; min-width: 20px;
-  padding: 0 2px; border: 1px solid transparent; font-size: 13px; line-height: 21px;
-  border-radius: 7px; background: var(--app-playback);
+  position: absolute; top: 0; transform: translateX(-50%);
+  width: 24px; height: 19px; padding: 0; background: transparent; border-radius: 4px;
+  display: grid; place-items: center; touch-action: manipulation;
 }
-.trail-milestones button.is-current { border-color: var(--app-accent); background: var(--app-selected); }
-.trail-milestones button sup { font-size: 9px; margin-inline-start: 1px; color: var(--app-muted); }
+.trail-milestones button::after {
+  content: ''; width: 2px; height: 7px; border-radius: 2px;
+  background: var(--app-accent-alt); opacity: .65;
+}
+.trail-milestones button.is-current::after { width: 4px; height: 11px; opacity: 1; }
+.trail-milestones button:active::after { opacity: 1; }
+
 .photo-viewer-context { margin-top: 10px; display: grid; gap: 8px; }
 .photo-context-date { display: block; color: var(--viewer-muted, var(--app-muted)); font-size: 12px; }
 .photo-context-celebrations { display: flex; flex-wrap: wrap; gap: 6px; }
 .photo-context-chip {
-  padding: 4px 9px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  background: color-mix(in srgb, var(--app-accent) 12%, transparent); border-radius: 7px; font-size: 13px;
+  padding: 4px 8px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  border-radius: 6px; background: color-mix(in srgb, var(--app-accent) 12%, transparent);
+  font-family: var(--app-display-font); font-size: 13px;
 }
-.photo-context-weather { display: grid; gap: 3px; font-size: 14px; line-height: 1.35; }
-.photo-context-weather b { font-weight: 650; margin-inline-end: 4px; }
-.photo-context-weather small { color: var(--viewer-muted, var(--app-muted)); font-size: 11px; }
-.photo-context-weather a { color: inherit; text-underline-offset: 2px; }
 .cache-weather-notice { padding: 6px 0 0; color: var(--app-muted); font-size: 12px; line-height: 1.45; }
-.album-map-view .map-region .trail-context-status {
-  top: 61px; width: max-content; max-width: calc(100% - 24px); flex-wrap: wrap;
-  justify-content: center; gap: 3px 8px; padding: 6px 10px; font-size: 12px;
+.album-map-view .map-region .trail-map-conditions { top: 62px; }
+.album-map-view .map-region.has-anniversary .trail-map-conditions { top: 108px; }
+
+.album-bottom-sheet {
+  position: fixed; inset: auto 0 0; margin: 0 auto; padding: 0; border: 0;
+  width: min(100%, 32rem); max-width: none; overflow: hidden;
+  border-radius: 22px 22px 0 0; color: var(--app-text); background: var(--app-surface);
+  box-shadow: 0 -10px 36px rgb(var(--app-shadow) / .22);
 }
-.album-map-view .map-region .trail-context-status__event {
-  display: block; overflow: hidden; text-overflow: ellipsis; max-width: 100%;
+.album-bottom-sheet::backdrop { background: rgb(10 24 24 / 44%); }
+.album-bottom-sheet__panel { display: flex; flex-direction: column; max-height: min(80dvh, 640px); }
+.album-bottom-sheet header {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  flex: none; padding: 9px 12px 9px 18px; border-bottom: 1px solid var(--app-line);
 }
-.album-map-view .map-region .trail-context-status__event b { margin-inline-end: 4px; }
-.album-map-view .map-region .trail-context-status__source {
-  display: block; flex-basis: 100%; margin: 0; text-align: center;
+.album-bottom-sheet h2 { margin: 0; font-size: 18px; font-family: var(--app-display-font); }
+.album-bottom-sheet .icon-button { color: var(--app-control); }
+.album-bottom-sheet__body { min-height: 0; overflow: auto; padding: 4px 16px max(14px, env(safe-area-inset-bottom, 0px)); }
+
+.playback-option-row {
+  width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  min-height: 46px; padding: 6px 0; color: inherit; background: transparent; text-align: left;
+  border-bottom: 1px solid var(--app-line); font-size: 14px;
 }
-.album-map-view .map-region .trail-context-celebration { top: 80px; }
-.album-map-view .map-region.has-anniversary .trail-context-status { top: 106px; }
-.album-map-view .map-region.has-anniversary .trail-context-celebration { top: 125px; }
+.playback-option-row > span { display: inline-flex; align-items: center; gap: 8px; }
+.playback-option-row input { accent-color: var(--app-accent); width: 18px; height: 18px; }
+.playback-option-row:last-child { border-bottom: 0; }
+.playback-option-route .playback-option-row { border-bottom: 0; }
+.playback-option-route { padding-block: 4px; border-bottom: 1px solid var(--app-line); }
+.playback-option-route small { display: block; padding-bottom: 7px; font-size: 12px; color: var(--app-muted); }
+.playback-option-route .choice-select { max-width: 66%; }
+.playback-option-link { min-height: 38px; padding: 0; font-size: 13px; color: var(--app-accent); background: transparent; }
+
+.festival-picker-actions { display: flex; gap: 8px; justify-content: flex-end; margin: 5px 0 10px; }
+.festival-picker-actions button {
+  min-height: 40px; padding: 0 13px; border-radius: 9px;
+  color: var(--app-accent); background: var(--app-control-fill); font-size: 13px;
+}
+.festival-picker-group { min-width: 0; padding: 0 0 13px; margin: 0 0 13px; border: 0; border-bottom: 1px solid var(--app-line); }
+.festival-picker-group:last-child { margin-bottom: 0; border: 0; }
+.festival-picker-group legend { padding: 0; margin-bottom: 8px; color: var(--app-muted); font-size: 13px; }
+.festival-picker-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
+.festival-picker-grid label {
+  display: flex; align-items: center; gap: 7px; min-height: 42px; min-width: 0;
+  padding: 5px 8px; border-radius: 8px; background: var(--app-soft-surface); font-size: 13px;
+}
+.festival-picker-grid input { flex: none; width: 16px; height: 16px; accent-color: var(--app-accent); }
+.festival-picker-grid span { overflow-wrap: anywhere; }
 @media (prefers-reduced-motion: reduce) { .context-switch::after { transition: none; } }
+@font-face {
+  font-family: "Shiguang Festival Serif";
+  src: url("../assets/festival-serif.otf") format("opentype");
+  font-weight: 700;
+  font-display: swap;
+}
+.album-map-view .trail-map-holiday {
+  font-family: "Shiguang Festival Serif", var(--app-display-font);
+  font-weight: 700;
+}

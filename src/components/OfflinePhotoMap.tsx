@@ -12,7 +12,8 @@ import { HEAT_COORDINATE_SCALE, heatBucketsForView, prepareHeatPoints, type Heat
 import type { BubbleStyle } from '../../android/web/bubbleSettings';
 import { cameraMotionDuration } from '../../android/web/cameraMotion';
 import { routePosition, routePrefix, type RouteCoordinate, type TripEdge } from '../../android/web/roadRoutes';
-import { limitedTrailMarkers, type TrailMapContext } from '../../android/web/TrailMapContext';
+import type { TrailMapContext } from '../../android/web/TrailMapContext';
+import WeatherReading, { WeatherAtmosphere } from '../../android/web/WeatherReading';
 
 export type MapSelection = {
   lat: number;
@@ -89,13 +90,6 @@ function heatSpotSize(zoom: number, compact = false) {
 
 function mapColor(host: HTMLElement, name: string, fallback: string) {
   return getComputedStyle(host).getPropertyValue(name).trim() || fallback;
-}
-
-function escapeMapText(value: string) {
-  const entities: Record<string, string> = {
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-  };
-  return value.replace(/[&<>"']/g, character => entities[character] ?? character);
 }
 
 function hasValidGps(photo: Photo): photo is GeoPhoto {
@@ -240,7 +234,6 @@ export default function PhotoMap({
   const routePartsRef = useRef<RouteLinePart[]>([]);
   const routeEmojiMarkersRef = useRef(new Map<number, L.Marker>());
   const routeProgressRef = useRef<L.Polyline | null>(null);
-  const trailContextLayerRef = useRef<L.LayerGroup | null>(null);
   const routeLineStepRef = useRef(0);
   const routeShowLineRef = useRef(true);
   const routePointRef = useRef<L.Marker | null>(null);
@@ -291,67 +284,11 @@ export default function PhotoMap({
   const [photoBubble, setPhotoBubble] = useState<{ photo: Photo; x: number; y: number; compact: boolean } | null>(null);
   const [mapReady, setMapReady] = useState(false);
   const [pageVisible, setPageVisible] = useState(() => !document.hidden);
-  const [celebration, setCelebration] = useState<{ key: string; icon: string } | null>(null);
-  const seenPulseKeysRef = useRef(new Set<string>());
-  const celebrationTimerRef = useRef<number | undefined>(undefined);
-  const normalizedTrailMarkers = limitedTrailMarkers(trailContext?.markers ?? []);
-  const trailMarkerKey = JSON.stringify(normalizedTrailMarkers.map(marker =>
-    [marker.step, marker.lat, marker.lng, marker.icon, marker.label]));
-  const trailMarkerSnapshotRef = useRef({ key: trailMarkerKey, markers: normalizedTrailMarkers });
-  if (trailMarkerSnapshotRef.current.key !== trailMarkerKey) {
-    trailMarkerSnapshotRef.current = { key: trailMarkerKey, markers: normalizedTrailMarkers };
-  }
-
   useEffect(() => {
     const updateVisibility = () => setPageVisible(!document.hidden);
     document.addEventListener('visibilitychange', updateVisibility);
     return () => document.removeEventListener('visibilitychange', updateVisibility);
   }, []);
-
-  useEffect(() => {
-    const pulseKey = trailContext?.current?.pulseKey;
-    if (!pulseKey || seenPulseKeysRef.current.has(pulseKey)) return;
-    seenPulseKeysRef.current.add(pulseKey);
-    if (seenPulseKeysRef.current.size > 64) {
-      seenPulseKeysRef.current.delete(seenPulseKeysRef.current.values().next().value as string);
-    }
-    if (!trailContext.effects || !trailContext.animate || document.hidden
-        || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
-    setCelebration({ key: pulseKey, icon: trailContext.current?.icon ?? '✨' });
-    window.clearTimeout(celebrationTimerRef.current);
-    celebrationTimerRef.current = window.setTimeout(() => {
-      celebrationTimerRef.current = undefined;
-      setCelebration(current => current?.key === pulseKey ? null : current);
-    }, 1500);
-  }, [trailContext?.animate, trailContext?.current?.icon, trailContext?.current?.pulseKey, trailContext?.effects]);
-
-  useEffect(() => () => window.clearTimeout(celebrationTimerRef.current), []);
-
-  useEffect(() => {
-    if (!pageVisible || !trailContext?.effects || !trailContext.animate) setCelebration(null);
-  }, [pageVisible, trailContext?.animate, trailContext?.effects]);
-
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map || !mapReady) return;
-    trailContextLayerRef.current?.remove();
-    const layer = L.layerGroup();
-    for (const marker of trailMarkerSnapshotRef.current.markers) {
-      const icon = L.divIcon({
-        className: 'trail-context-marker',
-        html: `<span aria-hidden="true">${escapeMapText(marker.icon)}</span><span>${escapeMapText(marker.label)}</span>`,
-        iconSize: [112, 30],
-        iconAnchor: [14, 26],
-      });
-      L.marker([marker.lat, marker.lng], { icon, interactive: false, keyboard: false, pane: 'trailContext' }).addTo(layer);
-    }
-    layer.addTo(map);
-    trailContextLayerRef.current = layer;
-    return () => {
-      layer.remove();
-      if (trailContextLayerRef.current === layer) trailContextLayerRef.current = null;
-    };
-  }, [mapReady, trailMarkerKey]);
 
   latestTrailRef.current = trail;
   onTrailFrameRef.current = onTrailFrame;
@@ -861,9 +798,6 @@ export default function PhotoMap({
     const basemapPane = map.createPane('offlineBasemap');
     basemapPane.style.zIndex = '200';
     basemapPane.style.pointerEvents = 'none';
-    const contextPane = map.createPane('trailContext');
-    contextPane.style.zIndex = '625';
-    contextPane.style.pointerEvents = 'none';
     map.attributionControl.addAttribution('Natural Earth (public domain)');
 
     const basemapAbortController = new AbortController();
@@ -1138,8 +1072,6 @@ export default function PhotoMap({
       routeEmojiMarkersRef.current.clear();
       routeProgressRef.current = null;
       routePointRef.current = null;
-      trailContextLayerRef.current?.remove();
-      trailContextLayerRef.current = null;
       priorRouteRef.current = undefined;
       pendingTrailFollow.current = null;
       pendingTrailFit.current = null;
@@ -1187,21 +1119,13 @@ export default function PhotoMap({
       aria-label="照片地理位置热力图"
     >
       <div ref={mapElementRef} className="photo-map__canvas" />
-      {trailContext && (trailContext.current || trailContext.weather) && (
-        <div className={`trail-context-status${celebration ? ' is-celebrating' : ''}`} aria-live="polite">
-          {trailContext.current && <span className="trail-context-status__event"><b>{trailContext.current.icon}</b>{trailContext.current.label}</span>}
-          {trailContext.weather && <span className="trail-context-status__weather"><b>{trailContext.weather.icon}</b>{trailContext.weather.temperature}<small>{trailContext.weather.label}</small></span>}
-          {trailContext.weather && <small className="trail-context-status__source">Open-Meteo · {trailContext.weather.provisional ? '近期天气估算' : '历史天气估算'}</small>}
-        </div>
-      )}
-      {celebration && pageVisible && (
-        <div key={celebration.key} className="trail-context-celebration" aria-hidden="true">
-          {Array.from({ length: 10 }, (_, index) => <i key={index}>{index % 3 === 0 ? celebration.icon : '✦'}</i>)}
-        </div>
-      )}
       {trailContext?.weather && trailContext.effects && (
-        <div className={`trail-weather-effect trail-weather-effect--${trailContext.weather.kind} trail-weather-effect--${trailContext.weather.thermal}${trailContext.animate && pageVisible ? ' is-animated' : ''}`} aria-hidden="true">
-          {Array.from({ length: 12 }, (_, index) => <i key={index} />)}
+        <WeatherAtmosphere weather={trailContext.weather} animate={trailContext.animate && pageVisible}/>
+      )}
+      {trailContext && (trailContext.holiday || trailContext.weather) && (
+        <div className="trail-map-conditions">
+          {trailContext.weather && <WeatherReading weather={trailContext.weather} glass/>}
+          {trailContext.holiday && <span key={trailContext.holiday} className="trail-map-holiday">{trailContext.holiday}</span>}
         </div>
       )}
       {photoBubble && (

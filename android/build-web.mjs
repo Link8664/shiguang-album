@@ -6,7 +6,13 @@ const outDir = new URL('./build/web/', import.meta.url);
 await build({
   configFile: false, root: new URL('./web/', import.meta.url).pathname,
   publicDir: false, plugins: [react()],
-  build: { outDir: outDir.pathname, emptyOutDir: true, target: 'chrome100' },
+  build: {
+    outDir: outDir.pathname, emptyOutDir: true, target: 'chrome100',
+    rollupOptions: { output: {
+      assetFileNames: asset => asset.names.includes('festival-serif.otf')
+        ? 'assets/festival-serif.otf' : 'assets/[name]-[hash][extname]',
+    } },
+  },
 });
 await cp('public/world-countries.geojson', new URL('world-countries.geojson', outDir));
 await cp('public/poster-water.geojson', new URL('poster-water.geojson', outDir));
@@ -14,3 +20,4 @@ await cp('public/demo-photos', new URL('demo-photos/', outDir), { recursive: tru
 await cp(new URL('./assets/trail-baby.gif', import.meta.url), new URL('trail-baby.gif', outDir));
 await cp(new URL('../node_modules/lunar-javascript/LICENSE', import.meta.url), new URL('assets/lunar-javascript.LICENSE.txt', outDir));
 await cp(new URL('../node_modules/tz-lookup/LICENSE', import.meta.url), new URL('assets/tz-lookup.LICENSE.txt', outDir));
+await cp(new URL('./assets/festival-serif.LICENSE.txt', import.meta.url), new URL('assets/festival-serif.LICENSE.txt', outDir));

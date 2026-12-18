@@ -60,10 +60,8 @@ import java.util.Arrays;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.CompletableFuture;
@@ -143,19 +141,10 @@ final class NativeMap {
     private int trailStep;
     private long trailSeek;
     private int trailLineStep;
-    private final List<TrailContextMarker> trailContextMarkers = new ArrayList<>();
-    private String trailContextCurrentIcon = "";
-    private String trailContextCurrentLabel = "";
-    private String trailContextWeatherIcon = "";
-    private String trailContextWeatherLabel = "";
-    private String trailContextTemperature = "";
-    private String trailContextWeatherKind = "none";
-    private String trailContextThermal = "normal";
+    private String trailContextHoliday = "";
+    private MapWeather.Reading trailContextWeather;
     private boolean trailContextEffects;
     private boolean trailContextAnimate;
-    private boolean trailContextWeatherProvisional;
-    private String trailContextPulseKey = "";
-    private final Set<String> seenTrailPulseKeys = new LinkedHashSet<>();
     private String trailContextSignature = "";
     private Position trailPhoto;
     private List<LatLng> route = new ArrayList<>();
@@ -255,18 +244,6 @@ final class NativeMap {
             this.kind = kind;
             this.points = points;
             this.emoji = emoji;
-        }
-    }
-
-    private static final class TrailContextMarker {
-        final LatLng projected;
-        final String icon;
-        final String label;
-
-        TrailContextMarker(LatLng projected, String icon, String label) {
-            this.projected = projected;
-            this.icon = icon;
-            this.label = label;
         }
     }
 
@@ -819,59 +796,19 @@ final class NativeMap {
         JSONObject context = command.optJSONObject("context");
         String signature = context == null ? "" : context.toString();
         if (signature.equals(trailContextSignature)) return;
+        clearTrailContext();
         trailContextSignature = signature;
-        trailContextMarkers.clear();
-        trailContextCurrentIcon = "";
-        trailContextCurrentLabel = "";
-        trailContextWeatherIcon = "";
-        trailContextWeatherLabel = "";
-        trailContextTemperature = "";
-        trailContextWeatherKind = "none";
-        trailContextThermal = "normal";
-        trailContextEffects = false;
-        trailContextAnimate = false;
-        trailContextWeatherProvisional = false;
-        trailContextPulseKey = "";
         if (context != null) {
-            JSONArray markers = context.optJSONArray("markers");
-            if (markers != null) {
-                int count = Math.min(28, markers.length());
-                for (int output = 0; output < count; output++) {
-                    int index = markers.length() <= 28 ? output
-                            : output < 16 ? Math.min(markers.length() - 13,
-                                    (int) Math.floor(output * (markers.length() - 12) / 16d))
-                            : markers.length() - (28 - output);
-                    JSONObject marker = markers.optJSONObject(index);
-                    if (marker == null) continue;
-                    double lat = marker.optDouble("lat", Double.NaN);
-                    double lng = marker.optDouble("lng", Double.NaN);
-                    if (!coordinateValid(lat, lng)) continue;
-                    trailContextMarkers.add(new TrailContextMarker(project(new LatLng(lat, lng)),
-                            boundedText(marker.optString("icon"), 8), boundedText(marker.optString("label"), 36)));
-                }
-            }
-            JSONObject currentContext = context.optJSONObject("current");
-            if (currentContext != null) {
-                trailContextCurrentIcon = boundedText(currentContext.optString("icon"), 8);
-                trailContextCurrentLabel = boundedText(currentContext.optString("label"), 44);
-                String pulseKey = boundedText(currentContext.optString("pulseKey"), 96);
-                if (!pulseKey.isEmpty() && seenTrailPulseKeys.add(pulseKey)) {
-                    trailContextPulseKey = pulseKey;
-                    if (seenTrailPulseKeys.size() > 64) seenTrailPulseKeys.remove(seenTrailPulseKeys.iterator().next());
-                }
-            }
+            trailContextHoliday = boundedText(context.optString("holiday"), 44);
             JSONObject weather = context.optJSONObject("weather");
             if (weather != null) {
-                trailContextWeatherIcon = boundedText(weather.optString("icon"), 8);
-                trailContextWeatherLabel = boundedText(weather.optString("label"), 28);
-                trailContextTemperature = boundedText(weather.optString("temperature"), 12);
                 String kind = weather.optString("kind");
-                if (Arrays.asList("sun", "cloud", "rain", "snow", "fog", "storm", "none").contains(kind)) {
-                    trailContextWeatherKind = kind;
-                }
                 String thermal = weather.optString("thermal");
-                if (Arrays.asList("hot", "cold", "normal").contains(thermal)) trailContextThermal = thermal;
-                trailContextWeatherProvisional = weather.optBoolean("provisional");
+                trailContextWeather = new MapWeather.Reading(
+                        boundedText(weather.optString("label"), 28),
+                        boundedText(weather.optString("temperature"), 12),
+                        Arrays.asList("sun", "cloud", "rain", "snow", "fog", "storm").contains(kind) ? kind : "none",
+                        Arrays.asList("hot", "cold").contains(thermal) ? thermal : "normal");
             }
             trailContextEffects = context.optBoolean("effects");
             trailContextAnimate = context.optBoolean("animate");
@@ -1740,15 +1677,7 @@ final class NativeMap {
         }
         layer.trailPoint(route.isEmpty() || trailVisualPosition == null
                 ? null : projection.toScreenLocation(trailVisualPosition), 0);
-        List<MapPhotoLayer.ContextMarker> contextMarkers = new ArrayList<>(trailContextMarkers.size());
-        for (TrailContextMarker marker : trailContextMarkers) {
-            Point point = projection.toScreenLocation(marker.projected);
-            if (point != null) contextMarkers.add(new MapPhotoLayer.ContextMarker(point, marker.icon, marker.label));
-        }
-        layer.trailContext(contextMarkers, trailContextCurrentIcon, trailContextCurrentLabel,
-                trailContextPulseKey, trailContextWeatherIcon, trailContextWeatherLabel, trailContextTemperature,
-                trailContextWeatherKind, trailContextThermal, trailContextWeatherProvisional,
-                trailContextEffects, trailContextAnimate);
+        layer.trailContext(trailContextHoliday, trailContextWeather, trailContextEffects, trailContextAnimate);
         Position anchor = route.isEmpty() ? current : routePhotoVisible ? trailPhoto : null;
         loadThumbnail(anchor);
         Point pin = anchor == null ? null : projection.toScreenLocation(
@@ -2129,18 +2058,10 @@ final class NativeMap {
     }
 
     private void clearTrailContext() {
-        trailContextMarkers.clear();
-        trailContextCurrentIcon = "";
-        trailContextCurrentLabel = "";
-        trailContextWeatherIcon = "";
-        trailContextWeatherLabel = "";
-        trailContextTemperature = "";
-        trailContextWeatherKind = "none";
-        trailContextThermal = "normal";
+        trailContextHoliday = "";
+        trailContextWeather = null;
         trailContextEffects = false;
         trailContextAnimate = false;
-        trailContextWeatherProvisional = false;
-        trailContextPulseKey = "";
         trailContextSignature = "";
     }
 }

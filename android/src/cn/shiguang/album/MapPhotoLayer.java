@@ -18,9 +18,6 @@ import android.graphics.drawable.Drawable;
 import android.os.SystemClock;
 import android.view.View;
 
-import java.util.ArrayList;
-import java.util.List;
-
 final class MapPhotoLayer extends View {
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final float density;
@@ -51,40 +48,19 @@ final class MapPhotoLayer extends View {
     private boolean bubbleVisible;
     private String bubbleShape = "circle";
     private String bubbleSize = "medium";
-    private List<ContextMarker> contextMarkers = new ArrayList<>();
-    private String contextCurrentIcon = "";
-    private String contextCurrentLabel = "";
-    private String lastCelebrationPulseKey = "";
-    private String celebrationIcon = "";
-    private long celebrationStartedAt;
-    private String weatherIcon = "";
-    private String weatherLabel = "";
-    private String weatherTemperature = "";
-    private String weatherKind = "none";
-    private String weatherThermal = "normal";
-    private boolean weatherProvisional;
+    private final MapWeather weatherRenderer;
+    private String holiday = "";
+    private MapWeather.Reading weather;
     private boolean weatherEffects;
     private boolean weatherAnimate;
-    private long weatherStartedAt = SystemClock.uptimeMillis();
-    private String weatherAnimationKey = "";
-
-    static final class ContextMarker {
-        final Point point;
-        final String icon;
-        final String label;
-
-        ContextMarker(Point point, String icon, String label) {
-            this.point = point;
-            this.icon = icon;
-            this.label = label;
-        }
-    }
+    private long weatherStartedAt;
 
     MapPhotoLayer(Context context) {
         super(context);
         setClickable(false);
         setFocusable(false);
         density = getResources().getDisplayMetrics().density;
+        weatherRenderer = new MapWeather(context, density);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
     }
 
@@ -170,33 +146,14 @@ final class MapPhotoLayer extends View {
         invalidate();
     }
 
-    void trailContext(List<ContextMarker> markers, String currentIcon, String currentLabel, String pulseKey,
-            String nextWeatherIcon, String nextWeatherLabel, String temperature, String kind,
-            String thermal, boolean provisional, boolean effects, boolean animate) {
-        contextMarkers = markers;
-        contextCurrentIcon = currentIcon;
-        contextCurrentLabel = currentLabel;
-        weatherIcon = nextWeatherIcon;
-        weatherLabel = nextWeatherLabel;
-        weatherTemperature = temperature;
-        weatherKind = kind;
-        weatherThermal = thermal;
-        weatherProvisional = provisional;
-        weatherEffects = effects;
-        weatherAnimate = animate;
-        if (!pulseKey.isEmpty() && !pulseKey.equals(lastCelebrationPulseKey)) {
-            lastCelebrationPulseKey = pulseKey;
-            if (effects && animate && trailAnimationsEnabled && ValueAnimator.areAnimatorsEnabled()
-                    && isAttachedToWindow() && isShown() && getWindowVisibility() == VISIBLE) {
-                celebrationIcon = currentIcon.isEmpty() ? "✨" : currentIcon;
-                celebrationStartedAt = SystemClock.uptimeMillis();
-            }
-        }
-        String animationKey = kind + '|' + thermal + '|' + effects + '|' + animate;
-        if (!animationKey.equals(weatherAnimationKey)) {
-            weatherAnimationKey = animationKey;
+    void trailContext(String holiday, MapWeather.Reading weather, boolean effects, boolean animate) {
+        if (weather != null && (this.weather == null || !this.weather.kind.equals(weather.kind) || weatherAnimate != animate)) {
             weatherStartedAt = SystemClock.uptimeMillis();
         }
+        this.holiday = holiday;
+        this.weather = weather;
+        weatherEffects = effects;
+        weatherAnimate = animate;
         invalidate();
     }
 
@@ -249,21 +206,22 @@ final class MapPhotoLayer extends View {
     @Override protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
         canvas.clipOutRect(attribution);
-        drawWeatherEffect(canvas);
+        if (weatherEffects && weather != null) {
+            float seconds = weatherAnimationRunning() ? (SystemClock.uptimeMillis() - weatherStartedAt) / 1000f : 0;
+            weatherRenderer.drawAtmosphere(canvas, getWidth(), getHeight(), weather, darkMode, seconds);
+        }
         if (hasHeat) {
             paint.setColor(Color.WHITE);
             paint.setAlpha(trailPoint == null ? (darkMode ? 218 : 255) : 80);
             canvas.drawBitmap(heat, null, heatBounds, paint);
             paint.setAlpha(255);
         }
-        drawContextMarkers(canvas);
         bubbleVisible = false;
         Point bubbleAnchor = trailPoint != null ? trailPoint : anchor;
         if (bubbleAnchor == null || thumbnail == null || bubbleAnchor.x < 0 || bubbleAnchor.x > getWidth()
                 || bubbleAnchor.y < 0 || bubbleAnchor.y > getHeight()) {
             if (trailPoint != null) drawTrailIcon(canvas,trailPoint.x,trailPoint.y);
             drawContextStatus(canvas);
-            drawCelebration(canvas);
             continueContextAnimation();
             return;
         }
@@ -273,7 +231,6 @@ final class MapPhotoLayer extends View {
         if (size <= 0 || getHeight() < size * 2 + 20 * density) {
             if (trailPoint != null) drawTrailIcon(canvas,trailPoint.x,trailPoint.y);
             drawContextStatus(canvas);
-            drawCelebration(canvas);
             continueContextAnimation();
             return;
         }
@@ -317,176 +274,21 @@ final class MapPhotoLayer extends View {
         bubbleVisible = true;
         if (trailPoint != null) drawTrailIcon(canvas,trailPoint.x,trailPoint.y);
         drawContextStatus(canvas);
-        drawCelebration(canvas);
         continueContextAnimation();
     }
 
     private boolean weatherAnimationRunning() {
-        return weatherEffects && weatherAnimate && trailAnimationsEnabled && !"none".equals(weatherKind)
+        return weatherEffects && weatherAnimate && trailAnimationsEnabled && weather != null && !"none".equals(weather.kind)
                 && ValueAnimator.areAnimatorsEnabled()
                 && isAttachedToWindow() && isShown() && getWindowVisibility() == VISIBLE;
     }
 
-    private boolean celebrationRunning() {
-        return celebrationStartedAt > 0 && SystemClock.uptimeMillis() - celebrationStartedAt < 1400
-                && weatherEffects && weatherAnimate && trailAnimationsEnabled && ValueAnimator.areAnimatorsEnabled()
-                && isAttachedToWindow() && isShown() && getWindowVisibility() == VISIBLE;
-    }
-
     private void continueContextAnimation() {
-        if (weatherAnimationRunning() || celebrationRunning()) postInvalidateOnAnimation();
-    }
-
-    private void drawCelebration(Canvas canvas) {
-        if (!celebrationRunning()) return;
-        float progress = Math.min(1, (SystemClock.uptimeMillis() - celebrationStartedAt) / 1400f);
-        float centerX = getWidth() / 2f;
-        float centerY = 25 * density;
-        paint.setTextAlign(Paint.Align.CENTER);
-        paint.setTextSize(10 * density);
-        for (int spark = 0; spark < 12; spark++) {
-            double angle = spark * Math.PI * 2 / 12d;
-            float distance = (10 + 48 * progress) * density * (spark % 3 == 0 ? 1.12f : 1f);
-            float x = centerX + (float) Math.cos(angle) * distance;
-            float y = centerY + (float) Math.sin(angle) * distance;
-            int alpha = Math.max(0, Math.min(255, Math.round(255 * (1 - progress))));
-            paint.setColor((alpha << 24) | (spark % 3 == 0 ? 0x00d99037 : 0x00f0bd58));
-            canvas.drawText(spark % 3 == 0 ? celebrationIcon : "✦", x, y, paint);
-        }
-        paint.setAlpha(255);
-    }
-
-    private void drawWeatherEffect(Canvas canvas) {
-        if (!weatherEffects || ("none".equals(weatherKind) && "normal".equals(weatherThermal))) return;
-        long elapsed = Math.max(0, SystemClock.uptimeMillis() - weatherStartedAt);
-        float progress = weatherAnimationRunning() ? (elapsed % 6000) / 6000f : .35f;
-        paint.setStyle(Paint.Style.FILL);
-        if ("hot".equals(weatherThermal)) {
-            paint.setColor(0x12ff9d38);
-            canvas.drawRect(0, 0, getWidth(), getHeight() * .52f, paint);
-        } else if ("cold".equals(weatherThermal)) {
-            paint.setColor(0x122fa7d6);
-            canvas.drawRect(0, 0, getWidth(), getHeight() * .58f, paint);
-        }
-        if ("sun".equals(weatherKind)) {
-            float pulse = weatherAnimationRunning() ? .85f + .15f * (float) Math.sin(progress * Math.PI * 2) : .9f;
-            paint.setColor(0x30ffd45e);
-            canvas.drawCircle(getWidth() * .84f, getHeight() * .16f, 62 * density * pulse, paint);
-        } else if ("cloud".equals(weatherKind)) {
-            paint.setColor(0x16687582);
-            canvas.drawRect(0, 0, getWidth(), getHeight() * .36f, paint);
-        } else if ("fog".equals(weatherKind)) {
-            float shift = weatherAnimationRunning() ? (progress - .5f) * 20 * density : 0;
-            paint.setStrokeWidth(10 * density);
-            paint.setColor(0x34f5f8f6);
-            for (int line = 0; line < 5; line++) {
-                float y = (72 + line * 38) * density;
-                canvas.drawLine(-30 * density + shift, y, getWidth() + 30 * density + shift, y, paint);
-            }
-        } else if ("rain".equals(weatherKind) || "storm".equals(weatherKind)) {
-            if ("storm".equals(weatherKind)) {
-                paint.setColor(0x18323c50);
-                canvas.drawRect(0, 0, getWidth(), getHeight(), paint);
-                if (weatherAnimationRunning() && elapsed % 7000 > 6400 && elapsed % 7000 < 6500) {
-                    paint.setColor(0x30f3f6ff);
-                    canvas.drawRect(0, 0, getWidth(), getHeight(), paint);
-                }
-            }
-            paint.setStrokeWidth(1.3f * density);
-            paint.setColor(0x805797b8);
-            for (int drop = 0; drop < 18; drop++) {
-                float x = ((drop * 83 + progress * 97) % 1000) / 1000f * (getWidth() + 30 * density);
-                float y = ((drop * 137 + progress * 911) % 1000) / 1000f * (getHeight() + 40 * density) - 20 * density;
-                canvas.drawLine(x, y, x - 5 * density, y + 13 * density, paint);
-            }
-        } else if ("snow".equals(weatherKind)) {
-            paint.setColor(0xc8ffffff);
-            for (int flake = 0; flake < 16; flake++) {
-                float x = ((flake * 71 + progress * (flake % 2 == 0 ? 31 : -24) + 1000) % 1000) / 1000f * getWidth();
-                float y = ((flake * 149 + progress * 827) % 1000) / 1000f * getHeight();
-                canvas.drawCircle(x, y, (1.7f + flake % 3) * density, paint);
-            }
-        }
-        paint.setAlpha(255);
-    }
-
-    private void drawContextMarkers(Canvas canvas) {
-        if (contextMarkers.isEmpty()) return;
-        List<Point> drawn = new ArrayList<>();
-        int count = 0;
-        for (int index = contextMarkers.size() - 1; index >= 0 && count < 14; index--) {
-            ContextMarker marker = contextMarkers.get(index);
-            Point point = marker.point;
-            if (point == null || point.x < -80 * density || point.x > getWidth() + 80 * density
-                    || point.y < -30 * density || point.y > getHeight() + 30 * density) continue;
-            boolean overlaps = false;
-            for (Point prior : drawn) {
-                if (Math.hypot(point.x - prior.x, point.y - prior.y) < 34 * density) { overlaps = true; break; }
-            }
-            if (overlaps) continue;
-            drawn.add(point);
-            count++;
-            float iconSize = 15 * density;
-            paint.setTextSize(iconSize);
-            paint.setTextAlign(Paint.Align.CENTER);
-            float labelWidth = Math.min(78 * density, paint.measureText(marker.label) + 10 * density);
-            RectF pill = new RectF(point.x - 12 * density, point.y - 27 * density,
-                    point.x + 12 * density + labelWidth, point.y - 3 * density);
-            paint.setColor(0xebfffaf0);
-            canvas.drawRoundRect(pill, 12 * density, 12 * density, paint);
-            paint.setColor(0xff5d5140);
-            Paint.FontMetrics metrics = paint.getFontMetrics();
-            canvas.drawText(marker.icon, point.x, pill.centerY() - (metrics.ascent + metrics.descent) / 2, paint);
-            paint.setTextAlign(Paint.Align.LEFT);
-            paint.setTextSize(10 * density);
-            canvas.save();
-            canvas.clipRect(point.x + 10 * density, pill.top, pill.right - 4 * density, pill.bottom);
-            canvas.drawText(marker.label, point.x + 12 * density, pill.centerY() - (paint.ascent() + paint.descent()) / 2, paint);
-            canvas.restore();
-            paint.setColor(0xffb49b69);
-            canvas.drawCircle(point.x, point.y, 3 * density, paint);
-        }
+        if (weatherAnimationRunning()) postInvalidateDelayed(33);
     }
 
     private void drawContextStatus(Canvas canvas) {
-        if (contextCurrentLabel.isEmpty() && weatherTemperature.isEmpty() && weatherLabel.isEmpty()) return;
-        String event = (contextCurrentIcon + " " + contextCurrentLabel).trim();
-        String weather = (weatherIcon + " " + weatherTemperature + " " + weatherLabel).trim();
-        paint.setTextAlign(Paint.Align.CENTER);
-        boolean hasWeather = !weatherTemperature.isEmpty() || !weatherLabel.isEmpty();
-        boolean hasEvent = !contextCurrentLabel.isEmpty();
-        paint.setTextSize(12 * density);
-        float desiredWidth = paint.measureText(hasWeather ? weather : event) + 20 * density;
-        if (hasEvent) desiredWidth = Math.max(desiredWidth, paint.measureText(event) + 20 * density);
-        if (hasWeather) {
-            paint.setTextSize(7.5f * density);
-            desiredWidth = Math.max(desiredWidth, paint.measureText(weatherSource()) + 18 * density);
-        }
-        float width = Math.min(getWidth() - 28 * density, desiredWidth);
-        if (width <= 40 * density) return;
-        float bottom = (hasWeather ? (hasEvent ? 59 : 43) : 34) * density;
-        RectF status = new RectF((getWidth() - width) / 2, 8 * density, (getWidth() + width) / 2, bottom);
-        paint.setColor(0xeefcfcfa);
-        canvas.drawRoundRect(status, 9 * density, 9 * density, paint);
-        paint.setColor(0xff364940);
-        canvas.save();
-        canvas.clipRect(status.left + 6 * density, status.top, status.right - 6 * density, status.bottom);
-        paint.setTextSize(12 * density);
-        canvas.drawText(hasWeather ? weather : event, status.centerX(), 23 * density, paint);
-        if (hasWeather) {
-            if (hasEvent) {
-                paint.setTextSize(10 * density);
-                canvas.drawText(event, status.centerX(), 39 * density, paint);
-            }
-            paint.setTextSize(7.5f * density);
-            paint.setColor(0xff718078);
-            canvas.drawText(weatherSource(), status.centerX(), (hasEvent ? 52 : 36) * density, paint);
-        }
-        canvas.restore();
-    }
-
-    private String weatherSource() {
-        return weatherProvisional ? "Open-Meteo · 近期天气估算" : "Open-Meteo · 历史天气估算";
+        weatherRenderer.drawReadout(canvas, getWidth(), getHeight(), holiday, weather, darkMode);
     }
 
     private void drawTrailIcon(Canvas canvas, float x, float y) {
