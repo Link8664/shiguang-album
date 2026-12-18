@@ -150,8 +150,10 @@ const POSTER_CONTENT_TOP = POSTER_MARGIN + 175;
 const POSTER_FOOTER_BASELINE = DEFAULT_HEIGHT - 48;
 const POSTER_CONTENT_BOTTOM = POSTER_FOOTER_BASELINE - 46;
 const MAP_CREDIT_GAP = 28;
-const RECAP_HEIGHT = 150;
+const RECAP_STATS_HEIGHT = 120;
+const RECAP_CITIES_HEIGHT = 54;
 const RECAP_GAP = 20;
+const recapNumber = new Intl.NumberFormat('zh-CN');
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, Number.isFinite(value) ? value : min));
 const clean = (value: string | undefined, max: number) => (value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
@@ -535,8 +537,8 @@ function loadPrivacyImage(model: SharePosterModel, privacyCover: PrivacyCover, s
 }
 
 function photoCellSize(model: SharePosterModel, index: number) {
-  const map = posterMapLayout(model), recap = model.spec.type === 'city' || model.spec.type === 'year';
-  const y = (map ? map.y + map.height + MAP_CREDIT_GAP : POSTER_CONTENT_TOP) + (recap ? RECAP_HEIGHT + RECAP_GAP : 0);
+  const map = posterMapLayout(model), recapHeight = recapBandHeight(model);
+  const y = (map ? map.y + map.height + MAP_CREDIT_GAP : POSTER_CONTENT_TOP) + (recapHeight ? recapHeight + RECAP_GAP : 0);
   const count = model.coverPhotos.length;
   const rows = Math.max(1, Math.ceil(count / 4));
   const columns = Math.min(4, count - Math.floor(index / 4) * 4);
@@ -1052,15 +1054,20 @@ function drawPosterHeat(context: CanvasRenderingContext2D, projected: readonly {
 
 export type PosterMapRect = { x: number; y: number; width: number; height: number };
 
+function recapBandHeight(model: SharePosterModel) {
+  if (model.spec.type !== 'city' && model.spec.type !== 'year') return 0;
+  return RECAP_STATS_HEIGHT + (model.cityCounts.length ? RECAP_CITIES_HEIGHT : 0);
+}
+
 /** Map rectangle in the 1080 × 1920 poster design coordinate system. */
 export function posterMapLayout(model: SharePosterModel): PosterMapRect | null {
   if (!model.spec.includeRoute) return null;
   const contentHeight = POSTER_CONTENT_BOTTOM - POSTER_CONTENT_TOP;
   const hasPhotos = model.spec.includePhotos && model.coverPhotos.length > 0;
-  const isRecap = model.spec.type === 'city' || model.spec.type === 'year';
+  const recapHeight = recapBandHeight(model);
   const extraRows = Math.max(0, Math.ceil(model.coverPhotos.length / 4) - 1);
-  const reservedBelow = MAP_CREDIT_GAP + (hasPhotos ? (isRecap ? 255 : 345) + 65 * extraRows : 0)
-    + (isRecap ? RECAP_HEIGHT + RECAP_GAP : 0);
+  const reservedBelow = MAP_CREDIT_GAP + (hasPhotos ? (recapHeight ? 255 : 345) + 65 * extraRows : 0)
+    + (recapHeight ? recapHeight + RECAP_GAP : 0);
   const mapHeight = Math.min(contentHeight * (hasPhotos ? 0.72 : 1), contentHeight - reservedBelow);
   return { x: POSTER_MARGIN, y: POSTER_CONTENT_TOP, width: DEFAULT_WIDTH - POSTER_MARGIN * 2, height: mapHeight };
 }
@@ -1345,32 +1352,87 @@ function drawSummaryPanel(context: CanvasRenderingContext2D, model: SharePosterM
   context.textAlign = 'left';
 }
 
+function drawRecapMonths(context: CanvasRenderingContext2D, counts: readonly number[], colors: ReturnType<typeof palette>,
+  x: number, y: number, width: number) {
+  const baseline = y + 79;
+  const maximum = Math.max(...counts), barWidth = width / counts.length;
+  context.fillStyle = colors.accent;
+  counts.forEach((count, index) => {
+    if (!count) return;
+    const height = Math.max(2, count / maximum * 54);
+    context.fillRect(x + index * barWidth + 3, baseline - height, barWidth - 6, height);
+  });
+  context.fillStyle = colors.quiet;
+  context.globalAlpha = 0.24;
+  context.fillRect(x, baseline, width, 1);
+  context.globalAlpha = 1;
+  context.font = '500 20px system-ui, sans-serif';
+  context.textAlign = 'left';
+  context.fillText('1月', x, baseline + 25);
+  context.textAlign = 'right';
+  context.fillText('12月', x + width, baseline + 25);
+}
+
+function drawRecapCities(context: CanvasRenderingContext2D, cities: SharePosterModel['cityCounts'], colors: ReturnType<typeof palette>,
+  x: number, y: number, width: number) {
+  const cell = width / 3, baseline = y + 35;
+  context.fillStyle = colors.quiet;
+  context.globalAlpha = 0.2;
+  context.fillRect(x, y, width, 1);
+  context.globalAlpha = 1;
+  cities.slice(0, 3).forEach(({ label, count }, index) => {
+    const left = x + index * cell;
+    const value = recapNumber.format(count), maxValueWidth = cell * 0.46;
+    const numberFont = '600 23px system-ui, sans-serif';
+    context.font = numberFont;
+    const nameWidth = cell - Math.min(maxValueWidth, context.measureText(value).width) - 34;
+    context.font = '500 23px system-ui, sans-serif';
+    const name = ellipsize(context, label, nameWidth);
+    const valueX = left + context.measureText(name).width + 12;
+    context.fillStyle = colors.quiet;
+    context.textAlign = 'left';
+    context.fillText(name, left, baseline);
+    context.font = numberFont;
+    context.fillStyle = colors.ink;
+    context.fillText(value, valueX, baseline, maxValueWidth);
+  });
+}
+
 function drawRecapBand(context: CanvasRenderingContext2D, model: SharePosterModel, x: number, y: number, width: number, height: number) {
   const colors = palette(model.spec.template);
-  roundedRect(context, x, y, width, height, 24); context.fillStyle = colors.panel; context.fill();
-  const stats = [{ value: String(model.photoCount), label: '张照片' }, { value: String(model.monthCount), label: '个拍摄月' }];
-  if (model.cityCounts.length) stats.push({ value: String(model.cityCounts.length), label: '座城市' });
-  const statsWidth = model.spec.type === 'year' ? width * 0.53 : width;
-  const cell = statsWidth / stats.length;
+  const padding = 24, innerX = x + padding, innerWidth = width - padding * 2;
+  const hasChart = model.spec.type === 'year' && model.monthCounts.some(count => count > 0);
+  const statsWidth = hasChart ? innerWidth * 0.56 : innerWidth;
+  const stats = [{ value: recapNumber.format(model.photoCount), label: '张照片' },
+    { value: recapNumber.format(model.monthCount), label: '个拍摄月' }];
+  if (model.cityCounts.length) stats.push({ value: recapNumber.format(model.cityCounts.length), label: '座城市' });
+  const cell = statsWidth / stats.length, textWidth = cell - 20;
+
+  context.save();
+  roundedRect(context, x, y, width, height, 24);
+  context.fillStyle = colors.panel;
+  context.fill();
+  context.textAlign = 'left';
+  context.textBaseline = 'alphabetic';
+  context.font = '700 52px ui-serif, "Songti SC", serif';
+  const widest = Math.max(...stats.map(stat => context.measureText(stat.value).width));
+  const size = Math.max(26, Math.floor(Math.min(52, 52 * textWidth / widest)));
+  const numberFont = `700 ${size}px ui-serif, "Songti SC", serif`;
   stats.forEach((stat, index) => {
-    const center = x + cell * (index + 0.5);
-    context.fillStyle = colors.ink; context.font = '700 54px ui-serif, "Songti SC", serif'; context.textAlign = 'center'; context.fillText(stat.value, center, y + 72);
-    context.fillStyle = colors.quiet; context.font = '600 25px system-ui, sans-serif'; context.fillText(stat.label, center, y + 108);
+    const left = innerX + index * cell;
+    context.fillStyle = colors.ink;
+    context.font = numberFont;
+    context.fillText(stat.value, left, y + 54, textWidth);
+    context.fillStyle = colors.quiet;
+    context.font = '500 24px system-ui, sans-serif';
+    context.fillText(stat.label, left, y + 93);
   });
-  if (model.spec.type === 'year') {
-    const chartX = x + width * 0.57, chartWidth = width * 0.38, chartTop = y + 31, chartHeight = 82;
-    const maximum = Math.max(1, ...model.monthCounts), barWidth = chartWidth / 12;
-    model.monthCounts.forEach((count, index) => {
-      const barHeight = count / maximum * chartHeight;
-      context.fillStyle = count ? colors.accent : colors.quiet; context.globalAlpha = count ? 0.9 : 0.18;
-      context.fillRect(chartX + index * barWidth + 3, chartTop + chartHeight - barHeight, Math.max(3, barWidth - 7), Math.max(2, barHeight));
-    });
-    context.globalAlpha = 1; context.fillStyle = colors.quiet; context.font = '500 20px system-ui, sans-serif'; context.textAlign = 'left';
-    context.fillText('1月', chartX, chartTop + chartHeight + 27); context.textAlign = 'right'; context.fillText('12月', chartX + chartWidth, chartTop + chartHeight + 27);
+  if (hasChart) {
+    const gap = 24;
+    drawRecapMonths(context, model.monthCounts, colors, innerX + statsWidth + gap, y, innerWidth - statsWidth - gap);
   }
-  const cities = model.cityCounts.slice(0, 3).map(city => `${city.label} ${city.count}`).join('  ·  ');
-  context.fillStyle = colors.quiet; context.font = '500 23px system-ui, sans-serif'; context.textAlign = 'left';
-  context.fillText(ellipsize(context, cities || `${model.yearLabel} · ${model.dateLabel}`, width - 48), x + 24, y + height - 23);
+  if (model.cityCounts.length) drawRecapCities(context, model.cityCounts, colors, innerX, y + RECAP_STATS_HEIGHT, innerWidth);
+  context.restore();
 }
 
 export async function renderSharePoster(canvas: HTMLCanvasElement, model: SharePosterModel, options: SharePosterRenderOptions = {}) {
@@ -1417,7 +1479,7 @@ export async function renderSharePoster(canvas: HTMLCanvasElement, model: ShareP
     context.fillText(ellipsize(context, model.spec.subtitle || model.dateLabel, width - margin * 2), margin, margin + 132);
     const stripImages = followStrip ? follow.strip : images;
     const hasPhotos = model.spec.includePhotos && stripImages.some(Boolean);
-    const isRecap = model.spec.type === 'city' || model.spec.type === 'year';
+    const recapHeight = recapBandHeight(model);
     let cursor = POSTER_CONTENT_TOP;
     let protectedBottom = 0;
     if (mapRect) {
@@ -1429,10 +1491,10 @@ export async function renderSharePoster(canvas: HTMLCanvasElement, model: ShareP
       drawMapCredits(context, model, mapRect, nativeMap?.approval);
       cursor = mapRect.y + mapRect.height + MAP_CREDIT_GAP;
     }
-    if (isRecap) { drawRecapBand(context, model, margin, cursor, width - margin * 2, RECAP_HEIGHT); cursor += RECAP_HEIGHT + RECAP_GAP; }
+    if (recapHeight) { drawRecapBand(context, model, margin, cursor, width - margin * 2, recapHeight); cursor += recapHeight + RECAP_GAP; }
     if (hasPhotos && cursor < POSTER_CONTENT_BOTTOM) drawPhotoArea(context, model, stripImages, margin, cursor, width - margin * 2, POSTER_CONTENT_BOTTOM - cursor,
       model.spec.photoDisplay === 'follow' ? (follow.activeSlot + 0.1) / Math.max(1, stripImages.length) : undefined);
-    else if (!mapRect && !isRecap) drawSummaryPanel(context, model, margin, cursor, width - margin * 2, POSTER_CONTENT_BOTTOM - cursor);
+    else if (!mapRect && !recapHeight) drawSummaryPanel(context, model, margin, cursor, width - margin * 2, POSTER_CONTENT_BOTTOM - cursor);
     if (readoutFrame && options.readouts) drawShareReadouts(context,
       mapRect ?? { x: margin, y: cursor, width: width - margin * 2, height: POSTER_CONTENT_BOTTOM - cursor }, protectedBottom,
       readoutFrame, options.readouts, usesNativeMap ? options.readouts.nativeMapDark : model.spec.template === 'night');

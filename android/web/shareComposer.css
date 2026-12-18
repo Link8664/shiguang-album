@@ -7,6 +7,15 @@
 .share-header p { margin:4px 0 0; color:var(--app-muted); font-size:11px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .share-icon-button { display:grid; place-items:center; width:42px; height:42px; border:0; border-radius:50%; padding:0; color:var(--app-control); background:var(--app-control-fill); }
 .share-icon-button:active { transform:scale(.94); }
+.share-matching { flex:none; background:var(--app-surface-raised); border-bottom:1px solid var(--app-line); }
+.share-matching-row { display:flex; align-items:center; gap:12px; max-width:590px; margin:auto; padding:8px 14px; }
+.share-matching-body { flex:1; min-width:0; display:grid; gap:5px; }
+.share-matching-caption { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:2px 8px; font-size:12px; }
+.share-matching-caption strong { font-weight:650; }
+.share-matching-caption span { color:var(--app-muted); font-variant-numeric:tabular-nums; white-space:nowrap; }
+.share-matching-caption b { color:var(--app-accent); }
+.share-matching-body progress { display:block; width:100%; height:5px; accent-color:var(--app-accent); }
+.share-matching-row > button { flex:none; min-height:36px; padding:0 10px; border-radius:9px; color:var(--app-control); background:var(--app-control-fill); font-size:12px; }
 .share-composer-body { min-height:0; min-width:0; flex:1; overflow:auto; overflow-x:hidden; scrollbar-width:thin; }
 .share-stage { position:relative; display:grid; place-items:center; background:var(--app-soft-surface); padding:22px 18px 15px; border-bottom:1px solid var(--app-line); }
 .share-preview-paper { position:relative; width:min(100%, 340px, 45vh); display:grid; place-items:center; background:var(--app-surface-raised); border:1px solid rgb(var(--app-shadow) / .12); box-shadow:0 12px 36px rgb(var(--app-shadow) / .19); overflow:hidden; }

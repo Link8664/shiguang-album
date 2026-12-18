@@ -149,6 +149,19 @@ test('地图优先布局占主体，精确位置与城市名称默认开启且�
   assert.deepEqual(privateModel.cityCounts, []);
 });
 
+test('回顾海报为城市排行预留独立行，隐藏城市后可扩大地图', () => {
+  const photos = [photo('spring', '2020-04-02', 31.22, 121.47), photo('winter', '2026-12-15', 31.22, 121.47)];
+  const spec = { type: 'year', template: 'journal', title: '这些年，走过的时光', includePhotos: false,
+    citySummary: [{ name: '上海', count: 2 }] } as const;
+  const recap = buildSharePosterModel(photos, spec);
+  const hidden = buildSharePosterModel(photos, { ...spec, includeCityNames: false });
+  const withCities = posterMapLayout(recap)!;
+  const withoutCities = posterMapLayout(hidden)!;
+  assert.equal(withCities.y, withoutCities.y);
+  assert.equal(withoutCities.height - withCities.height, 54);
+  assert.deepEqual(hidden.cityCounts, []);
+});
+
 test('固定相机不随动画改变，自动跟随与地图缩放使用统一相机模型', () => {
   const photos = [photo('a', '2026-01-01', 30, 120), photo('b', '2026-01-02', 40, 130)];
   const fixed = buildSharePosterModel(photos, {

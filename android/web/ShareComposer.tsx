@@ -172,9 +172,9 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
   const [tripEdges, setTripEdges] = useState<TripEdge[]>(photoTripEdges);
   const [routeGeometry, setRouteGeometry] = useState<'photo' | 'road'>(native ? 'road' : 'photo');
   const [roadProfile, setRoadProfile] = useState<RoadProfile>(source.roadProfile ?? 'car');
-  const [routeStatus, setRouteStatus] = useState<'approximate' | 'checking' | 'resolving' | 'resolved'>('approximate');
+  const [routeStatus, setRouteStatus] = useState<'approximate' | 'resolved'>('approximate');
   const [missingRoadTile, setMissingRoadTile] = useState<string>();
-  const [routeProgress, setRouteProgress] = useState<{ done: number; total: number }>();
+  const [routeProgress, setRouteProgress] = useState<{ query: object; done: number; total: number }>();
   const [routeDetailsOpen, setRouteDetailsOpen] = useState(false);
   const [roadDialogOpen, setRoadDialogOpen] = useState(false);
   const [roadRevision, setRoadRevision] = useState(0);
@@ -259,7 +259,7 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
     const controller = new AbortController();
     routeResolution.current?.abort(); routeResolution.current = controller;
     setTripEdges(current => photoLineTripEdges(photoTripEdges, current));
-    setRouteStatus('checking'); setRouteProgress(undefined);
+    setRouteStatus('approximate'); setRouteProgress(undefined);
     void fetch(path + 'road-status', { cache: 'no-store', signal: controller.signal }).then(async response => {
       if (!response.ok) throw new Error('road status unavailable');
       const status = await response.json() as RoadStatus;
@@ -268,17 +268,18 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
       const localTiles = photoTripEdges.filter(edge => edge.kind === 'local' && routeDistanceMeters(edge.points) >= 50)
         .map(edge => [roadTileForCoordinate(edge.points[0]), roadTileForCoordinate(edge.points.at(-1)!)]);
       if (status.available !== false) setMissingRoadTile(localTiles.flat().find(name => !installed.has(name)));
-      if (status.available === false || !localTiles.some(tiles => tiles.every(name => installed.has(name)))) {
+      const total = status.available === false ? 0 : localTiles.filter(tiles => tiles.every(name => installed.has(name))).length;
+      if (!total) {
         setRouteStatus('approximate');
         return;
       }
-      setRouteStatus('resolving');
+      setRouteProgress({ query: roadQuery, done: 0, total });
       const resolved = await resolveTripEdges(path, routeStops, {
         profile: roadProfile, signal: controller.signal, timeoutMs: 27_000,
         initialEdges: photoTripEdges, availableTiles: installed, roadRevision: status.revision,
         onUpdate: (_current, _edge, routeWork) => {
           if (controller.signal.aborted) return;
-          setRouteProgress({ done: routeWork.completed, total: routeWork.total });
+          setRouteProgress({ query: roadQuery, done: routeWork.completed, total: routeWork.total });
         },
       });
       if (controller.signal.aborted) return;
@@ -324,6 +325,7 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
   const candidatePhotos = useMemo(() => pickCandidatePhotos(eligiblePhotos, eligiblePhotoById, selectedPhotoIds, photoPage), [eligiblePhotos, eligiblePhotoById, selectedPhotoIds, photoPage]);
   const useNativeMap = onlineMap && mapSource === 'amap' && includeRoute && model.points.length > 0;
   const matchingRoads = roadQuery !== null && roadQuery !== completedRoadQuery;
+  const matchingProgress = routeProgress?.query === roadQuery ? routeProgress : undefined;
   const ready = renderedModel === model && renderedNativeMap === useNativeMap && !previewPending && !previewError && !matchingRoads;
   const maskingPreview = Boolean(outputPrivacyCover && renderedModel?.spec.privacyCover !== outputPrivacyCover);
   const motionAvailable = (includeRoute && model.points.length > 1) || (includePhotos && model.coverPhotos.length > 1);
@@ -652,6 +654,18 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
       <div><h1>{exported ? '分享你的时光' : '制作海报'}</h1><p>{GENRES[source.kind]} · {source.photos.length.toLocaleString()} 张照片</p></div>
       {exported ? <button className="share-icon-button" type="button" onClick={editAgain} disabled={Boolean(sending)} aria-label="返回编辑"><PencilLine size={21}/></button> : <span aria-hidden="true"/>}
     </header>
+    {!exported && matchingRoads && <div className="share-matching">
+      <div className="share-matching-row">
+        <div className="share-matching-body">
+          <div className="share-matching-caption" role="status">
+            <strong>{matchingProgress ? '正在匹配行程' : '正在检查离线路网'}</strong>
+            {matchingProgress && <span>{matchingProgress.done.toLocaleString()} / {matchingProgress.total.toLocaleString()} 段 · <b>{Math.floor(matchingProgress.done / matchingProgress.total * 100)}%</b></span>}
+          </div>
+          <progress aria-label="行程连接进度" max={matchingProgress?.total} value={matchingProgress?.done}/>
+        </div>
+        <button type="button" onClick={() => { routeResolution.current?.abort(); setRouteGeometry('photo'); }}>取消匹配</button>
+      </div>
+    </div>}
       <div className="share-composer-body" ref={scrollBody}>
       <div className="share-stage">
         <div className={'share-preview-paper' + (exported ? ' is-exported' : '')} style={{ aspectRatio: `${paper.width} / ${paper.height}` }}>
@@ -813,11 +827,10 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
             {tripEdges.length > 0 && <div className="share-route-card">
               <div className="share-route-card-head">
                 <button type="button" className="share-route-summary" aria-expanded={routeDetailsOpen} onClick={() => setRouteDetailsOpen(value => !value)}>
-                  <span><strong>行程连接</strong><small>{routeStatus === 'resolved' ? `已匹配 ${tripEdges.filter(edge => edge.kind === 'road').length} 段道路` : routeStatus === 'checking' ? '正在检查离线路网…' : routeStatus === 'resolving' ? `正在匹配路网${routeProgress ? ` · ${routeProgress.done}/${routeProgress.total}` : '…'}` : '当前使用照片连线'}</small></span>
+                  <span><strong>行程连接</strong><small>{matchingRoads ? '正在准备道路路线' : routeStatus === 'resolved' ? `已匹配 ${tripEdges.filter(edge => edge.kind === 'road').length} 段道路` : '当前使用照片连线'}</small></span>
                   <ChevronDown size={17}/>
                 </button>
-                {matchingRoads ? <button type="button" onClick={() => { routeResolution.current?.abort(); setRouteGeometry('photo'); }}>取消</button>
-                  : routeGeometry === 'road' && <button type="button" onClick={() => setRoadRevision(value => value + 1)} disabled={progress !== undefined}>重新匹配</button>}
+                {!matchingRoads && routeGeometry === 'road' && <button type="button" onClick={() => setRoadRevision(value => value + 1)} disabled={progress !== undefined}>重新匹配</button>}
                 {native && <button type="button" disabled={progress !== undefined} onClick={() => setRoadDialogOpen(true)}>{missingRoadTile && !matchingRoads ? '下载离线路网' : '离线路网'}</button>}
               </div>
               {missingRoadTile && !matchingRoads && <p className="share-road-download-hint" role="status">部分路段缺少离线路网，下载对应区域后即可尝试沿道路匹配。</p>}
