@@ -51,7 +51,7 @@ type NativeResponse = {
 };
 
 const MAX_WIDTH = 1440;
-const MAX_HEIGHT = 1200;
+export const MAX_POSTER_MAP_CAPTURE_HEIGHT = 1440;
 const MAX_PIXELS = 1_800_000;
 const MAX_POINTS = 1200;
 const MAX_METADATA_BYTES = 128 * 1024;
@@ -111,7 +111,7 @@ function nativeRequest(request: PosterMapFrameRequest, generation: number, id: n
   const height = positive(request.height, '设计高度');
   const pixelWidth = positiveInteger(request.pixelWidth, '截图宽度');
   const pixelHeight = positiveInteger(request.pixelHeight, '截图高度');
-  if (pixelWidth > MAX_WIDTH || pixelHeight > MAX_HEIGHT || pixelWidth * pixelHeight > MAX_PIXELS) {
+  if (pixelWidth > MAX_WIDTH || pixelHeight > MAX_POSTER_MAP_CAPTURE_HEIGHT || pixelWidth * pixelHeight > MAX_PIXELS) {
     throw new RangeError('地图截图尺寸超出限制');
   }
   const lat = finite(request.camera.lat, '地图中心纬度');
@@ -214,7 +214,7 @@ function validateResponse(value: NativeResponse, path: string, generation: numbe
   if (value.image !== expectedImage) throw new Error('原生地图图片路径无效');
   const width = positiveInteger(value.width, '原生地图宽度');
   const height = positiveInteger(value.height, '原生地图高度');
-  if (width > MAX_WIDTH || height > MAX_HEIGHT || width * height > MAX_PIXELS) throw new RangeError('原生地图图片尺寸无效');
+  if (width > MAX_WIDTH || height > MAX_POSTER_MAP_CAPTURE_HEIGHT || width * height > MAX_PIXELS) throw new RangeError('原生地图图片尺寸无效');
   if (!Array.isArray(value.points) || value.points.length !== pointCount) throw new Error('原生地图投影点数量不匹配');
   const points = value.points.map((point, index) => {
     if (!Array.isArray(point) || point.length !== 2) throw new Error(`原生地图第 ${index + 1} 个投影点无效`);

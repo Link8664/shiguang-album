@@ -18,9 +18,32 @@ type Session = {
 const encode = (value: unknown) => btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(value))))
   .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
-async function requestWeather(path: string, targets: readonly WeatherTarget[], urgent: boolean, signal: AbortSignal) {
+async function requestWeather(path: string, targets: readonly WeatherTarget[], urgent: boolean, signal: AbortSignal, cacheOnly = false) {
   const items = targets.map(({ key, photoId, zone }) => ({ key, photoId, zone }));
-  return read<WeatherResult[]>(path + 'weather-request/' + encode({ items, urgent }), signal);
+  return read<WeatherResult[]>(path + 'weather-request/' + encode({ items, urgent, cacheOnly }), signal);
+}
+
+/** Reads the weather already on the phone without scheduling network lookups for an export. */
+export async function readCachedPhotoWeather(path: string, photos: readonly Photo[], signal: AbortSignal) {
+  const targets = uniqueWeatherTargets(photos);
+  const cached = new Map<string, WeatherResult>();
+  for (let start = 0; start < targets.length; start += BATCH_SIZE) {
+    signal.throwIfAborted();
+    try {
+      const rows = await requestWeather(path, targets.slice(start, start + BATCH_SIZE), false, signal, true);
+      for (const row of rows) if (row.status === 'ready') cached.set(row.key, row);
+    } catch {
+      signal.throwIfAborted();
+      break;
+    }
+  }
+  const result = new Map<string, NonNullable<ReturnType<typeof weatherDisplay>>>();
+  for (const photo of photos) {
+    const target = contextWeatherTarget(photo);
+    const display = target && weatherDisplay(target, cached.get(target.key));
+    if (display) result.set(photo.id, display);
+  }
+  return result;
 }
 
 function needsWeather(row: WeatherResult | undefined, now: number, target: WeatherTarget, session: Session) {

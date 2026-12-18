@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Photo } from '../data.ts';
-import { MAX_POSTER_ROUTE_POINTS, activePosterPhotoIndex, buildSharePosterModel, encodeAnimatedGif, nativePosterTransition, normalizeCitySummary, normalizeLongitude, planPosterMapKeyframes, posterMapLayout, projectNativePosterPoints, projectPosterRoute, recommendedPosterDuration, sharePosterCamera } from '../../android/web/sharePoster.ts';
+import { MAX_POSTER_ROUTE_POINTS, activePosterPhotoIndex, buildSharePosterModel, encodeAnimatedGif, nativePosterTransition, normalizeCitySummary, normalizeLongitude, planPosterMapKeyframes, posterFramePhoto, posterMapLayout, posterPlaybackPhotos, projectNativePosterPoints, projectPosterRoute, recommendedPosterDuration, sharePosterCamera } from '../../android/web/sharePoster.ts';
 import type { PosterMapFrame } from '../../android/web/posterMapCapture.ts';
+import { readMapTextPreferences } from '../../android/web/mapText.ts';
+import { prepareShareReadouts, type ShareReadoutSettings } from '../../android/web/sharePosterContext.ts';
 
 const photo = (id: string, takenAt: string, lat?: number, lng?: number, location = ''): Photo => ({
   id, albumId: 'trip', src: '', thumbnail: '', title: id, location, takenAt, lat, lng, source: 'local',
@@ -129,13 +131,14 @@ test('地图优先布局占主体，精确位置与城市名称默认开启且�
   assert.equal(model.points[0].lat, 31.2184);
   const rect = posterMapLayout(model);
   assert.ok(rect);
-  const contentHeight = 1620 - 48 - 46 - (1080 * 0.075 + 175);
+  assert.deepEqual([model.spec.width, model.spec.height], [1080, 1920]);
+  const contentHeight = model.spec.height - 48 - 46 - (1080 * 0.075 + 175);
   assert.ok(rect.height >= contentHeight * 0.66 && rect.height <= contentHeight * 0.75);
   assert.equal(rect.y, 1080 * 0.075 + 175, '地图应先于照片');
   const mapOnly = posterMapLayout(buildSharePosterModel(photos, {
     type: 'route', template: 'atlas', title: '仅地图', includePhotos: false,
   }))!;
-  assert.ok(1620 - (mapOnly.y + mapOnly.height) <= 130, '仅地图时应扩大地图并收紧下方留白');
+  assert.ok(model.spec.height - (mapOnly.y + mapOnly.height) <= 130, '仅地图时应扩大地图并收紧下方留白');
 
   const privateModel = buildSharePosterModel(photos, {
     type: 'route', template: 'atlas', title: '不公开位置', includePreciseLocation: false, includeCityNames: false,
@@ -223,6 +226,36 @@ test('海报复用道路几何、跨城弧线和 Emoji，概略分享不携带�
   assert.ok(coarse.points.every(point => point.edgeKind === undefined && point.emoji === undefined
     && point.lat === Math.round(point.lat) && point.lng === Math.round(point.lng)));
   assert.equal(coarse.spec.showPhotoBubble, false);
+});
+
+test('分享文字随回放照片更新，保留繁体、竖排和位置，导出开关彼此独立', () => {
+  const first: Photo = { ...photo('first', '2025-10-01T12:00:00Z', 31, 121), timeSource: 'exif' };
+  const second: Photo = { ...photo('second', '2025-10-02T12:00:00Z', 31.01, 121.01), timeSource: 'exif' };
+  const model = buildSharePosterModel([second, first], { type: 'route', template: 'atlas', title: '回放' });
+  assert.deepEqual(posterPlaybackPhotos(model), [first, second]);
+  assert.equal(posterFramePhoto(model, 0), first);
+  assert.equal(posterFramePhoto(model, 1), second);
+  const preferences = readMapTextPreferences(JSON.stringify({ language: 'zh-Hant', dateSource: 'today',
+    layouts: { holiday: { style: 'stamp', size: 29, x: 78, y: 13, vertical: true } } }));
+  const settings: ShareReadoutSettings = {
+    preferences, layers: { weather: true, holiday: true, date: true }, festivalSelection: new Set(['国庆节']),
+    weatherAvailable: true, weatherOpacity: .6, nativeMapDark: true,
+  };
+  const weather = new Map([[first.id, { kind: 'cloud' as const, label: '多云', temperature: '23℃', thermal: 'normal' as const }]]);
+  const readouts = prepareShareReadouts(settings, settings.layers, weather);
+  const opening = readouts.forPhoto(posterFramePhoto(model, 0)!);
+  assert.deepEqual(opening.text.find(row => row.layer === 'holiday'), {
+    layer: 'holiday', style: 'stamp', size: 29, x: 78, y: 13, vertical: true, lines: ['國慶節'],
+  });
+  assert.deepEqual(opening.text.find(row => row.layer === 'weather')?.lines, ['23℃', '多雲']);
+  assert.deepEqual(opening.text.find(row => row.layer === 'date')?.lines, ['2025年10月1日', '星期三', '農曆八月初十']);
+  const next = readouts.forPhoto(posterFramePhoto(model, 1)!);
+  assert.deepEqual(next.text.map(row => row.layer), ['date']);
+  assert.equal(next.text[0].lines[0], '2025年10月2日');
+  for (const layer of ['weather', 'holiday', 'date'] as const) {
+    const hidden = prepareShareReadouts(settings, { ...settings.layers, [layer]: false }, weather).forPhoto(first);
+    assert.deepEqual(hidden.text.map(row => row.layer), ['weather', 'holiday', 'date'].filter(value => value !== layer));
+  }
 });
 
 test('超大相册路线保留首尾并严格符合原生投影点预算', () => {

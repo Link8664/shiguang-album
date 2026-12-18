@@ -6,11 +6,15 @@ import { DEFAULT_BUBBLE_STYLE, type BubbleStyle } from './bubbleSettings.ts';
 import { classifyPhotosAsync, createCityIndex, type CityRecord } from './geoAlbums';
 import TripConnections from './TripConnections.tsx';
 import RoadNetworkDialog from './RoadNetworkDialog.tsx';
+import { MAP_TEXT_LAYERS } from './mapText.ts';
+import { prepareShareReadouts, type ShareReadoutSettings } from './sharePosterContext.ts';
+import { readCachedPhotoWeather } from './usePhotoWeather.ts';
 import { buildTripEdges, prepareTripEdges, resolveTripEdges, roadTileForCoordinate, routeDistanceMeters, type RoadStatus, type TripEdge, type RoadProfile } from './roadRoutes.ts';
 import { photoTrail } from './trail.ts';
 import {
   buildSharePosterModel, canExportSharePosterVideo, clearPosterPreviewImages, createSharePosterAnimation, createSharePosterVideo, exportSharePoster,
-  posterMapLayout, recommendedPosterDuration, releaseSharePoster, renderSharePoster, sharePosterCamera, type SharePosterExport, type SharePosterKind,
+  posterFramePhoto, posterMapLayout, posterPlaybackPhotos, recommendedPosterDuration, releaseSharePoster, renderSharePoster,
+  sharePosterCamera, type SharePosterExport, type SharePosterKind,
   type SharePosterMapLayer, type SharePosterModel, type SharePosterSpec, type SharePosterTemplate,
 } from './sharePoster';
 import { POSTER_MIN_ZOOM, posterZoomLimit, unprojectPosterPoint, type PosterCamera, type PosterCameraMode, type PosterCenter, type PosterInitialView, type PosterViewport } from './posterCamera';
@@ -39,6 +43,7 @@ const TEMPLATES: ReadonlyArray<{ id: SharePosterTemplate; name: string; tone: st
 ];
 
 const GENRES: Record<SharePosterKind, string> = { route: '旅途足迹', city: '城市回忆', year: '年度回顾', memory: '欢愉时光' };
+const READOUT_LABELS = { weather: '天气', holiday: '节日', date: '日期' };
 const PRESETS = ['在路上', '故地重游', '城市漫游', '山川湖海', '日常拾光', '漫长假期', '生活片段', '一路有你'];
 type OutputFormat = 'png' | 'gif' | 'video';
 type VideoQuality = 'compact' | 'standard' | 'high';
@@ -131,8 +136,9 @@ function photoLineTripEdges(base: readonly TripEdge[], cached: readonly TripEdge
   });
 }
 
-export default function ShareComposer({ source, path, onlineMap = false, bubbleStyle = DEFAULT_BUBBLE_STYLE, onClose }: {
+export default function ShareComposer({ source, path, onlineMap = false, bubbleStyle = DEFAULT_BUBBLE_STYLE, readoutSettings, onClose }: {
   source: ShareSource; path: string; onlineMap?: boolean; bubbleStyle?: BubbleStyle;
+  readoutSettings: ShareReadoutSettings;
   onClose: () => void;
 }) {
   const native = Boolean(window.AlbumExport);
@@ -179,6 +185,8 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
   const [citiesResolved, setCitiesResolved] = useState(false);
   const [cityLoading, setCityLoading] = useState(false);
   const [requestedFormat, setFormat] = useState<OutputFormat>(() => videoSupported ? 'video' : 'png');
+  const [readoutLayers, setReadoutLayers] = useState(() => ({ ...readoutSettings.layers }));
+  const [readingWeather, setReadingWeather] = useState(false);
   const [videoQuality, setVideoQuality] = useState<VideoQuality>('high');
   const [playbackDuration, setPlaybackDuration] = useState<PlaybackDuration>(14);
   const [renderedModel, setRenderedModel] = useState<SharePosterModel | null>(null);
@@ -307,6 +315,8 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
   const ready = renderedModel === model && renderedNativeMap === useNativeMap && !previewPending && !previewError && !matchingRoads;
   const motionAvailable = (includeRoute && model.points.length > 1) || (includePhotos && model.coverPhotos.length > 1);
   const format = motionAvailable ? requestedFormat : 'png';
+  const useWeather = readoutLayers.weather && readoutSettings.weatherAvailable;
+  const useReadouts = useWeather || readoutLayers.holiday || readoutLayers.date;
   const previewMapLayout = posterMapLayout(model);
   const zoomLimit = previewMapLayout ? posterZoomLimit(model.points, previewMapLayout.width, previewMapLayout.height, {
     initialView, initialBounds: precise ? source.initialBounds : undefined, center: precise ? mapCenter : undefined, precise,
@@ -351,9 +361,13 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
       },
     } : undefined;
     // Keep the last complete map visible during a drag while consolidating rapid changes.
-    const render = () => void renderSharePoster(rendered, model, {
-      signal: controller.signal, preview: true, captureMap, progress: format === 'png' ? undefined : 0,
-    }).then(() => {
+    const render = () => void (async () => {
+      const progress = format === 'png' ? undefined : 0;
+      const photo = useWeather ? posterFramePhoto(model, progress) : undefined;
+      const weather = photo ? await readCachedPhotoWeather(path, [photo], controller.signal) : undefined;
+      const readouts = useReadouts ? prepareShareReadouts(readoutSettings, readoutLayers, weather) : undefined;
+      await renderSharePoster(rendered, model, { signal: controller.signal, preview: true, captureMap, progress, readouts });
+    })().then(() => {
       if (controller.signal.aborted) return;
       element.width = rendered.width; element.height = rendered.height;
       element.getContext('2d')?.drawImage(rendered, 0, 0);
@@ -368,7 +382,7 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
     });
     const timer = window.setTimeout(render, useNativeMap ? 100 : 0);
     return () => { window.clearTimeout(timer); controller.abort(); releaseSharePoster(model); };
-  }, [model, path, useNativeMap, previewRetry, format]);
+  }, [model, path, useNativeMap, previewRetry, format, readoutSettings, readoutLayers, useWeather, useReadouts]);
 
   useEffect(() => {
     closed.current = false;
@@ -440,15 +454,27 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
     if (format !== 'png') scrollBody.current?.scrollTo({ top: 0, behavior: 'instant' });
     previewCapture.current?.close(); previewCapture.current = null;
     const captureMap = useNativeMap ? new PosterMapCapture(path) : undefined;
-    let loadingMap = Boolean(captureMap);
+    let loadingMap = false;
     let captureFailed = false;
     let showingMotion = false;
     let mapStatus = { done: 0, total: 0 };
-    setMapProgress(captureMap ? { done: 0, total: 0 } : undefined);
+    setMapProgress(undefined);
     try {
       const frozenSpec = spec;
+      let weather: Awaited<ReturnType<typeof readCachedPhotoWeather>> | undefined;
+      if (useWeather) {
+        const photo = format === 'png' ? posterFramePhoto(model) : undefined;
+        const photos = format === 'png' ? (photo ? [photo] : []) : posterPlaybackPhotos(model);
+        setReadingWeather(true);
+        weather = await readCachedPhotoWeather(path, photos, controller.signal);
+        controller.signal.throwIfAborted();
+        setReadingWeather(false);
+      }
+      const readouts = useReadouts ? prepareShareReadouts(readoutSettings, readoutLayers, weather) : undefined;
+      loadingMap = Boolean(captureMap);
+      if (loadingMap) setMapProgress(mapStatus);
       const options = {
-        signal: controller.signal, captureMap: captureMap && {
+        signal: controller.signal, readouts, captureMap: captureMap && {
           async capture(request: PosterMapFrameRequest, signal?: AbortSignal) {
             try {
               const cached = previewFrame.current;
@@ -499,7 +525,7 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
     } finally {
       captureMap?.close();
       if (generation.current === controller) generation.current = null;
-      if (!closed.current) { setProgress(undefined); setMapProgress(undefined); setMotionPreview(false); }
+      if (!closed.current) { setProgress(undefined); setMapProgress(undefined); setMotionPreview(false); setReadingWeather(false); }
     }
   };
 
@@ -594,6 +620,7 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
     gesture.current = undefined;
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
   };
+  const paper = exported?.result ?? model.spec;
 
   return <section className="share-composer" aria-label="分享海报">
     <header className="share-header">
@@ -603,7 +630,7 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
     </header>
       <div className="share-composer-body" ref={scrollBody}>
       <div className="share-stage">
-        <div className={'share-preview-paper' + (exported ? ' is-exported' : '')}>
+        <div className={'share-preview-paper' + (exported ? ' is-exported' : '')} style={{ aspectRatio: `${paper.width} / ${paper.height}` }}>
           <canvas ref={canvas} hidden={Boolean(exported) || motionPreview} aria-label="海报预览"/>
           <canvas ref={motionCanvas} hidden={Boolean(exported) || !motionPreview} aria-label="正在生成的成片预览"/>
           {!exported && progress === undefined && precise && previewMapLayout && <div className="share-map-gesture-area" role="application" aria-label="地图视角，可拖动、双指或滚轮缩放"
@@ -762,6 +789,17 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
           </>}
           <p>精选照片控制海报中的照片栏，播放照片气泡控制地图上的照片。作品在本机生成，分享前可查看最终内容。</p>
         </section>
+        <section className="share-editor-section share-privacy" aria-label="回放文字">
+          <h2>回放文字</h2>
+          <div className="share-readout-choices">
+            {MAP_TEXT_LAYERS.map(layer => <label key={layer}><span>{READOUT_LABELS[layer]}</span>
+              <input type="checkbox" checked={readoutLayers[layer]} disabled={progress !== undefined}
+                onChange={event => setReadoutLayers({ ...readoutLayers, [layer]: event.target.checked })}/>
+            </label>)}
+          </div>
+          <p>沿用主地图的样式和位置。{readoutLayers.weather && (readoutSettings.weatherAvailable
+            ? '天气使用本机已缓存的记录。' : '当前暂无可用天气记录。')}</p>
+        </section>
         <section className="share-editor-section">
           <h2>导出格式</h2>
           <div className="share-format-grid" role="radiogroup" aria-label="导出格式">
@@ -790,7 +828,7 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
     <footer className="share-footer">
       {(error || notice) && <p role={error ? 'alert' : 'status'} className={error ? 'share-error' : 'share-notice'}>{error || notice}</p>}
       {!exported ? progress === undefined ? <button type="button" className="share-primary" onClick={() => void create()} disabled={!ready || cityLoading}><Sparkles size={18}/>生成{format === 'png' ? '海报' : format === 'gif' ? '动图' : '视频'}<ArrowUpRight size={18}/></button>
-        : <div className="share-generating" role="status"><progress value={progress} max={1}/><span>{mapProgress ? `正在加载地图${mapProgress.total ? ` ${mapProgress.done}/${mapProgress.total}` : '…'}` : `正在生成 ${Math.round(progress * 100)}%`}</span><button type="button" aria-label="取消生成" onClick={() => generation.current?.abort()}><X size={20}/></button></div>
+        : <div className="share-generating" role="status"><progress value={progress} max={1}/><span>{readingWeather ? '正在读取本机天气…' : mapProgress ? `正在加载地图${mapProgress.total ? ` ${mapProgress.done}/${mapProgress.total}` : '…'}` : `正在生成 ${Math.round(progress * 100)}%`}</span><button type="button" aria-label="取消生成" onClick={() => generation.current?.abort()}><X size={20}/></button></div>
         : <div className="share-export-actions">
           <a className="share-secondary" href={native ? path + 'authorize-export/save' : '#'} aria-disabled={Boolean(sending)} onClick={event => send('save', event)}><Download size={19}/>{sending === 'save' ? '正在保存…' : '保存到相册'}</a>
           <a className="share-primary" href={native ? path + 'authorize-export/share' : '#'} aria-disabled={Boolean(sending)} onClick={event => send('share', event)}><Share2 size={19}/>{sending === 'share' ? '正在分享…' : '分享'}</a>

@@ -1304,7 +1304,7 @@ public final class MainActivity extends Activity {
             if (items.length() > 32) return failure(400);
             java.util.List<PhotoWeatherStore.Request> requests = active.library.weatherRequests(items);
             if (active != session || active.permissions != permissionState() || !weather.enabled()) return failure(403);
-            return json(weather.request(requests, payload.optBoolean("urgent")).toString());
+            return json(weather.request(requests, payload.optBoolean("urgent"), payload.optBoolean("cacheOnly")).toString());
         }
         if (route.startsWith("birthday-year/")) {
             if (!BirthdayCalendar.enabled(this) || active.permissions == 0 || active.permissions != permissionState()) return failure(403);

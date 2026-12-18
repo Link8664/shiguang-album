@@ -1,6 +1,8 @@
 import type { Photo } from '../../src/data.ts';
 import { DEFAULT_BUBBLE_STYLE, type BubbleStyle } from './bubbleSettings.ts';
-import type { PosterMapFrame, PosterMapFrameRequest } from './posterMapCapture.ts';
+import { MAX_POSTER_MAP_CAPTURE_HEIGHT, type PosterMapFrame, type PosterMapFrameRequest } from './posterMapCapture.ts';
+import type { SharePosterReadouts } from './sharePosterContext.ts';
+import { drawShareReadouts, loadShareReadoutFont } from './sharePosterReadout.ts';
 import type { TripEdge } from './roadRoutes.ts';
 import { photoTrail } from './trail.ts';
 import {
@@ -72,6 +74,7 @@ export type SharePosterModel = {
   photos: readonly Photo[];
   coverPhotos: readonly Photo[];
   points: readonly PosterPoint[];
+  photoPointIndices: readonly number[];
   trailPhotos: readonly Photo[];
   cityCounts: readonly { label: string; count: number }[];
   dateLabel: string;
@@ -93,6 +96,8 @@ export type SharePosterRenderOptions = {
   loadGeography?: boolean;
   /** Uses thumbnails for responsive editor previews. Exports request fitted image sizes. */
   preview?: boolean;
+  /** Text drawn into the same canvas used for preview and encoding. */
+  readouts?: SharePosterReadouts;
   /** Android map renderer. Capture failures are intentionally propagated to the caller. */
   captureMap?: { capture(request: PosterMapFrameRequest, signal?: AbortSignal): Promise<PosterMapFrame> };
   /** A frame prepared before an animation starts; ownership remains with the caller. */
@@ -132,7 +137,7 @@ export type SharePosterExport = {
 /** Kept in sync with the native capture transport; the encoded request is also capped at 64 KiB. */
 export const MAX_POSTER_ROUTE_POINTS = 1200;
 const DEFAULT_WIDTH = 1080;
-const DEFAULT_HEIGHT = 1620;
+const DEFAULT_HEIGHT = 1920;
 const POSTER_MARGIN = DEFAULT_WIDTH * 0.075;
 const POSTER_CONTENT_TOP = POSTER_MARGIN + 175;
 const POSTER_FOOTER_BASELINE = DEFAULT_HEIGHT - 48;
@@ -394,6 +399,7 @@ export function buildSharePosterModel(photos: readonly Photo[], input: SharePost
   const spec = normalizedSpec(input);
   const stops = photoTrail(photos);
   const points = planPosterRoutePoints(stops, spec.tripEdges, spec.includePreciseLocation);
+  const photoPointIndices = points.flatMap((point, index) => point.photoId ? [index] : []);
   const eligible = photos.filter(photo => Boolean(photo.thumbnail || photo.src));
   let covers: Photo[] = [];
   if (spec.includePhotos) {
@@ -411,7 +417,7 @@ export function buildSharePosterModel(photos: readonly Photo[], input: SharePost
   }
   const sortedYears = [...years].sort();
   const cityCounts = spec.includeRoute && spec.includeCityNames ? normalizeCitySummary(spec.citySummary) : [];
-  return { spec, photos, coverPhotos: covers, points, trailPhotos: stops.map(stop => stop.photo), cityCounts, dateLabel: dateRange(photos), photoCount: photos.length,
+  return { spec, photos, coverPhotos: covers, points, photoPointIndices, trailPhotos: stops.map(stop => stop.photo), cityCounts, dateLabel: dateRange(photos), photoCount: photos.length,
     monthCount: months.size, monthCounts, yearLabel: sortedYears.length === 1 ? String(sortedYears[0]) : sortedYears.length ? `${sortedYears[0]}—${sortedYears.at(-1)}` : '未记录年份' };
 }
 
@@ -552,6 +558,22 @@ export function activePosterPhotoIndex(model: SharePosterModel, progress = 1, ro
   return Math.min(model.trailPhotos.length - 1, Math.max(0, model.points[index]?.sourceIndex ?? 0));
 }
 
+function usesPosterTrailPhotos(model: SharePosterModel) {
+  return model.points.length > 0 && (model.spec.includeRoute || (model.spec.includePhotos && model.spec.photoDisplay === 'follow'));
+}
+
+/** Only the photo stops retained by the poster timeline need historical weather. */
+export function posterPlaybackPhotos(model: SharePosterModel): readonly Photo[] {
+  if (usesPosterTrailPhotos(model)) return model.photoPointIndices.map(index => model.trailPhotos[model.points[index].sourceIndex]);
+  return model.coverPhotos.length ? model.coverPhotos : model.photos;
+}
+
+export function posterFramePhoto(model: SharePosterModel, progress = 1, routePositionOverride?: number): Photo | undefined {
+  if (usesPosterTrailPhotos(model)) return model.trailPhotos[activePosterPhotoIndex(model, progress, routePositionOverride)];
+  const photos = posterPlaybackPhotos(model);
+  return photos[Math.round(clamp(progress, 0, 1) * (photos.length - 1))];
+}
+
 async function loadFollowPhoto(model: SharePosterModel, photo: Photo | undefined, preview: boolean, signal?: AbortSignal) {
   if (!photo || !(photo.thumbnail || photo.src)) return null;
   let cached = modelFollowImages.get(model);
@@ -568,10 +590,12 @@ async function loadFollowPhoto(model: SharePosterModel, photo: Photo | undefined
 
 async function loadFollowImages(model: SharePosterModel, progress: number | undefined, preview: boolean, followStrip: boolean,
   signal?: AbortSignal, routePositionOverride?: number) {
-  const active = activePosterPhotoIndex(model, progress ?? 1, routePositionOverride);
+  const photos = model.trailPhotos.length ? model.trailPhotos : model.coverPhotos;
+  const active = model.trailPhotos.length ? activePosterPhotoIndex(model, progress ?? 1, routePositionOverride)
+    : Math.round(clamp(progress ?? 1, 0, 1) * (photos.length - 1));
   if (active < 0) return { active: null as PosterImage, activeSlot: 0, strip: [] as PosterImage[] };
-  const indices = followStrip ? [active - 1, active, active + 1].filter(index => index >= 0 && index < model.trailPhotos.length) : [active];
-  const images = await mapConcurrent(indices, 2, index => loadFollowPhoto(model, model.trailPhotos[index], preview, signal));
+  const indices = followStrip ? [active - 1, active, active + 1].filter(index => index >= 0 && index < photos.length) : [active];
+  const images = await mapConcurrent(indices, 2, index => loadFollowPhoto(model, photos[index], preview, signal));
   const activeSlot = indices.indexOf(active);
   return { active: images[activeSlot] ?? null, activeSlot, strip: images };
 }
@@ -931,7 +955,7 @@ function drawPosterHeat(context: CanvasRenderingContext2D, projected: readonly {
 
 export type PosterMapRect = { x: number; y: number; width: number; height: number };
 
-/** Map rectangle in the fixed 1080 x 1620 poster design coordinate system. */
+/** Map rectangle in the 1080 × 1920 poster design coordinate system. */
 export function posterMapLayout(model: SharePosterModel): PosterMapRect | null {
   if (!model.spec.includeRoute) return null;
   const contentHeight = POSTER_CONTENT_BOTTOM - POSTER_CONTENT_TOP;
@@ -983,14 +1007,10 @@ export function recommendedPosterDuration(model: SharePosterModel, requestedSeco
 }
 
 function geometryPositionForTimeline(model: SharePosterModel, position: number) {
-  const timeline = posterTimelinePoints(model);
-  if (timeline.length < 2 || model.points.length < 2) return 0;
-  const index = Math.min(timeline.length - 1, Math.max(0, Math.floor(position))), part = clamp(position - index, 0, 1);
-  const fromSource = timeline[index].sourceIndex, toSource = timeline[Math.min(timeline.length - 1, index + 1)].sourceIndex;
-  const positions = model.points.flatMap((point, pointIndex) => point.photoId ? [pointIndex] : []);
+  const positions = model.photoPointIndices;
+  if (positions.length < 2) return 0;
+  const index = Math.min(positions.length - 1, Math.max(0, Math.floor(position))), part = clamp(position - index, 0, 1);
   const from = positions[index] ?? 0, to = positions[Math.min(positions.length - 1, index + 1)] ?? from;
-  // Source indices are retained for sampled albums; the geometry positions remain authoritative.
-  void fromSource; void toSource;
   return from + (to - from) * part;
 }
 
@@ -1070,9 +1090,11 @@ function nativeCaptureRequest(model: SharePosterModel, rect: PosterMapRect, prog
   maxPixelWidth?: number, camera?: PosterCamera, overscan = 1): PosterMapFrameRequest {
   const outputScale = model.spec.width * model.spec.pixelRatio / DEFAULT_WIDTH;
   const desiredPixelWidth = Math.max(1, Math.round(rect.width * overscan * outputScale));
-  const nativeWidthLimit = Math.min(1400, 1200 * rect.width / rect.height, Math.sqrt(1_800_000 * rect.width / rect.height));
+  const nativeWidthLimit = Math.min(1400, MAX_POSTER_MAP_CAPTURE_HEIGHT * rect.width / rect.height,
+    Math.sqrt(1_800_000 * rect.width / rect.height));
   const pixelWidth = Math.max(1, Math.floor(Math.min(desiredPixelWidth, maxPixelWidth ?? nativeWidthLimit, nativeWidthLimit)));
-  const pixelHeight = Math.max(1, Math.round(pixelWidth * rect.height / rect.width));
+  const pixelHeight = Math.max(1, Math.min(MAX_POSTER_MAP_CAPTURE_HEIGHT, Math.floor(1_800_000 / pixelWidth),
+    Math.round(pixelWidth * rect.height / rect.width)));
   return {
     camera: camera ?? sharePosterCamera(model, rect, progress),
     width: rect.width * overscan,
@@ -1090,8 +1112,9 @@ function drawNativeRoute(context: CanvasRenderingContext2D, model: SharePosterMo
   const { x, y, width, height } = rect, colors = palette(model.spec.template), points = model.points;
   context.save(); context.beginPath(); context.rect(x, y, width, height); context.clip();
   const { points: projected, logoHeight, approval } = drawNativeCamera(context, frame, rect, blend);
-  const protectedTop = y + height - clamp(logoHeight, 0, height * 0.25);
-  if (!points.length) { context.restore(); return approval; }
+  const protectedBottom = clamp(logoHeight, 0, height * 0.25);
+  const protectedTop = y + height - protectedBottom;
+  if (!points.length) { context.restore(); return { approval, protectedBottom }; }
   const amount = clamp(progress ?? 1, 0, 1), routePosition = routePositionOverride ?? posterRoutePosition(points, amount);
   const routeIndex = Math.min(points.length - 1, Math.floor(routePosition)), routePart = routePosition - routeIndex;
   const visiblePoints = points.slice(0, routeIndex + 1);
@@ -1118,7 +1141,7 @@ function drawNativeRoute(context: CanvasRenderingContext2D, model: SharePosterMo
   drawPosterPhotoBubble(context, model, overlayProjected.at(-1), bubbleImage, rect, protectedTop);
   context.restore();
   context.restore();
-  return approval;
+  return { approval, protectedBottom };
 }
 
 function drawMapCredits(context: CanvasRenderingContext2D, model: SharePosterModel, rect: PosterMapRect, approval: string | undefined) {
@@ -1258,8 +1281,11 @@ export async function renderSharePoster(canvas: HTMLCanvasElement, model: ShareP
   const context = canvas.getContext('2d', { alpha: false });
   if (!context) throw new Error('Canvas 2D is unavailable');
   const mapRect = posterMapLayout(model);
-  const followStrip = model.spec.includePhotos && model.spec.photoDisplay === 'follow' && options.progress !== undefined && model.trailPhotos.length > 0;
+  const followStrip = model.spec.includePhotos && model.spec.photoDisplay === 'follow' && options.progress !== undefined
+    && (model.trailPhotos.length > 0 || model.coverPhotos.length > 0);
   const timelineRoutePosition = options.timelineFrame ? geometryPositionForTimeline(model, options.timelineFrame.routePosition) : undefined;
+  const readoutPhoto = options.readouts ? posterFramePhoto(model, options.progress, timelineRoutePosition) : undefined;
+  const readoutFrame = readoutPhoto ? options.readouts?.forPhoto(readoutPhoto) : undefined;
   const usesNativeMap = Boolean(mapRect && model.points.length && (options.nativeFrame || options.captureMap));
   let ownedFrame: PosterMapFrame | undefined;
   const capturedFrame = mapRect && model.points.length
@@ -1275,6 +1301,7 @@ export async function renderSharePoster(canvas: HTMLCanvasElement, model: ShareP
       usesNativeMap ? Promise.resolve(null) : posterGeography(model, options),
       usesNativeMap ? Promise.resolve(null) : posterWaterGeography(model, options),
       usesNativeMap ? Promise.resolve([] as readonly PosterCity[]) : posterCities(model),
+      options.readouts && loadShareReadoutFont(options.readouts.language),
     ]), options.signal); aborted(options.signal);
     context.setTransform(pixelRatio * outputWidth / width, 0, 0, pixelRatio * outputHeight / height, 0, 0);
     const colors = palette(model.spec.template), margin = POSTER_MARGIN;
@@ -1290,18 +1317,23 @@ export async function renderSharePoster(canvas: HTMLCanvasElement, model: ShareP
     const hasPhotos = model.spec.includePhotos && stripImages.some(Boolean);
     const isRecap = model.spec.type === 'city' || model.spec.type === 'year';
     let cursor = POSTER_CONTENT_TOP;
+    let protectedBottom = 0;
     if (mapRect) {
-      const approval = capturedFrame ? drawNativeRoute(context, model, mapRect, options.progress, capturedFrame, follow.active,
+      const nativeMap = capturedFrame ? drawNativeRoute(context, model, mapRect, options.progress, capturedFrame, follow.active,
         timelineRoutePosition, options.nativeFrameBlend) : undefined;
       if (!capturedFrame) drawRoute(context, model, mapRect.x, mapRect.y, mapRect.width, mapRect.height, options.progress, geography, water, cities,
         follow.active, options.timelineFrame?.camera, timelineRoutePosition);
-      drawMapCredits(context, model, mapRect, approval);
+      protectedBottom = nativeMap?.protectedBottom ?? 54;
+      drawMapCredits(context, model, mapRect, nativeMap?.approval);
       cursor = mapRect.y + mapRect.height + MAP_CREDIT_GAP;
     }
     if (isRecap) { drawRecapBand(context, model, margin, cursor, width - margin * 2, RECAP_HEIGHT); cursor += RECAP_HEIGHT + RECAP_GAP; }
     if (hasPhotos && cursor < POSTER_CONTENT_BOTTOM) drawPhotoArea(context, model, stripImages, margin, cursor, width - margin * 2, POSTER_CONTENT_BOTTOM - cursor,
       model.spec.photoDisplay === 'follow' ? (follow.activeSlot + 0.1) / Math.max(1, stripImages.length) : undefined);
     else if (!mapRect && !isRecap) drawSummaryPanel(context, model, margin, cursor, width - margin * 2, POSTER_CONTENT_BOTTOM - cursor);
+    if (readoutFrame && options.readouts) drawShareReadouts(context,
+      mapRect ?? { x: margin, y: cursor, width: width - margin * 2, height: POSTER_CONTENT_BOTTOM - cursor }, protectedBottom,
+      readoutFrame, options.readouts, usesNativeMap ? options.readouts.nativeMapDark : model.spec.template === 'night');
     context.fillStyle = colors.quiet; context.font = '500 22px system-ui, sans-serif'; context.fillText(model.yearLabel, margin, POSTER_FOOTER_BASELINE);
     const keywords = model.spec.keywords.length ? model.spec.keywords.map(word => `#${word}`).join('  ') : model.cityCounts.length ? model.cityCounts.slice(0, 3).map(city => city.label).join(' · ') : `${model.yearLabel} · ${model.monthCount} 个拍摄月`;
     context.textAlign = 'right'; context.fillText(ellipsize(context, keywords, width * 0.48), width - margin, POSTER_FOOTER_BASELINE); context.textAlign = 'left';

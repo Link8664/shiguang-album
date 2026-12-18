@@ -100,7 +100,7 @@ final class PosterMapCapture {
             double scale = json.optDouble("pixelsPerDegree", Double.NaN);
             JSONArray source = json.optJSONArray("points");
             if (id <= 0 || generation <= 0 || width <= 0 || width > 1440 || height <= 0
-                    || height > 1200 || (long) width * height > 1_800_000L
+                    || height > 1440 || (long) width * height > 1_800_000L
                     || !Double.isFinite(latitude) || latitude < -85.05112878 || latitude > 85.05112878
                     || !Double.isFinite(longitude) || longitude < -180 || longitude >= 180
                     || !Double.isFinite(scale) || scale <= 0 || source == null || source.length() > 1200) {

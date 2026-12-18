@@ -48,7 +48,7 @@ import RoadNetworkDialog from './RoadNetworkDialog';
 import TripConnections from './TripConnections';
 import { readPlaybackRouteMode, usePlaybackRoutes, type PlaybackRouteMode } from './usePlaybackRoutes';
 import { ROAD_MOVE_LIMITS, readRoadMoveLimit, roadMotionDuration } from './routeMotion';
-import { contextDay, photoCelebrations, celebrationLabel, trailCelebrations, weatherStatusLabel } from './weatherDisplay';
+import { contextDay, photoCelebrations, celebrationLabel, mapCelebrationLabel, trailCelebrations, weatherStatusLabel } from './weatherDisplay';
 import { calendarText, FESTIVAL_SELECTION_KEY, readFestivalSelection } from './photoContext';
 import { usePhotoWeather } from './usePhotoWeather';
 import { useBirthdayDates } from './useBirthdayDates';
@@ -1051,12 +1051,21 @@ function App() {
     ? trailCelebrations(tripStops, festivalFilter, birthdays) : [], [tripStops, showFestivals, festivalFilter, birthdayEnabled, birthdays]);
   const localizedCelebrations = (photo: Photo) => photoCelebrations(photo, festivalFilter, birthdays)
     .map(item => mapCelebrationLanguage(item, mapText.language));
-  const mapCelebration = mapContextPhoto ? celebrationLabel(localizedCelebrations(mapContextPhoto)
-    .filter(item => !item.id.startsWith('holiday-break:'))) : undefined;
+  const mapCelebration = mapContextPhoto
+    ? mapCelebrationLabel(photoCelebrations(mapContextPhoto, festivalFilter, birthdays), mapText.language) : undefined;
   const mapWeather = mapWeatherVisible ? photoWeather.stateFor(mapContextPhoto).display : undefined;
   const mapDate = mapText.dateSource === 'today' || !mapContextPhoto ? today : contextDay(mapContextPhoto)?.date;
   const mapCalendar = useMemo(() => mapText.dateEnabled && mapDate ? calendarText(mapDate) : undefined, [mapDate, mapText.dateEnabled]);
   const mapReadouts = mapTextReadouts(mapText, { date: mapCalendar, holiday: mapCelebration, weather: mapWeather });
+  const nativeMapDark = root.dataset.colorScheme === 'dark';
+  const shareReadoutSettings = useMemo(() => ({
+    preferences: mapText,
+    layers: { weather: weatherEnabled && mapWeatherVisible, holiday: showFestivals, date: mapText.dateEnabled },
+    weatherAvailable: weatherEnabled,
+    weatherOpacity: mapWeatherOpacity / 100,
+    festivalSelection: festivalSelection ?? true,
+    nativeMapDark,
+  }), [mapText, weatherEnabled, mapWeatherVisible, showFestivals, mapWeatherOpacity, festivalSelection, nativeMapDark]);
   const displayDay = displayStop ? contextDay(displayStop.photo)?.date : undefined;
   const localDay = displayDay && displayDay !== displayStop?.photo.takenAt.slice(0, 10) ? displayDay : undefined;
   const displayCelebration = displayStop ? celebrationLabel(localizedCelebrations(displayStop.photo)) : undefined;
@@ -1695,7 +1704,7 @@ function App() {
       }}/>}
     {discoveryPage}
     {shareSource && <ShareComposer source={shareSource} path={path} onlineMap={online}
-      bubbleStyle={bubbleStyle} onClose={closeShare}/>}
+      bubbleStyle={bubbleStyle} readoutSettings={shareReadoutSettings} onClose={closeShare}/>}
     {chooser}
     {settings}
     {festivalDialog}

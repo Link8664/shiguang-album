@@ -2,6 +2,7 @@ import type { Photo } from '../../src/data.ts';
 import { festivalSelected, festivalsForDate, photoDay, weatherTarget, type Celebration, type FestivalFilter, type WeatherTarget } from './photoContext.ts';
 import type { TrailMilestone, TrailWeather, TrailWeatherKind } from './TrailMapContext.ts';
 import type { TrailStop } from './trail.ts';
+import { mapCelebrationLanguage, type MapTextLanguage } from './mapText.ts';
 
 export type WeatherDay = {
   code: number | null;
@@ -67,6 +68,11 @@ export function celebrationLabel(celebrations: readonly Celebration[]) {
   if (!celebrations.length) return undefined;
   const label = celebrations.slice(0, 3).map(item => item.label).join(' · ');
   return label + (celebrations.length > 3 ? ` +${celebrations.length - 3}` : '');
+}
+
+export function mapCelebrationLabel(celebrations: readonly Celebration[], language: MapTextLanguage) {
+  return celebrationLabel(celebrations.filter(item => !item.id.startsWith('holiday-break:'))
+    .map(item => mapCelebrationLanguage(item, language)));
 }
 
 /** A timeline milestone points to the first photo of its calendar day. */

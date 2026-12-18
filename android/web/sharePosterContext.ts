@@ -1,0 +1,45 @@
+import type { Photo } from '../../src/data.ts';
+import { mapTextReadouts, type MapTextLayer, type MapTextPreferences } from './mapText.ts';
+import { calendarText, type FestivalFilter } from './photoContext.ts';
+import { contextDay, mapCelebrationLabel, photoCelebrations, type BirthdayDates } from './weatherDisplay.ts';
+import type { TrailWeather } from './TrailMapContext.ts';
+
+export type ShareReadoutLayers = Record<MapTextLayer, boolean>;
+
+export type ShareReadoutSettings = {
+  preferences: MapTextPreferences;
+  layers: ShareReadoutLayers;
+  weatherAvailable: boolean;
+  weatherOpacity: number;
+  festivalSelection: FestivalFilter;
+  nativeMapDark: boolean;
+};
+
+const noBirthdays: BirthdayDates = new Map();
+
+export function prepareShareReadouts(settings: ShareReadoutSettings, layers: ShareReadoutLayers,
+  cachedWeather?: ReadonlyMap<string, TrailWeather>) {
+  const preferences = { ...settings.preferences, dateEnabled: layers.date };
+  const readouts = new Map<string, { text: ReturnType<typeof mapTextReadouts>; weatherKind?: TrailWeather['kind'] }>();
+  const calendars = new Map<string, ReturnType<typeof calendarText>>();
+  return {
+    language: preferences.language,
+    weatherOpacity: settings.weatherOpacity,
+    nativeMapDark: settings.nativeMapDark,
+    forPhoto(photo: Photo) {
+      const cached = readouts.get(photo.id);
+      if (cached) return cached;
+      const weather = layers.weather ? cachedWeather?.get(photo.id) : undefined;
+      const day = layers.date ? contextDay(photo)?.date : undefined;
+      if (day && !calendars.has(day)) calendars.set(day, calendarText(day));
+      const holiday = layers.holiday
+        ? mapCelebrationLabel(photoCelebrations(photo, settings.festivalSelection, noBirthdays), preferences.language) : undefined;
+      const frame = { text: mapTextReadouts(preferences, { date: day ? calendars.get(day) : undefined, holiday, weather }),
+        weatherKind: weather?.kind };
+      readouts.set(photo.id, frame);
+      return frame;
+    },
+  };
+}
+
+export type SharePosterReadouts = ReturnType<typeof prepareShareReadouts>;

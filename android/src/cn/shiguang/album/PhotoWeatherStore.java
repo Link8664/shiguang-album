@@ -222,7 +222,7 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
         return result;
     }
 
-    JSONArray request(List<Request> requests, boolean urgent) {
+    JSONArray request(List<Request> requests, boolean urgent, boolean cacheOnly) {
         JSONArray result = new JSONArray();
         if (requests == null) return result;
         long minimumDelay = Long.MAX_VALUE;
@@ -238,7 +238,7 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
                 boolean missingRepresentative = "ready".equals(state) && provisional
                         && !queueContainsLocked(request.key());
                 boolean permanentlyUnavailable = item.optLong("retryAt", 0L) == Long.MAX_VALUE;
-                if (enabled() && (!"ready".equals(state) || stale || missingRepresentative)
+                if (!cacheOnly && enabled() && (!"ready".equals(state) || stale || missingRepresentative)
                         && !permanentlyUnavailable) {
                     enqueueLocked(request, urgent);
                     long retryAt = item.optLong("retryAt", 0L);
