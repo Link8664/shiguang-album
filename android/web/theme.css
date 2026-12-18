@@ -33,6 +33,7 @@
   --map-attribution: #fffaf1d9;
   --map-attribution-text: #4b5c55;
   --map-water: #cbdeda;
+  --map-river: #7da4b2;
   --map-land: #eee9da;
   --map-border: #b6c1b6;
   --map-selection: #285d4f;
@@ -74,6 +75,7 @@
   --map-attribution: #17231eeb;
   --map-attribution-text: #c2ccc6;
   --map-water: #182b2d;
+  --map-river: #46798b;
   --map-land: #27322b;
   --map-border: #4a594f;
   --map-selection: #a9d8bd;

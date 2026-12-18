@@ -2,11 +2,13 @@
 <resources>
     <string name="widget_name">拾光足迹</string>
     <string name="widget_description">可按时间、相册、城市与视角筛选的照片热力与足迹</string>
-    <string name="widget_map_description">照片位置分布图，点按打开拾光</string>
+    <string name="widget_map_description">照片位置分布图，点按打开地图小窗</string>
+    <string name="widget_play">播放</string>
+    <string name="widget_play_description">在地图小窗播放足迹</string>
     <string name="widget_refresh">刷新组件</string>
     <string name="widget_settings">组件设置</string>
     <string name="widget_config_title">拾光足迹组件</string>
-    <string name="widget_privacy_tip">仅在本机使用已获授权且已缓存的位置，并按约 500 米范围模糊显示；不显示照片，也不会联网读取地图。</string>
+    <string name="widget_privacy_tip">桌面地图使用本机缓存的位置，按约 500 米范围模糊显示。点按地图后可在拾光小窗拖动地图和播放足迹。</string>
     <string name="widget_album_label">相册来源</string>
     <string name="widget_period_label">时间范围</string>
     <string name="widget_period_month">本月</string>

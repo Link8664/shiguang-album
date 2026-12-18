@@ -22,6 +22,7 @@
 .map-text-overlays:lang(zh-Hant) { --map-serif: "Shiguang Festival Serif Hant", "Noto Serif CJK TC", serif; }
 .album-map-view .map-region .map-text-overlays { top: 62px; }
 .album-map-view .map-region.has-anniversary .map-text-overlays { top: 108px; }
+.album-map-view.widget-map-window .map-region .map-text-overlays { inset: 12px 12px 47px; }
 :root[data-color-scheme='dark'] .map-text-overlays {
   --text-ink: #eef8f8; --text-shadow: rgb(8 25 34 / 84%);
   --text-glass-start: rgb(58 83 99 / 88%); --text-glass-end: rgb(23 44 56 / 75%);

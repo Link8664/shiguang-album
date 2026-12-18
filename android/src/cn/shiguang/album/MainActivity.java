@@ -15,6 +15,7 @@ import android.database.ContentObserver;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
 import android.location.Location;
 import android.net.Uri;
 import android.os.Build;
@@ -51,7 +52,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 import android.util.Base64;
 
-public final class MainActivity extends Activity {
+public class MainActivity extends Activity {
     private static final String LOCAL = "https://appassets.androidplatform.net";
     private static final int REQUEST_PHOTOS = 41;
     private static final int REQUEST_TRAIL_AVATAR = 42;
@@ -116,6 +117,8 @@ public final class MainActivity extends Activity {
     private long replaySequence;
     private boolean activityResumed;
     private int pendingWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID;
+    private int openedWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID;
+    private Boolean pendingWidgetPlayback;
     private AppOpsManager widgetAppOps;
     private final AppOpsManager.OnOpChangedListener widgetPermissionListener = (op, packageName) -> {
         if (getPackageName().equals(packageName)) {
@@ -175,6 +178,13 @@ public final class MainActivity extends Activity {
     @Override protected void onCreate(Bundle savedState) {
         super.onCreate(savedState);
         rememberWidgetOpen(getIntent());
+        if (widgetMapWindow() && openedWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID && savedState != null) {
+            int widgetId = savedState.getInt("openedWidgetId", AppWidgetManager.INVALID_APPWIDGET_ID);
+            if (PhotoWidgetProvider.ownsWidget(this, widgetId)) {
+                openedWidgetId = pendingWidgetId = widgetId;
+                pendingWidgetPlayback = savedState.getBoolean("pendingWidgetPlayback");
+            }
+        }
         choosingAvatar = savedState != null && savedState.getBoolean("choosingTrailAvatar");
         choosingPrivacyCover = savedState != null && savedState.getBoolean("choosingPrivacyCover");
         trailAvatar = new TrailAvatar(getApplicationContext());
@@ -250,7 +260,7 @@ public final class MainActivity extends Activity {
                 () -> activityResumed && hasWindowFocus() && browser.isShown()
                         && (LOCAL + "/").equals(browser.getUrl()),
                 this::replayStatus);
-        if (Build.VERSION.SDK_INT >= 30) {
+        if (Build.VERSION.SDK_INT >= 30 && !widgetMapWindow()) {
             getWindow().setDecorFitsSystemWindows(false);
             content.setOnApplyWindowInsetsListener((v, insets) -> {
                 android.graphics.Insets bars = insets.getInsets(
@@ -271,6 +281,7 @@ public final class MainActivity extends Activity {
         settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
         browser.addJavascriptInterface(posterExport, PosterExportBridge.JS_NAME);
         browser.addJavascriptInterface(new ReplayControls(), "AlbumReplay");
+        if (widgetMapWindow()) browser.addJavascriptInterface(new WidgetWindowControls(), "AlbumWidgetWindow");
         browser.setWebViewClient(new LocalClient());
         if (Build.VERSION.SDK_INT >= 33) {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
@@ -278,6 +289,8 @@ public final class MainActivity extends Activity {
         }
         browser.loadUrl(LOCAL + "/");
     }
+
+    protected boolean widgetMapWindow() { return false; }
 
     @Override public void onConfigurationChanged(Configuration configuration) {
         super.onConfigurationChanged(configuration);
@@ -291,14 +304,20 @@ public final class MainActivity extends Activity {
     private void applySystemTheme(Configuration configuration) {
         darkMode = isDark(configuration);
         int background = darkMode ? 0xff131818 : 0xfff7f7f2;
-        content.setBackgroundColor(background);
+        if (widgetMapWindow()) {
+            GradientDrawable corners = new GradientDrawable();
+            corners.setColor(background);
+            corners.setCornerRadius(23 * getResources().getDisplayMetrics().density);
+            content.setBackground(corners);
+            content.setClipToOutline(true);
+        } else content.setBackgroundColor(background);
         browser.setBackgroundColor(background);
-        if (Build.VERSION.SDK_INT >= 30) {
+        if (!widgetMapWindow() && Build.VERSION.SDK_INT >= 30) {
             android.view.WindowInsetsController bars = getWindow().getInsetsController();
             int light = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
                     | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
             if (bars != null) bars.setSystemBarsAppearance(darkMode ? 0 : light, light);
-        } else {
+        } else if (!widgetMapWindow()) {
             getWindow().setStatusBarColor(background);
             getWindow().setNavigationBarColor(background);
             View decor = getWindow().getDecorView();
@@ -689,6 +708,12 @@ public final class MainActivity extends Activity {
         state.putBoolean("choosingPrivacyCover", choosingPrivacyCover);
         state.putBoolean("requestingDeviceLocation", requestingDeviceLocation);
         state.putBoolean("choosingRoadFiles", choosingRoadFiles);
+        if (widgetMapWindow()) {
+            synchronized (this) {
+                state.putInt("openedWidgetId", openedWidgetId);
+                state.putBoolean("pendingWidgetPlayback", Boolean.TRUE.equals(pendingWidgetPlayback));
+            }
+        }
         photoTrash.save(state);
         super.onSaveInstanceState(state);
     }
@@ -784,6 +809,11 @@ public final class MainActivity extends Activity {
         posterExport.setTrusted(true);
         Session fresh = new Session();
         session = fresh;
+        if (widgetMapWindow() && pendingWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID
+                && openedWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
+            pendingWidgetId = openedWidgetId;
+            pendingWidgetPlayback = Boolean.FALSE;
+        }
         photoAddressLookup.cancel();
         if (roadNetwork != null) roadNetwork.resetRoutes();
         if ((old.permissions & 4) != 0 && (fresh.permissions & 4) == 0) {
@@ -808,7 +838,12 @@ public final class MainActivity extends Activity {
         if (intent == null) return;
         int widgetId = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID);
         if (!PhotoWidgetProvider.ownsWidget(this, widgetId)) return;
-        synchronized (this) { pendingWidgetId = widgetId; }
+        synchronized (this) {
+            openedWidgetId = pendingWidgetId = widgetId;
+            String action = intent.getAction();
+            pendingWidgetPlayback = PhotoWidgetProvider.ACTION_OPEN_WIDGET_MAP.equals(action) ? Boolean.FALSE
+                    : PhotoWidgetProvider.ACTION_PLAY_WIDGET_MAP.equals(action) ? Boolean.TRUE : null;
+        }
         intent.removeExtra(PhotoWidgetProvider.EXTRA_PERIOD);
         intent.removeExtra(PhotoWidgetProvider.EXTRA_WIDGET_MODE);
         intent.removeExtra(PhotoWidgetProvider.EXTRA_ALBUM_ID);
@@ -904,6 +939,7 @@ public final class MainActivity extends Activity {
         posterExport.close();
         browser.removeJavascriptInterface(PosterExportBridge.JS_NAME);
         browser.removeJavascriptInterface("AlbumReplay");
+        if (widgetMapWindow()) browser.removeJavascriptInterface("AlbumWidgetWindow");
         browser.destroy();
         super.onDestroy();
     }
@@ -1028,6 +1064,7 @@ public final class MainActivity extends Activity {
                     if (!url.equals(LOCAL + "/")) return failure(403);
                     String html = new String(asset("index.html"), StandardCharsets.UTF_8);
                     return response("text/html", bytes(html.replace("__DEVICE_PATH__", active.path)
+                            .replace("__WIDGET_MAP_WINDOW__", widgetMapWindow() ? "1" : "0")
                             .replace("__COLOR_SCHEME__", systemTheme())), MAIN_CSP);
                 }
                 if (url.startsWith(LOCAL + active.path)) {
@@ -1072,16 +1109,34 @@ public final class MainActivity extends Activity {
         } catch (Exception ignored) { }
     }
 
-    public final class ReplayControls {
-        private boolean valid(String path) {
-            Session current = session;
-            return current != null && current.path.equals(path) && !cacheResetting
-                    && current.permissions == permissionState() && (LOCAL + "/").equals(browser.getUrl());
+    private boolean trustedSession(String path) {
+        Session current = session;
+        return current != null && current.path.equals(path) && !cacheResetting
+                && current.permissions == permissionState() && (LOCAL + "/").equals(browser.getUrl());
+    }
+
+    public final class WidgetWindowControls {
+        @android.webkit.JavascriptInterface public void close(String path) {
+            runOnUiThread(() -> { if (trustedSession(path)) finish(); });
         }
 
+        @android.webkit.JavascriptInterface public void openFull(String path) {
+            runOnUiThread(() -> {
+                if (!trustedSession(path)) return;
+                Intent intent = new Intent(MainActivity.this, MainActivity.class)
+                        .setAction(PhotoWidgetProvider.ACTION_OPEN_WIDGET_MAP)
+                        .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, openedWidgetId)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                startActivity(intent);
+                finish();
+            });
+        }
+    }
+
+    public final class ReplayControls {
         @android.webkit.JavascriptInterface public void update(String path, long id, long sequence, String state) {
             runOnUiThread(() -> {
-                if (!valid(path) || sequence <= replaySequence) return;
+                if (!trustedSession(path) || sequence <= replaySequence) return;
                 replaySequence = sequence;
                 replayRecorder.update(id, state);
             });
@@ -1089,7 +1144,7 @@ public final class MainActivity extends Activity {
 
         @android.webkit.JavascriptInterface public void exportMovie(String path, long id, String action) {
             runOnUiThread(() -> {
-                File movie = valid(path) && activityResumed && hasWindowFocus() ? replayRecorder.movie(id) : null;
+                File movie = trustedSession(path) && activityResumed && hasWindowFocus() ? replayRecorder.movie(id) : null;
                 if (movie == null) nativeEvent("album-export-result", PosterExportBridge.result("replay-" + id,
                         action, "error", "回放视频已失效，请重新播放", null));
                 else posterExport.exportReplay(id, movie, action);
@@ -1433,7 +1488,9 @@ public final class MainActivity extends Activity {
                 if (active != session || cacheResetting || active.permissions != permissionState() || active.permissions == 0) return failure(403);
                 if (pendingWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) return json("null");
                 JSONObject request = PhotoWidgetProvider.loadConfigPayload(this, pendingWidgetId);
+                if (request != null && pendingWidgetPlayback != null) request.put("autoplay", pendingWidgetPlayback);
                 pendingWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID;
+                pendingWidgetPlayback = null;
                 return json(request == null ? "null" : request.toString());
             }
         }

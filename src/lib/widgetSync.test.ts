@@ -131,3 +131,16 @@ test('小组件保留原生报告的失效地区，未配置地区仍然合法',
     period: 'all', placeId: 'city:valid', bounds: { south: 30, west: 120, north: 31, east: 121 },
   })?.invalidPlace, undefined);
 });
+
+test('小组件可单独传递小窗视角和播放操作，地区筛选仍使用所选区域', () => {
+  const bounds = { south: 30, west: 120, north: 32, east: 122 };
+  const viewBounds = { south: 18, west: 73, north: 54, east: 135 };
+  const input = { period: 'all', mode: 'both', placeId: 'city:shanghai', bounds, viewBounds };
+  const request = parseWidgetOpenRequest({ ...input, autoplay: false });
+  assert.deepEqual(request?.bounds, bounds);
+  assert.deepEqual(request?.viewBounds, viewBounds);
+  assert.equal(request?.autoplay, false);
+  assert.equal(parseWidgetOpenRequest({ ...input, mode: 'heat', autoplay: true })?.autoplay, true);
+  assert.equal(parseWidgetOpenRequest({ ...input, viewBounds: { ...viewBounds, east: 190 } })?.viewBounds, undefined);
+  assert.equal(parseWidgetOpenRequest({ ...input, bounds: undefined })?.invalidPlace, true);
+});

@@ -16,13 +16,17 @@ import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.DashPathEffect;
+import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.Rect;
+import android.graphics.Shader;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.view.View;
 import android.widget.RemoteViews;
 
 import org.json.JSONArray;
@@ -66,6 +70,8 @@ public final class PhotoWidgetProvider extends AppWidgetProvider {
     public static final String VIEWPORT_AREA = "area";
     public static final String VIEWPORT_CHINA = "china";
     public static final String VIEWPORT_WORLD = "world";
+    static final String ACTION_OPEN_WIDGET_MAP = "cn.shiguang.album.action.OPEN_WIDGET_MAP";
+    static final String ACTION_PLAY_WIDGET_MAP = "cn.shiguang.album.action.PLAY_WIDGET_MAP";
 
     private static final String ACTION_REFRESH = "cn.shiguang.album.action.REFRESH_WIDGET";
     private static final String PREFS = "photo_widget_settings";
@@ -85,6 +91,7 @@ public final class PhotoWidgetProvider extends AppWidgetProvider {
     private static final List<PendingResult> QUEUED_RESULTS = new ArrayList<PendingResult>();
     private static boolean workerQueued;
     private static volatile List<GeoRing> countryRings;
+    private static volatile List<GeoRing> waterRings;
     private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor(
             new ThreadFactory() {
                 @Override public Thread newThread(Runnable runnable) {
@@ -477,48 +484,25 @@ public final class PhotoWidgetProvider extends AppWidgetProvider {
     private static RemoteViews buildViews(Context context, AppWidgetManager manager, int id,
             DeviceLibrary library, Map<String, DeviceLibrary.WidgetSnapshot> snapshots) {
         WidgetConfig config = loadConfig(context, id);
+        WidgetSize size = widgetSize(context, manager.getAppWidgetOptions(id));
         int mapId = resource(context, "id", "widget_map");
-        int titleId = resource(context, "id", "widget_title");
         int subtitleId = resource(context, "id", "widget_subtitle");
-        int settingsId = resource(context, "id", "widget_settings");
-        int refreshId = resource(context, "id", "widget_refresh");
-        RemoteViews views = new RemoteViews(context.getPackageName(),
-                resource(context, "layout", "photo_widget"));
-        views.setTextViewText(titleId,
-                widgetTitle(config, hasFullPhotoLocationPermissions(context)));
-        views.setOnClickPendingIntent(mapId, openAppIntent(context, id));
-        views.setOnClickPendingIntent(titleId, openAppIntent(context, id));
-        views.setOnClickPendingIntent(settingsId, settingsIntent(context, id));
-        views.setOnClickPendingIntent(refreshId, refreshIntent(context, id));
+        int playId = resource(context, "id", "widget_play");
 
-        int width = 420;
-        int height = 210;
-        Bundle options = manager.getAppWidgetOptions(id);
-        if (options != null) {
-            width = clamp(options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, width) * 2,
-                    260, 600);
-            height = clamp(options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, height) * 2,
-                    160, 300);
-        }
-        if (!hasRequiredPermissions(context)) {
-            views.setImageViewBitmap(mapId, renderPlaceholder(context, width, height));
-            views.setTextViewText(subtitleId, "打开拾光并允许照片位置权限");
-            return views;
-        }
-
-        if (library == null) return permissionViews(context, id);
+        if (library == null || !hasRequiredPermissions(context)) return permissionViews(context, id);
+        RemoteViews views = widgetViews(context, id, config, size);
         try {
             PlaceOption selectedPlace = selectedPlaceOption(context, config);
             if (selectedPlace == null) {
-                views.setTextViewText(titleId, widgetTitle(config, false));
-                views.setImageViewBitmap(mapId, renderPlaceholder(context, width, height));
+                views.setTextViewText(resource(context, "id", "widget_title"), widgetTitle(config, false));
+                views.setImageViewBitmap(mapId, renderPlaceholder(context, size.width, size.height));
                 views.setTextViewText(subtitleId, "已选地点不可用 · 请重新设置");
                 return views;
             }
             WidgetConfig effectiveConfig = new WidgetConfig(config.period, config.albumId,
                     config.albumName, selectedPlace.id, selectedPlace.shortName,
                     selectedPlace.bounds, config.viewportMode, config.zoomScale, config.mode);
-            views.setTextViewText(titleId, widgetTitle(effectiveConfig,
+            views.setTextViewText(resource(context, "id", "widget_title"), widgetTitle(effectiveConfig,
                     hasFullPhotoLocationPermissions(context)));
             String boundsKey = selectedPlace.bounds == null ? "" : encodeBounds(selectedPlace.bounds);
             String key = config.albumId + "|" + config.period + "|" + boundsKey;
@@ -537,22 +521,23 @@ public final class PhotoWidgetProvider extends AppWidgetProvider {
                             ? snapshot.routePoints.isEmpty() && snapshot.heatPoints.isEmpty()
                             : snapshot.heatPoints.isEmpty();
             if (empty) {
-                views.setImageViewBitmap(mapId, renderPlaceholder(context, width, height));
+                views.setImageViewBitmap(mapId, renderPlaceholder(context, size.width, size.height));
                 views.setTextViewText(subtitleId,
                         snapshot.photoCount == 0 ? "当前筛选范围还没有照片" : "暂无已缓存的位置 · 打开拾光生成");
             } else {
                 views.setImageViewBitmap(mapId,
-                        renderMap(context, width, height, snapshot, effectiveConfig));
-                views.setTextViewText(subtitleId,
-                        String.format(Locale.CHINA, "%d 张含位置 · %d 张照片",
-                                snapshot.locatedCount, snapshot.photoCount));
+                        renderMap(context, size, snapshot, effectiveConfig));
+                views.setTextViewText(subtitleId, snapshot.locatedCount == snapshot.photoCount
+                        ? String.format(Locale.CHINA, "%,d 张照片", snapshot.photoCount)
+                        : String.format(Locale.CHINA, "%,d / %,d 张有位置", snapshot.locatedCount, snapshot.photoCount));
+                if (!snapshot.routePoints.isEmpty()) views.setViewVisibility(playId, View.VISIBLE);
             }
         } catch (IllegalArgumentException unavailableSelection) {
-            views.setTextViewText(titleId, widgetTitle(config, false));
-            views.setImageViewBitmap(mapId, renderPlaceholder(context, width, height));
+            views.setTextViewText(resource(context, "id", "widget_title"), widgetTitle(config, false));
+            views.setImageViewBitmap(mapId, renderPlaceholder(context, size.width, size.height));
             views.setTextViewText(subtitleId, "已选相册不可用 · 请重新设置");
         } catch (Exception unavailable) {
-            views.setImageViewBitmap(mapId, renderPlaceholder(context, width, height));
+            views.setImageViewBitmap(mapId, renderPlaceholder(context, size.width, size.height));
             views.setTextViewText(subtitleId, "打开拾光以更新足迹");
         }
         return views;
@@ -560,21 +545,62 @@ public final class PhotoWidgetProvider extends AppWidgetProvider {
 
     private static RemoteViews permissionViews(Context context, int id) {
         WidgetConfig config = loadConfig(context, id);
-        int mapId = resource(context, "id", "widget_map");
-        int titleId = resource(context, "id", "widget_title");
-        int subtitleId = resource(context, "id", "widget_subtitle");
+        WidgetSize size = widgetSize(context, AppWidgetManager.getInstance(context).getAppWidgetOptions(id));
+        RemoteViews views = widgetViews(context, id, config, size);
+        views.setTextViewText(resource(context, "id", "widget_title"), widgetTitle(config, false));
+        views.setImageViewBitmap(resource(context, "id", "widget_map"), renderPlaceholder(context, size.width, size.height));
+        views.setTextViewText(resource(context, "id", "widget_subtitle"), "打开拾光并允许照片位置权限");
+        return views;
+    }
+
+    private static RemoteViews widgetViews(Context context, int id, WidgetConfig config, WidgetSize size) {
         RemoteViews views = new RemoteViews(context.getPackageName(),
                 resource(context, "layout", "photo_widget"));
-        views.setTextViewText(titleId, widgetTitle(config, false));
-        views.setImageViewBitmap(mapId, renderPlaceholder(context, 420, 210));
-        views.setTextViewText(subtitleId, "打开拾光并允许照片位置权限");
-        views.setOnClickPendingIntent(mapId, openAppIntent(context, id));
-        views.setOnClickPendingIntent(titleId, openAppIntent(context, id));
+        views.setTextViewText(resource(context, "id", "widget_title"), widgetTitle(config, false));
+        int detail = resource(context, "id", "widget_detail");
+        views.setTextViewText(detail, periodLabel(config.period) + " · " + modeLabel(config.mode));
+        views.setViewVisibility(detail, size.compact ? View.GONE : View.VISIBLE);
+        PendingIntent open = openMapIntent(context, id, false);
+        views.setOnClickPendingIntent(resource(context, "id", "widget_map"), open);
+        views.setOnClickPendingIntent(resource(context, "id", "widget_heading"), open);
+        views.setOnClickPendingIntent(resource(context, "id", "widget_subtitle"), open);
+        int play = resource(context, "id", "widget_play");
+        views.setOnClickPendingIntent(play, openMapIntent(context, id, true));
+        views.setViewVisibility(play, View.GONE);
         views.setOnClickPendingIntent(resource(context, "id", "widget_settings"),
                 settingsIntent(context, id));
         views.setOnClickPendingIntent(resource(context, "id", "widget_refresh"),
                 refreshIntent(context, id));
         return views;
+    }
+
+    private static WidgetSize widgetSize(Context context, Bundle options) {
+        boolean landscape = context.getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
+        int width = 290, height = 145;
+        if (options != null) {
+            int minWidth = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, width);
+            int minHeight = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, height);
+            int maxWidth = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, minWidth);
+            int maxHeight = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, minHeight);
+            if (minWidth > 0 && minHeight > 0) {
+                width = landscape ? Math.max(minWidth, maxWidth) : minWidth;
+                height = landscape ? minHeight : Math.max(minHeight, maxHeight);
+            }
+        }
+        return new WidgetSize(clamp(width - 4, 160, 720), clamp(height - 4, 80, 480));
+    }
+
+    private static final class WidgetSize {
+        final int width, height;
+        final float density;
+        final boolean compact;
+
+        WidgetSize(int widthDp, int heightDp) {
+            density = Math.min(2f, Math.min(640f / widthDp, 400f / heightDp));
+            width = Math.round(widthDp * density);
+            height = Math.round(heightDp * density);
+            compact = heightDp < 110;
+        }
     }
 
     private static boolean hasRequiredPermissions(Context context) {
@@ -631,17 +657,18 @@ public final class PhotoWidgetProvider extends AppWidgetProvider {
             if (validPlace && !selectedPlace.shortName.isEmpty()) {
                 payload.put("placeName", selectedPlace.shortName);
             }
-            if (validPlace && selectedPlace.bounds != null && selectedPlace.bounds.length == 4) {
-                payload.put("bounds", new JSONObject()
-                        .put("south", selectedPlace.bounds[0])
-                        .put("west", selectedPlace.bounds[1])
-                        .put("north", selectedPlace.bounds[2])
-                        .put("east", selectedPlace.bounds[3]));
-            }
+            if (validPlace && selectedPlace.bounds != null) payload.put("bounds", jsonBounds(selectedPlace.bounds));
+            double[] view = fixedViewportBounds(config);
+            if (validPlace && view != null) payload.put("viewBounds", jsonBounds(view));
         } catch (Exception impossible) {
             throw new IllegalStateException("Unable to build widget payload", impossible);
         }
         return payload;
+    }
+
+    private static JSONObject jsonBounds(double[] bounds) throws org.json.JSONException {
+        return new JSONObject().put("south", bounds[0]).put("west", bounds[1])
+                .put("north", bounds[2]).put("east", bounds[3]);
     }
 
     private static long[] range(String period) {
@@ -683,8 +710,9 @@ public final class PhotoWidgetProvider extends AppWidgetProvider {
         boolean dark = isNightMode(context);
         Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(bitmap);
+        canvas.drawColor(dark ? 0xff23363c : 0xffe6ebe2);
         Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        paint.setColor(dark ? Color.rgb(55, 68, 60) : Color.rgb(226, 224, 207));
+        paint.setColor(dark ? 0x386b8c90 : 0x3665857c);
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeWidth(Math.max(2f, width / 180f));
         for (int i = 1; i < 6; i++) {
@@ -704,9 +732,11 @@ public final class PhotoWidgetProvider extends AppWidgetProvider {
         return bitmap;
     }
 
-    private static Bitmap renderMap(Context context, int width, int height,
+    private static Bitmap renderMap(Context context, WidgetSize size,
             DeviceLibrary.WidgetSnapshot snapshot, WidgetConfig config) throws Exception {
         boolean dark = isNightMode(context);
+        int width = size.width, height = size.height;
+        float density = size.density;
         Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(bitmap);
         Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -722,70 +752,153 @@ public final class PhotoWidgetProvider extends AppWidgetProvider {
             framePoints = snapshot.heatPoints;
         }
         double[] fixedBounds = fixedViewportBounds(config);
-        Projector projector = new Projector(framePoints, fixedBounds, config.zoomScale,
-                width, height, Math.max(16, width / 24));
-        drawCountries(context, canvas, paint, projector, width, dark);
+        Projector projector = new Projector(framePoints, fixedBounds, config.zoomScale, size);
+        canvas.drawColor(dark ? 0xff1c394b : 0xffc9e1e8);
+        drawGeography(canvas, projector, loadGeoRings(context, false), dark ? 0xff293e44 : 0xffe9eee1,
+                dark ? 0xff4a6269 : 0xffb8cdc7, .65f * density);
+        drawGeography(canvas, projector, loadGeoRings(context, true), dark ? 0xff1c394b : 0xffc5e0e7,
+                dark ? 0xff456f86 : 0xff91c1d3, 1.25f * density);
+        drawGrid(canvas, paint, projector, size, dark);
         boolean drawHeat = MODE_HEAT.equals(config.mode) || MODE_BOTH.equals(config.mode);
         boolean drawRoute = MODE_ROUTE.equals(config.mode) || MODE_BOTH.equals(config.mode);
         if (drawHeat && !snapshot.heatPoints.isEmpty()) {
             HeatRaster raster = new HeatRaster();
-            raster.reset(width, height, 1f);
+            raster.reset(width, height, density);
             Map<Long, Integer> cells = new HashMap<Long, Integer>();
+            int cellSize = Math.max(1, Math.round(5 * density));
             for (DeviceLibrary.WidgetPoint point : snapshot.heatPoints) {
                 float[] projected = projector.point(point.latitude, point.longitude);
                 int x = Math.round(projected[0]);
                 int y = Math.round(projected[1]);
                 if (x < 0 || x >= width || y < 0 || y >= height) continue;
-                long key = ((long) (x / 8) << 32) | ((y / 8) & 0xffffffffL);
+                long key = ((long) (x / cellSize) << 32) | ((y / cellSize) & 0xffffffffL);
                 Integer count = cells.get(key);
                 cells.put(key, (count == null ? 0 : count) + point.weight);
             }
             for (Map.Entry<Long, Integer> cell : cells.entrySet()) {
                 long key = cell.getKey().longValue();
-                int x = (int) (key >> 32) * 8 + 4;
-                int y = (int) key * 8 + 4;
-                raster.add(x, y, cell.getValue(), 1f, 14f);
+                int x = (int) (key >> 32) * cellSize + cellSize / 2;
+                int y = (int) key * cellSize + cellSize / 2;
+                raster.add(x, y, cell.getValue(), density, 12f);
             }
             Bitmap heat = Bitmap.createBitmap(raster.pixels(), raster.width(), raster.height(),
                     Bitmap.Config.ARGB_8888);
             paint.setFilterBitmap(true);
-            paint.setAlpha(drawRoute ? 185 : 255);
+            paint.setAlpha(drawRoute ? 220 : 255);
             canvas.drawBitmap(heat, null, new Rect(0, 0, width, height), paint);
             paint.setAlpha(255);
             heat.recycle();
         }
         if (drawRoute && !snapshot.routePoints.isEmpty()) {
-            paint.setStrokeCap(Paint.Cap.ROUND);
-            paint.setStrokeJoin(Paint.Join.ROUND);
-            List<DeviceLibrary.WidgetPoint> points = snapshot.routePoints;
-            for (int i = 1; i < points.size(); i++) {
-                DeviceLibrary.WidgetPoint previous = points.get(i - 1);
-                DeviceLibrary.WidgetPoint point = points.get(i);
-                float[] from = projector.point(previous.latitude, previous.longitude);
-                float[] to = projector.point(point.latitude, point.longitude);
-                double distance = haversineKm(previous, point);
+            drawWidgetRoute(canvas, paint, projector, snapshot.routePoints, size.density, dark);
+        }
+        drawChromeShade(canvas, size, dark);
+        if (!size.compact) drawScale(canvas, paint, projector, size, dark);
+        return bitmap;
+    }
+
+    private static void drawWidgetRoute(Canvas canvas, Paint paint, Projector projector,
+            List<DeviceLibrary.WidgetPoint> points, float density, boolean dark) {
+        Path tracks = new Path(), transfers = new Path();
+        DeviceLibrary.WidgetPoint first = points.get(0), previous = first;
+        float[] start = projector.point(first.latitude, first.longitude), from = start;
+        for (int index = 1; index < points.size(); index++) {
+            DeviceLibrary.WidgetPoint point = points.get(index);
+            float[] to = projector.point(point.latitude, point.longitude);
+            double distance = haversineKm(previous, point);
+            if (Math.abs(from[0] - to[0]) < 180d * projector.longitudeScale * projector.scale && distance > 0d) {
                 boolean jump = distance > 50d
                         || distance > 15d && point.takenAt - previous.takenAt > 12L * 60L * 60L * 1000L;
-                paint.setStyle(Paint.Style.STROKE);
-                paint.setStrokeWidth(Math.max(jump ? 2f : 3f, width / (jump ? 210f : 135f)));
-                if (dark) {
-                    paint.setColor(jump ? Color.argb(120, 169, 216, 189) : Color.rgb(169, 216, 189));
-                } else {
-                    paint.setColor(jump ? Color.argb(105, 49, 93, 71) : Color.rgb(43, 91, 70));
-                }
-                paint.setPathEffect(jump
-                        ? new android.graphics.DashPathEffect(new float[] { 8f, 9f }, 0f) : null);
-                canvas.drawLine(from[0], from[1], to[0], to[1], paint);
+                Path target = jump ? transfers : tracks;
+                target.moveTo(from[0], from[1]);
+                target.lineTo(to[0], to[1]);
             }
-            paint.setPathEffect(null);
-            paint.setStyle(Paint.Style.FILL);
-            paint.setColor(dark ? Color.rgb(229, 155, 121) : Color.rgb(222, 117, 74));
-            DeviceLibrary.WidgetPoint last = points.get(points.size() - 1);
-            float[] end = projector.point(last.latitude, last.longitude);
-            canvas.drawCircle(end[0], end[1],
-                    Math.max(5f, width / 58f), paint);
+            previous = point;
+            from = to;
         }
-        return bitmap;
+        int line = dark ? 0xffb8edce : 0xff286c58, outline = dark ? 0xee152b36 : 0xdcf1f6ec;
+        paint.setStrokeCap(Paint.Cap.ROUND);
+        paint.setStrokeJoin(Paint.Join.ROUND);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(4.6f * density);
+        paint.setColor(outline);
+        canvas.drawPath(tracks, paint);
+        paint.setStrokeWidth(2.3f * density);
+        paint.setColor(line);
+        canvas.drawPath(tracks, paint);
+        if (!transfers.isEmpty()) {
+            paint.setStrokeWidth(1.8f * density);
+            paint.setAlpha(176);
+            paint.setPathEffect(new DashPathEffect(new float[] { 4f * density, 4f * density }, 0f));
+            canvas.drawPath(transfers, paint);
+            paint.setPathEffect(null);
+            paint.setAlpha(255);
+        }
+        paint.setStyle(Paint.Style.FILL);
+        if (Math.hypot(start[0] - from[0], start[1] - from[1]) >= 10 * density) {
+            paint.setColor(outline);
+            canvas.drawCircle(start[0], start[1], 3.6f * density, paint);
+            paint.setColor(line);
+            canvas.drawCircle(start[0], start[1], 2.3f * density, paint);
+        }
+        paint.setColor(outline);
+        canvas.drawCircle(from[0], from[1], 6.2f * density, paint);
+        paint.setColor(dark ? 0xffffb189 : 0xffb75036);
+        canvas.drawCircle(from[0], from[1], 4.6f * density, paint);
+    }
+
+    private static void drawGrid(Canvas canvas, Paint paint, Projector projector, WidgetSize size, boolean dark) {
+        paint.setColor(dark ? 0x4167848c : 0x427a9a94);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(.55f * size.density);
+        double step = niceStep((projector.maxLatitude - projector.minLatitude) / 4d);
+        double firstLon = Math.ceil(projector.minLongitude / step) * step;
+        for (int i = 0; i < 24; i++) {
+            double longitude = firstLon + i * step;
+            if (longitude > projector.maxLongitude) break;
+            float x = projector.x(longitude);
+            canvas.drawLine(x, 0, x, size.height, paint);
+        }
+        double firstLat = Math.ceil(projector.minLatitude / step) * step;
+        for (double latitude = firstLat; latitude < projector.maxLatitude; latitude += step) {
+            float y = projector.y(latitude);
+            canvas.drawLine(0, y, size.width, y, paint);
+        }
+    }
+
+    private static double niceStep(double maximum) {
+        double unit = Math.pow(10d, Math.floor(Math.log10(Math.max(.00001d, maximum))));
+        double ratio = maximum / unit;
+        return unit * (ratio >= 5d ? 5d : ratio >= 2d ? 2d : 1d);
+    }
+
+    private static void drawScale(Canvas canvas, Paint paint, Projector projector, WidgetSize size, boolean dark) {
+        float density = size.density;
+        double distance = niceStep(62 * density / projector.scale * 111_200d);
+        float span = (float) (distance / 111_200d * projector.scale);
+        float right = size.width - 13 * density, y = size.height - 44 * density;
+        paint.setColor(dark ? 0xffbfd2d2 : 0xff486862);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(density);
+        canvas.drawLine(right - span, y, right, y, paint);
+        canvas.drawLine(right - span, y - 3 * density, right - span, y, paint);
+        canvas.drawLine(right, y - 3 * density, right, y, paint);
+        paint.setStyle(Paint.Style.FILL);
+        paint.setTextAlign(Paint.Align.RIGHT);
+        paint.setTextSize(9 * density);
+        String label = distance >= 1000d ? String.format(Locale.CHINA, "%.0f 公里", distance / 1000d)
+                : String.format(Locale.CHINA, "%.0f 米", distance);
+        canvas.drawText(label, right, y - 5 * density, paint);
+    }
+
+    private static void drawChromeShade(Canvas canvas, WidgetSize size, boolean dark) {
+        int edge = dark ? 0xcf152832 : 0xcfeef3eb, clear = edge & 0x00ffffff;
+        Paint fade = new Paint();
+        float top = (size.compact ? 32 : 43) * size.density, bottom = size.height - 41 * size.density;
+        fade.setShader(new LinearGradient(0, 0, 0, top, edge, clear, Shader.TileMode.CLAMP));
+        canvas.drawRect(0, 0, size.width, top, fade);
+        fade.setShader(new LinearGradient(0, bottom, 0, size.height, clear, edge, Shader.TileMode.CLAMP));
+        canvas.drawRect(0, bottom, size.width, size.height, fade);
     }
 
     private static double[] fixedViewportBounds(WidgetConfig config) {
@@ -797,50 +910,49 @@ public final class PhotoWidgetProvider extends AppWidgetProvider {
         return null;
     }
 
-    private static void drawCountries(Context context, Canvas canvas, Paint paint,
-            Projector projector, int width, boolean dark) throws Exception {
-        paint.setStyle(Paint.Style.FILL);
-        paint.setColor(dark ? Color.rgb(39, 50, 43) : Color.rgb(231, 231, 215));
+    private static void drawGeography(Canvas canvas, Projector projector, List<GeoRing> rings,
+            int bodyColor, int borderColor, float lineWidth) {
+        Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        fill.setColor(bodyColor);
         Paint border = new Paint(Paint.ANTI_ALIAS_FLAG);
         border.setStyle(Paint.Style.STROKE);
-        border.setStrokeWidth(Math.max(1f, width / 440f));
-        border.setColor(dark ? Color.rgb(74, 89, 79) : Color.rgb(195, 202, 184));
-        for (GeoRing ring : loadCountryRings(context)) {
-            if (!projector.intersects(ring)) continue;
-            Path path = new Path();
-            float previousX = 0f;
-            boolean started = false;
-            for (int i = 0; i < ring.coordinates.length; i += 2) {
-                float[] point = projector.point(ring.coordinates[i + 1], ring.coordinates[i]);
-                if (!started || Math.abs(point[0] - previousX) > projector.width * .75f) {
-                    path.moveTo(point[0], point[1]);
-                } else {
-                    path.lineTo(point[0], point[1]);
+        border.setStrokeWidth(lineWidth);
+        border.setStrokeJoin(Paint.Join.ROUND);
+        border.setColor(borderColor);
+        for (GeoRing ring : rings) {
+            if (ring.maxLatitude < projector.minLatitude || ring.minLatitude > projector.maxLatitude) continue;
+            double midpoint = (ring.minLongitude + ring.maxLongitude) / 2d;
+            double closest = 360d * Math.round((projector.centerLongitude - midpoint) / 360d);
+            for (int copy = -1; copy <= 1; copy++) {
+                double shift = closest + 360d * copy;
+                if (ring.maxLongitude + shift < projector.minLongitude || ring.minLongitude + shift > projector.maxLongitude) continue;
+                Path path = new Path();
+                path.moveTo(projector.x(ring.coordinates[0] + shift), projector.y(ring.coordinates[1]));
+                for (int i = 2; i < ring.coordinates.length; i += 2) {
+                    path.lineTo(projector.x(ring.coordinates[i] + shift), projector.y(ring.coordinates[i + 1]));
                 }
-                previousX = point[0];
-                started = true;
+                if (ring.closed) {
+                    path.close();
+                    canvas.drawPath(path, fill);
+                }
+                canvas.drawPath(path, border);
             }
-            path.close();
-            canvas.drawPath(path, paint);
-            canvas.drawPath(path, border);
         }
     }
 
-    private static List<GeoRing> loadCountryRings(Context context) throws Exception {
-        List<GeoRing> cached = countryRings;
+    private static List<GeoRing> loadGeoRings(Context context, boolean water) throws Exception {
+        List<GeoRing> cached = water ? waterRings : countryRings;
         if (cached != null) return cached;
         synchronized (PhotoWidgetProvider.class) {
-            if (countryRings != null) return countryRings;
+            cached = water ? waterRings : countryRings;
+            if (cached != null) return cached;
             StringBuilder json = new StringBuilder(2 * 1024 * 1024);
-            InputStream input = context.getAssets().open("world-countries.geojson");
-            try {
-                BufferedReader reader = new BufferedReader(new InputStreamReader(
-                        input, StandardCharsets.UTF_8));
+            String asset = water ? "poster-water.geojson" : "world-countries.geojson";
+            try (InputStream input = context.getAssets().open(asset);
+                    BufferedReader reader = new BufferedReader(new InputStreamReader(input, StandardCharsets.UTF_8))) {
                 char[] buffer = new char[16384];
                 int count;
                 while ((count = reader.read(buffer)) >= 0) json.append(buffer, 0, count);
-            } finally {
-                input.close();
             }
             JSONArray features = new JSONObject(json.toString()).getJSONArray("features");
             List<GeoRing> rings = new ArrayList<GeoRing>();
@@ -850,42 +962,37 @@ public final class PhotoWidgetProvider extends AppWidgetProvider {
                 String type = geometry.optString("type");
                 JSONArray coordinates = geometry.optJSONArray("coordinates");
                 if (coordinates == null) continue;
-                if ("Polygon".equals(type)) {
-                    appendPolygon(rings, coordinates);
-                } else if ("MultiPolygon".equals(type)) {
-                    for (int polygon = 0; polygon < coordinates.length(); polygon++) {
-                        appendPolygon(rings, coordinates.getJSONArray(polygon));
+                if ("Polygon".equals(type) && coordinates.length() > 0) {
+                    appendGeoRing(rings, coordinates.getJSONArray(0), true);
+                } else if ("LineString".equals(type)) {
+                    appendGeoRing(rings, coordinates, false);
+                } else if ("MultiPolygon".equals(type) || "MultiLineString".equals(type)) {
+                    boolean polygon = "MultiPolygon".equals(type);
+                    for (int part = 0; part < coordinates.length(); part++) {
+                        JSONArray source = coordinates.getJSONArray(part);
+                        if (polygon && source.length() > 0) appendGeoRing(rings, source.getJSONArray(0), true);
+                        else if (!polygon) appendGeoRing(rings, source, false);
                     }
                 }
             }
-            countryRings = Collections.unmodifiableList(rings);
-            return countryRings;
+            cached = Collections.unmodifiableList(rings);
+            if (water) waterRings = cached;
+            else countryRings = cached;
+            return cached;
         }
     }
 
-    private static void appendPolygon(List<GeoRing> output, JSONArray polygon) throws Exception {
-        // Exterior rings are sufficient for the compact muted widget silhouette.
-        if (polygon.length() == 0) return;
-        JSONArray source = polygon.getJSONArray(0);
-        if (source.length() < 3) return;
-        int step = Math.max(1, (int) Math.ceil(source.length() / 220d));
-        int size = (source.length() + step - 1) / step;
-        double[] coordinates = new double[(size + 1) * 2];
-        int cursor = 0;
-        for (int i = 0; i < source.length(); i += step) {
+    private static void appendGeoRing(List<GeoRing> output, JSONArray source, boolean closed) throws Exception {
+        if (source.length() < (closed ? 3 : 2)) return;
+        double[] coordinates = new double[source.length() * 2];
+        for (int i = 0; i < source.length(); i++) {
             JSONArray coordinate = source.getJSONArray(i);
-            coordinates[cursor++] = coordinate.getDouble(0);
-            coordinates[cursor++] = coordinate.getDouble(1);
+            double longitude = coordinate.getDouble(0);
+            if (i > 0) longitude += 360d * Math.round((coordinates[i * 2 - 2] - longitude) / 360d);
+            coordinates[i * 2] = longitude;
+            coordinates[i * 2 + 1] = coordinate.getDouble(1);
         }
-        JSONArray last = source.getJSONArray(source.length() - 1);
-        coordinates[cursor++] = last.getDouble(0);
-        coordinates[cursor++] = last.getDouble(1);
-        if (cursor != coordinates.length) {
-            double[] trimmed = new double[cursor];
-            System.arraycopy(coordinates, 0, trimmed, 0, cursor);
-            coordinates = trimmed;
-        }
-        output.add(new GeoRing(coordinates));
+        output.add(new GeoRing(coordinates, closed));
     }
 
     private static double haversineKm(DeviceLibrary.WidgetPoint first,
@@ -904,17 +1011,26 @@ public final class PhotoWidgetProvider extends AppWidgetProvider {
         final double[] coordinates;
         final double minLatitude;
         final double maxLatitude;
+        final double minLongitude;
+        final double maxLongitude;
+        final boolean closed;
 
-        GeoRing(double[] coordinates) {
+        GeoRing(double[] coordinates, boolean closed) {
             this.coordinates = coordinates;
+            this.closed = closed;
             double minimum = 90d;
             double maximum = -90d;
-            for (int i = 1; i < coordinates.length; i += 2) {
-                minimum = Math.min(minimum, coordinates[i]);
-                maximum = Math.max(maximum, coordinates[i]);
+            double west = Double.POSITIVE_INFINITY, east = Double.NEGATIVE_INFINITY;
+            for (int i = 0; i < coordinates.length; i += 2) {
+                minimum = Math.min(minimum, coordinates[i + 1]);
+                maximum = Math.max(maximum, coordinates[i + 1]);
+                west = Math.min(west, coordinates[i]);
+                east = Math.max(east, coordinates[i]);
             }
             minLatitude = minimum;
             maxLatitude = maximum;
+            minLongitude = west;
+            maxLongitude = east;
         }
     }
 
@@ -925,15 +1041,15 @@ public final class PhotoWidgetProvider extends AppWidgetProvider {
         final double centerLongitude;
         final double longitudeScale;
         final double scale;
+        final double centerY;
         final double minLatitude;
         final double maxLatitude;
         final double minLongitude;
         final double maxLongitude;
 
-        Projector(List<DeviceLibrary.WidgetPoint> points, double[] fixedBounds, float zoomScale,
-                int width, int height, int padding) {
-            this.width = width;
-            this.height = height;
+        Projector(List<DeviceLibrary.WidgetPoint> points, double[] fixedBounds, float zoomScale, WidgetSize size) {
+            width = size.width;
+            height = size.height;
             double south = 90d, north = -90d, west, east;
             if (fixedBounds != null && fixedBounds.length == 4) {
                 south = fixedBounds[0];
@@ -941,8 +1057,8 @@ public final class PhotoWidgetProvider extends AppWidgetProvider {
                 double fixedWest = normalize360(fixedBounds[1]);
                 double fixedEast = normalize360(fixedBounds[3]);
                 if (fixedBounds[3] - fixedBounds[1] >= 359d) {
-                    west = 0d;
-                    east = 360d;
+                    west = -180d;
+                    east = 180d;
                 } else if (fixedWest <= fixedEast) {
                     west = fixedWest;
                     east = fixedEast;
@@ -982,16 +1098,18 @@ public final class PhotoWidgetProvider extends AppWidgetProvider {
             centerLongitude = (west + east) / 2d;
             longitudeScale = Math.max(.2d, Math.cos(Math.toRadians(centerLatitude)));
             double zoom = Math.max(0.5d, Math.min(3.0d, zoomScale));
-            double latitudeSpan = Math.max(.10d, (north - south) * 1.22d) / zoom;
-            double longitudeSpan = Math.max(.10d, (east - west) * 1.22d) / zoom;
-            double availableWidth = Math.max(1d, width - padding * 2d);
-            double availableHeight = Math.max(1d, height - padding * 2d);
+            double latitudeSpan = Math.max(.016d, (north - south) * 1.18d) / zoom;
+            double longitudeSpan = Math.max(.016d, (east - west) * 1.18d) / zoom;
+            double top = Math.min(height * .36d, (size.compact ? 35d : 49d) * size.density);
+            double bottom = Math.min(height * .28d, 42 * size.density);
+            double availableWidth = Math.max(1d, width - 34 * size.density);
+            double availableHeight = Math.max(1d, height - top - bottom);
+            centerY = top + availableHeight / 2d;
             scale = Math.min(availableWidth / (longitudeSpan * longitudeScale),
                     availableHeight / latitudeSpan);
-            double halfLat = height / (2d * scale);
             double halfLng = width / (2d * scale * longitudeScale);
-            minLatitude = centerLatitude - halfLat;
-            maxLatitude = centerLatitude + halfLat;
+            minLatitude = centerLatitude - (height - centerY) / scale;
+            maxLatitude = centerLatitude + centerY / scale;
             minLongitude = centerLongitude - halfLng;
             maxLongitude = centerLongitude + halfLng;
         }
@@ -999,23 +1117,15 @@ public final class PhotoWidgetProvider extends AppWidgetProvider {
         float[] point(double latitude, double longitude) {
             double unwrapped = normalize360(longitude);
             unwrapped += 360d * Math.round((centerLongitude - unwrapped) / 360d);
-            return new float[] {
-                    (float) (width / 2d + (unwrapped - centerLongitude) * longitudeScale * scale),
-                    (float) (height / 2d - (latitude - centerLatitude) * scale)
-            };
+            return new float[] { x(unwrapped), y(latitude) };
         }
 
-        boolean intersects(GeoRing ring) {
-            if (ring.maxLatitude < minLatitude || ring.minLatitude > maxLatitude) return false;
-            double west = Double.POSITIVE_INFINITY;
-            double east = Double.NEGATIVE_INFINITY;
-            for (int i = 0; i < ring.coordinates.length; i += 2) {
-                double longitude = normalize360(ring.coordinates[i]);
-                longitude += 360d * Math.round((centerLongitude - longitude) / 360d);
-                west = Math.min(west, longitude);
-                east = Math.max(east, longitude);
-            }
-            return east >= minLongitude && west <= maxLongitude;
+        float x(double longitude) {
+            return (float) (width / 2d + (longitude - centerLongitude) * longitudeScale * scale);
+        }
+
+        float y(double latitude) {
+            return (float) (centerY - (latitude - centerLatitude) * scale);
         }
 
         private static double normalize360(double longitude) {
@@ -1024,11 +1134,13 @@ public final class PhotoWidgetProvider extends AppWidgetProvider {
         }
     }
 
-    private static PendingIntent openAppIntent(Context context, int id) {
-        Intent intent = new Intent(context, MainActivity.class)
+    private static PendingIntent openMapIntent(Context context, int id, boolean play) {
+        Intent intent = new Intent(context, PhotoWidgetMapActivity.class)
+                .setAction(play ? ACTION_PLAY_WIDGET_MAP : ACTION_OPEN_WIDGET_MAP)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id);
-        intent.setData(Uri.parse("shiguang://widget/open/" + id));
-        return PendingIntent.getActivity(context, id * 10 + 1, intent,
+        intent.setData(Uri.parse("shiguang://widget/" + (play ? "play/" : "map/") + id));
+        return PendingIntent.getActivity(context, id * 10 + (play ? 4 : 1), intent,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
@@ -1117,29 +1229,23 @@ public final class PhotoWidgetProvider extends AppWidgetProvider {
         return null;
     }
 
-    private static String widgetTitle(WidgetConfig config) {
-        return widgetTitle(config, true);
+    private static String widgetTitle(WidgetConfig config, boolean includePrivateSelection) {
+        if (includePrivateSelection) {
+            if (!config.placeName.isEmpty()) return config.placeName;
+            if (!"all".equals(config.albumId) && !config.albumName.isEmpty()) return config.albumName;
+        }
+        return "拾光足迹";
     }
 
-    private static String widgetTitle(WidgetConfig config, boolean includePrivateSelection) {
-        List<String> parts = new ArrayList<String>(4);
-        if (PERIOD_YEAR.equals(config.period)) parts.add("本年");
-        else if (PERIOD_RECENT_30.equals(config.period)) parts.add("近30天");
-        else if (PERIOD_ALL.equals(config.period)) parts.add("全部");
-        else if (config.period.startsWith("year:")) parts.add(config.period.substring(5) + "年");
-        else parts.add("本月");
-        if (includePrivateSelection && !config.placeName.isEmpty()) parts.add(config.placeName);
-        else if (includePrivateSelection && !config.albumId.isEmpty()
-                && !"all".equals(config.albumId) && !config.albumName.isEmpty()) {
-            parts.add(config.albumName);
-        }
-        parts.add(MODE_ROUTE.equals(config.mode) ? "足迹" : MODE_BOTH.equals(config.mode) ? "热力·足迹" : "热力");
-        StringBuilder builder = new StringBuilder();
-        for (int i = 0; i < parts.size(); i++) {
-            if (i > 0) builder.append(" · ");
-            builder.append(parts.get(i));
-        }
-        return builder.toString();
+    private static String periodLabel(String period) {
+        if (PERIOD_YEAR.equals(period)) return "本年";
+        if (PERIOD_RECENT_30.equals(period)) return "近 30 天";
+        if (PERIOD_ALL.equals(period)) return "全部时间";
+        return period.startsWith("year:") ? period.substring(5) + " 年" : "本月";
+    }
+
+    private static String modeLabel(String mode) {
+        return MODE_ROUTE.equals(mode) ? "足迹" : MODE_BOTH.equals(mode) ? "热力 + 足迹" : "热力";
     }
 
     static final class PlaceOption {

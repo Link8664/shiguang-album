@@ -19,6 +19,8 @@ export type WidgetOpenRequest = {
   placeId?: string;
   placeName?: string;
   bounds?: Viewport;
+  viewBounds?: Viewport;
+  autoplay?: boolean;
   invalidPlace?: true;
 };
 
@@ -120,6 +122,16 @@ export function widgetBoundsView(bounds: Viewport): WidgetBoundsView {
   };
 }
 
+function validWidgetBounds(b?: Partial<Viewport>): Viewport | undefined {
+  return b && Number.isFinite(b.south) && Number.isFinite(b.west)
+    && Number.isFinite(b.north) && Number.isFinite(b.east)
+    && b.south! >= -90 && b.south! <= 90 && b.north! >= -90 && b.north! <= 90
+    && b.west! >= -180 && b.west! <= 180 && b.east! >= -180 && b.east! <= 180
+    && b.south! <= b.north!
+    ? { south: b.south!, west: b.west!, north: b.north!, east: b.east! }
+    : undefined;
+}
+
 export function parseWidgetOpenRequest(raw: {
   period?: string;
   mode?: string;
@@ -127,31 +139,29 @@ export function parseWidgetOpenRequest(raw: {
   placeId?: string;
   placeName?: string;
   bounds?: Partial<Viewport>;
+  viewBounds?: Partial<Viewport>;
+  autoplay?: boolean;
   invalidPlace?: boolean;
 } | null | undefined): WidgetOpenRequest | null {
   if (!raw?.period) return null;
   const period = raw.period === 'year' || raw.period === 'recent30' || raw.period === 'all'
     || /^year:(19|20)\d{2}$/.test(raw.period)
     ? raw.period : 'month';
-  const mode: WidgetOpenRequest['mode'] = raw.mode === 'route' || raw.mode === 'both' ? raw.mode : 'heat';
-  const b = raw.bounds;
-  const validBounds = b && Number.isFinite(b.south) && Number.isFinite(b.west)
-    && Number.isFinite(b.north) && Number.isFinite(b.east)
-    && b.south! >= -90 && b.south! <= 90 && b.north! >= -90 && b.north! <= 90
-    && b.west! >= -180 && b.west! <= 180 && b.east! >= -180 && b.east! <= 180
-    && b.south! <= b.north!
-    ? { south: b.south!, west: b.west!, north: b.north!, east: b.east! }
-    : undefined;
+  const mode = raw.mode === 'route' || raw.mode === 'both' ? raw.mode : 'heat';
+  const bounds = validWidgetBounds(raw.bounds);
+  const viewBounds = validWidgetBounds(raw.viewBounds);
   const placeId = raw.placeId?.trim() || undefined;
   const invalidPlace = raw.invalidPlace === true
-    || Boolean(placeId && placeId !== 'all' && !validBounds);
+    || Boolean(placeId && placeId !== 'all' && !bounds);
   return {
     period,
     mode,
     albumId: raw.albumId?.trim() || undefined,
     ...(placeId ? { placeId } : {}),
     placeName: raw.placeName?.trim() || undefined,
-    bounds: validBounds,
+    bounds,
+    ...(viewBounds ? { viewBounds } : {}),
+    ...(typeof raw.autoplay === 'boolean' ? { autoplay: raw.autoplay } : {}),
     ...(invalidPlace ? { invalidPlace: true as const } : {}),
   };
 }

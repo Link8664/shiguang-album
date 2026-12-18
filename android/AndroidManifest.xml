@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="cn.shiguang.album" android:versionCode="30" android:versionName="1.0.29">
+    package="cn.shiguang.album" android:versionCode="31" android:versionName="1.0.30">
     <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="36"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
@@ -24,6 +24,10 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <activity android:name=".PhotoWidgetMapActivity" android:exported="false"
+            android:theme="@style/WidgetMapTheme" android:launchMode="singleTop"
+            android:taskAffinity="cn.shiguang.album.widget" android:excludeFromRecents="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"/>
         <activity android:name=".PhotoWidgetConfigActivity" android:exported="true"
             android:theme="@style/AlbumTheme">
             <intent-filter>
