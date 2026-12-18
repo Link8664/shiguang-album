@@ -1,0 +1,1097 @@
+package cn.shiguang.album;
+
+import android.Manifest;
+import android.content.ContentResolver;
+import android.content.ContentUris;
+import android.content.Context;
+import android.content.pm.PackageManager;
+import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.graphics.ImageDecoder;
+import android.media.ExifInterface;
+import android.net.Uri;
+import android.os.Build;
+import android.provider.MediaStore;
+import android.util.Base64;
+import android.util.Size;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.FileNotFoundException;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.Calendar;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.concurrent.Semaphore;
+
+/** A session-scoped, permission-filtered view of the device image library. */
+final class DeviceLibrary {
+    private static final int LOCATION_BATCH_SIZE = 8;
+    private static final int THUMBNAIL_SIZE = 256;
+    private static final int PREVIEW_MAX_EDGE = 2048;
+    private static final int MAX_JPEG_BYTES = 24 * 1024 * 1024;
+
+    private final Context context;
+    private final ContentResolver resolver;
+    private final PhotoLocationCache locationCache;
+    private final Object stateLock = new Object();
+    private final Semaphore imagePermits = new Semaphore(2, true);
+
+    // All fields below are guarded by stateLock.
+    private long generation;
+    private boolean retired;
+    private Catalog catalog;
+    private boolean loading;
+    private long loadingGeneration = -1L;
+    private final Set<String> deliveredIds = new HashSet<String>();
+
+    DeviceLibrary(Context context, PhotoLocationCache locationCache) {
+        if (context == null) {
+            throw new IllegalArgumentException("context is required");
+        }
+        if (locationCache == null) {
+            throw new IllegalArgumentException("locationCache is required");
+        }
+        Context applicationContext = context.getApplicationContext();
+        this.context = applicationContext != null ? applicationContext : context;
+        this.resolver = this.context.getContentResolver();
+        this.locationCache = locationCache;
+    }
+
+    JSONObject albums() throws Exception {
+        long requestGeneration = currentGeneration();
+        Catalog current = catalogFor(requestGeneration);
+
+        JSONArray resultAlbums = new JSONArray();
+        List<String> delivered = new ArrayList<String>();
+        for (Album album : current.albums) {
+            JSONObject resultAlbum = new JSONObject()
+                    .put("id", album.id)
+                    .put("name", album.name)
+                    .put("count", album.photos.size());
+            if (!album.photos.isEmpty()) {
+                String coverId = album.photos.get(0).id;
+                resultAlbum.put("coverId", coverId);
+                delivered.add(coverId);
+            }
+            resultAlbums.put(resultAlbum);
+        }
+
+        JSONObject result = new JSONObject()
+                .put("albums", resultAlbums)
+                .put("location", hasPermission(Manifest.permission.ACCESS_MEDIA_LOCATION))
+                .put("partial", hasPartialImageAccess());
+        synchronized (stateLock) {
+            requireActiveLocked(requestGeneration);
+            deliveredIds.addAll(delivered);
+        }
+        return result;
+    }
+
+    JSONObject index(String albumId) throws Exception {
+        long requestGeneration = currentGeneration();
+        Catalog current = catalogFor(requestGeneration);
+        Album album = current.albumsById.get(albumId);
+        if (album == null) {
+            throw new IllegalArgumentException("Unknown album: " + albumId);
+        }
+
+        boolean locationAllowed = hasPermission(Manifest.permission.ACCESS_MEDIA_LOCATION);
+        Map<String, PhotoLocationCache.Location> cached = locationAllowed
+                ? cachedLocations(album.photos) : Collections.<String, PhotoLocationCache.Location>emptyMap();
+        JSONArray items = new JSONArray();
+        List<String> delivered = new ArrayList<String>(album.photos.size());
+        for (Photo photo : album.photos) {
+            JSONObject item = new JSONObject()
+                    .put("id", photo.id)
+                    .put("takenAt", photo.takenAt)
+                    .put("captured", photo.captured);
+            if (photo.identity != null) {
+                item.put("assetKey", new JSONArray().put(photo.id)
+                        .put(photo.identity.mediaVersion).put(photo.identity.changeToken).toString());
+            }
+            PhotoLocationCache.Location location = photo.identity == null ? null
+                    : cached.get(photo.identity.key());
+            if (locationAllowed && location != null) putLocation(item, location);
+            items.put(item);
+            delivered.add(photo.id);
+        }
+
+        JSONObject result = new JSONObject()
+                .put("total", album.photos.size())
+                .put("items", items);
+        synchronized (stateLock) {
+            requireActiveLocked(requestGeneration);
+            if (locationAllowed && !hasPermission(Manifest.permission.ACCESS_MEDIA_LOCATION)) {
+                throw new SecurityException("Photo location permission was revoked");
+            }
+            deliveredIds.addAll(delivered);
+        }
+        return result;
+    }
+
+    /** Lightweight, cache-only location view for home-screen widgets. Never reads EXIF. */
+    WidgetSnapshot widgetSnapshot(long startInclusive, long endExclusive, int maxPoints)
+            throws Exception {
+        return widgetSnapshot("all", startInclusive, endExclusive, null, maxPoints);
+    }
+
+    WidgetSnapshot widgetSnapshot(String albumId, long startInclusive, long endExclusive,
+            double[] areaBounds, int maxPoints) throws Exception {
+        if (maxPoints <= 0) throw new IllegalArgumentException("maxPoints must be positive");
+        if (!hasPermission(Manifest.permission.ACCESS_MEDIA_LOCATION)) {
+            throw new SecurityException("Photo location permission is required");
+        }
+        long requestGeneration = currentGeneration();
+        Catalog current = catalogFor(requestGeneration);
+        String requestedAlbumId = albumId == null || albumId.isEmpty() ? "all" : albumId;
+        Album selected = current.albumsById.get(requestedAlbumId);
+        if (selected == null) {
+            throw new IllegalArgumentException("Unknown album: " + requestedAlbumId);
+        }
+        List<Photo> inPeriod = new ArrayList<Photo>();
+        int photoCount = 0;
+        for (Photo photo : selected.photos) {
+            if (photo.takenAt >= startInclusive && photo.takenAt < endExclusive) {
+                photoCount++;
+                if (photo.identity != null) inPeriod.add(photo);
+            }
+        }
+        Map<String, PhotoLocationCache.Location> cached = cachedLocations(inPeriod);
+        List<WidgetPoint> located = new ArrayList<WidgetPoint>();
+        Map<String, WidgetPoint> heatBuckets = new HashMap<String, WidgetPoint>();
+        int areaPhotoCount = 0;
+        // Catalog order is newest first; widgets draw routes chronologically.
+        for (int i = inPeriod.size() - 1; i >= 0; i--) {
+            Photo photo = inPeriod.get(i);
+            PhotoLocationCache.Location location = cached.get(photo.identity.key());
+            if (location != null && location.hasGps) {
+                if (areaBounds != null && !inBounds(location.latitude, location.longitude, areaBounds)) {
+                    continue;
+                }
+                areaPhotoCount++;
+                // Home-screen summaries intentionally use neighborhood-level coordinates.
+                double widgetLatitude = Math.round(location.latitude / .005d) * .005d;
+                double widgetLongitude = Math.round(location.longitude / .005d) * .005d;
+                located.add(new WidgetPoint(widgetLatitude, widgetLongitude, photo.takenAt, 1));
+                long latCell = Math.round(widgetLatitude * 200d);
+                long lngCell = Math.round(widgetLongitude * 200d);
+                String key = latCell + ":" + lngCell;
+                WidgetPoint bucket = heatBuckets.get(key);
+                if (bucket == null) {
+                    heatBuckets.put(key, new WidgetPoint(latCell / 200d, lngCell / 200d,
+                            photo.takenAt, 1));
+                } else {
+                    heatBuckets.put(key, new WidgetPoint(bucket.latitude, bucket.longitude,
+                            photo.takenAt, bucket.weight + 1));
+                }
+            }
+        }
+        List<WidgetPoint> routePoints = evenlySample(located, maxPoints);
+        List<WidgetPoint> heatPoints = new ArrayList<WidgetPoint>(heatBuckets.values());
+        for (long cellSize = 2L; heatPoints.size() > maxPoints; cellSize *= 2L) {
+            Map<String, WidgetPoint> largerCells = new HashMap<String, WidgetPoint>();
+            for (WidgetPoint point : heatPoints) {
+                long latitudeCell = Math.floorDiv(Math.round((point.latitude + 90d) * 200d), cellSize);
+                long longitudeCell = Math.floorDiv(Math.round((point.longitude + 180d) * 200d), cellSize);
+                String key = latitudeCell + ":" + longitudeCell;
+                WidgetPoint existing = largerCells.get(key);
+                if (existing == null) largerCells.put(key, point);
+                else largerCells.put(key, new WidgetPoint(existing.latitude, existing.longitude,
+                        Math.max(existing.takenAt, point.takenAt), existing.weight + point.weight));
+            }
+            heatPoints = new ArrayList<WidgetPoint>(largerCells.values());
+        }
+        Collections.sort(heatPoints, new Comparator<WidgetPoint>() {
+            @Override public int compare(WidgetPoint left, WidgetPoint right) {
+                int weight = Integer.compare(right.weight, left.weight);
+                return weight != 0 ? weight : Long.compare(left.takenAt, right.takenAt);
+            }
+        });
+        ensureActive(requestGeneration);
+        if (!hasPermission(Manifest.permission.ACCESS_MEDIA_LOCATION)) {
+            throw new SecurityException("Photo location permission was revoked");
+        }
+        int totalCount = areaBounds != null ? areaPhotoCount : photoCount;
+        return new WidgetSnapshot(totalCount, located.size(), routePoints, heatPoints);
+    }
+
+    WidgetMeta widgetMeta() throws Exception {
+        long requestGeneration = currentGeneration();
+        Catalog current = catalogFor(requestGeneration);
+        List<WidgetAlbumOption> albums = new ArrayList<WidgetAlbumOption>();
+        for (Album album : current.albums) {
+            if (!album.photos.isEmpty()) {
+                albums.add(new WidgetAlbumOption(album.id,
+                        "Camera".equals(album.name) ? "相机" : album.name, album.photos.size()));
+            }
+        }
+        TreeSet<Integer> yearSet = new TreeSet<Integer>(Collections.reverseOrder());
+        Album all = current.albumsById.get("all");
+        Calendar calendar = Calendar.getInstance();
+        if (all != null) {
+            for (Photo photo : all.photos) {
+                if (photo.takenAt <= 0L) continue;
+                calendar.setTimeInMillis(photo.takenAt);
+                int year = calendar.get(Calendar.YEAR);
+                if (year >= 1900 && year <= 2099) yearSet.add(year);
+            }
+        }
+        ensureActive(requestGeneration);
+        return new WidgetMeta(albums, new ArrayList<Integer>(yearSet));
+    }
+
+    private static boolean inBounds(double lat, double lng, double[] bounds) {
+        if (bounds == null || bounds.length != 4) return true;
+        double south = bounds[0], west = bounds[1], north = bounds[2], east = bounds[3];
+        if (lat < south || lat > north) return false;
+        if (west <= east) return lng >= west && lng <= east;
+        return lng >= west || lng <= east;
+    }
+
+    private static List<WidgetPoint> evenlySample(List<WidgetPoint> source, int maximum) {
+        if (source.size() <= maximum) return new ArrayList<WidgetPoint>(source);
+        List<WidgetPoint> result = new ArrayList<WidgetPoint>(maximum);
+        for (int i = 0; i < maximum; i++) {
+            int index = maximum == 1 ? 0
+                    : (int) (((long) i * (source.size() - 1)) / (maximum - 1));
+            result.add(source.get(index));
+        }
+        return result;
+    }
+
+    JSONArray locations(String albumId, int offset, int count) throws Exception {
+        if (offset < 0 || count < 0) {
+            throw new IllegalArgumentException("offset and count must be non-negative");
+        }
+        long requestGeneration = currentGeneration();
+        Catalog current = catalogFor(requestGeneration);
+        Album album = current.albumsById.get(albumId);
+        if (album == null) {
+            throw new IllegalArgumentException("Unknown album: " + albumId);
+        }
+
+        int requestedCount = Math.min(count, LOCATION_BATCH_SIZE);
+        int from = Math.min(offset, album.photos.size());
+        int to = Math.min(from + requestedCount, album.photos.size());
+        List<Photo> photos = new ArrayList<Photo>(to - from);
+        synchronized (stateLock) {
+            requireActiveLocked(requestGeneration);
+            for (int index = from; index < to; index++) {
+                Photo photo = album.photos.get(index);
+                if (!deliveredIds.contains(photo.id)) {
+                    throw new SecurityException("Photo has not been delivered: " + photo.id);
+                }
+                photos.add(photo);
+            }
+        }
+
+        boolean locationAllowed = hasPermission(Manifest.permission.ACCESS_MEDIA_LOCATION);
+        Map<String, PhotoLocationCache.Location> cached = locationAllowed
+                ? cachedLocations(photos) : Collections.<String, PhotoLocationCache.Location>emptyMap();
+        JSONArray result = new JSONArray();
+        List<PhotoLocationCache.Entry> discovered = new ArrayList<PhotoLocationCache.Entry>(photos.size());
+        for (Photo photo : photos) {
+            PhotoLocationCache.Location location = photo.identity == null ? null
+                    : cached.get(photo.identity.key());
+            result.put(location == null ? readLocation(photo, locationAllowed, requestGeneration, discovered)
+                    : putLocation(new JSONObject().put("id", photo.id), location));
+        }
+        if (locationAllowed && !hasPermission(Manifest.permission.ACCESS_MEDIA_LOCATION)) {
+            throw new SecurityException("Photo location permission was revoked");
+        }
+        ensureActive(requestGeneration);
+        persistLocations(discovered, requestGeneration);
+        return result;
+    }
+
+    JSONObject addressPosition(String id) throws Exception {
+        if (!isPhotoId(id)) {
+            throw new IllegalArgumentException("Invalid photo id");
+        }
+        if (!hasPermission(Manifest.permission.ACCESS_MEDIA_LOCATION)) {
+            throw new SecurityException("Photo location permission is required");
+        }
+        long requestGeneration = currentGeneration();
+        Photo photo = deliveredPhoto(id, requestGeneration);
+        PhotoLocationCache.Location cached = photo.identity == null ? null
+                : cachedLocations(Collections.singletonList(photo)).get(photo.identity.key());
+        JSONObject result = cached == null ? readLocation(photo, true, requestGeneration, null)
+                : putLocation(new JSONObject().put("id", photo.id), cached);
+        if (!hasPermission(Manifest.permission.ACCESS_MEDIA_LOCATION)) {
+            throw new SecurityException("Photo location permission was revoked");
+        }
+        ensureActive(requestGeneration);
+        return result;
+    }
+
+    /** Weather requests are derived again from delivered, authorized original-photo metadata. */
+    List<PhotoWeatherStore.Request> weatherRequests(JSONArray candidates) throws Exception {
+        if (candidates.length() > 32) throw new IllegalArgumentException("Too many weather requests");
+        if (!hasPermission(Manifest.permission.ACCESS_MEDIA_LOCATION)) throw new SecurityException("Photo location permission is required");
+        long requestGeneration = currentGeneration();
+        Map<Photo, JSONObject> selected = new LinkedHashMap<>();
+        Set<String> zones = ZoneId.getAvailableZoneIds();
+        for (int i = 0; i < candidates.length(); i++) {
+            JSONObject candidate = candidates.getJSONObject(i);
+            String id = candidate.optString("photoId");
+            String zone = candidate.optString("zone");
+            if (!isPhotoId(id) || zone.length() > 80 || !zones.contains(zone)) continue;
+            Photo photo;
+            try {
+                photo = deliveredPhoto(id, requestGeneration);
+            } catch (SecurityException unavailable) {
+                ensureActive(requestGeneration);
+                continue;
+            }
+            if (photo.captured && photo.identity != null) selected.put(photo, candidate);
+        }
+        Map<String, PhotoLocationCache.Location> locations = cachedLocations(new ArrayList<>(selected.keySet()));
+        List<PhotoWeatherStore.Request> requests = new ArrayList<>();
+        for (Map.Entry<Photo, JSONObject> item : selected.entrySet()) {
+            Photo photo = item.getKey();
+            JSONObject candidate = item.getValue();
+            PhotoLocationCache.Location location = locations.get(photo.identity.key());
+            double latitude, longitude;
+            if (location == null) {
+                JSONObject position = readLocation(photo, true, requestGeneration, null);
+                if (!"gps".equals(position.optString("status"))) continue;
+                latitude = position.getDouble("lat");
+                longitude = position.getDouble("lng");
+            } else {
+                if (!location.hasGps) continue;
+                latitude = location.latitude;
+                longitude = location.longitude;
+            }
+            String zone = candidate.getString("zone");
+            ZoneId timeZone = ZoneId.of(zone);
+            LocalDate day = Instant.ofEpochMilli(photo.takenAt).atZone(timeZone).toLocalDate();
+            if (day.getYear() < 1940 || day.isAfter(LocalDate.now(timeZone))) continue;
+            String date = day.toString();
+            PhotoWeatherStore.Request request = new PhotoWeatherStore.Request(
+                    (int) Math.round(latitude * 10d), (int) Math.round(longitude * 10d),
+                    zone, date, photo.uri.toString(), photo.takenAt, photo.identity.changeToken);
+            if (request.key().equals(candidate.optString("key"))) requests.add(request);
+        }
+        ensureActive(requestGeneration);
+        if (!hasPermission(Manifest.permission.ACCESS_MEDIA_LOCATION)) throw new SecurityException("Photo location permission was revoked");
+        return requests;
+    }
+
+    byte[] image(String id, boolean full) throws Exception {
+        return image(id, full, PREVIEW_MAX_EDGE);
+    }
+
+    byte[] image(String id, boolean full, int maxEdge) throws Exception {
+        if (!isPhotoId(id)) {
+            throw new IllegalArgumentException("Invalid photo id");
+        }
+        if (maxEdge < THUMBNAIL_SIZE || maxEdge > PREVIEW_MAX_EDGE) {
+            throw new IllegalArgumentException("Invalid preview size");
+        }
+        long requestGeneration = currentGeneration();
+        Photo photo = deliveredPhoto(id, requestGeneration);
+
+        imagePermits.acquire();
+        try {
+            // clear() may have run while this request was waiting for a decode slot.
+            photo = deliveredPhoto(id, requestGeneration);
+            Bitmap bitmap = full ? decodePreview(photo.uri, maxEdge) : loadThumbnail(photo.uri);
+            try {
+                byte[] jpeg = encodeJpeg(bitmap, full ? 90 : 84);
+                ensureActive(requestGeneration);
+                return jpeg;
+            } finally {
+                bitmap.recycle();
+            }
+        } finally {
+            imagePermits.release();
+        }
+    }
+
+    TrashTarget trashTarget(String id) throws Exception {
+        if (!isPhotoId(id)) {
+            throw new IllegalArgumentException("Invalid photo id");
+        }
+        long requestGeneration = currentGeneration();
+        Photo photo = deliveredPhoto(id, requestGeneration);
+        if (photo.identity == null) {
+            throw new SecurityException("Photo identity is unavailable: " + id);
+        }
+        ensureActive(requestGeneration);
+        return new TrashTarget(photo.id, photo.uri, photo.identity.volume,
+                photo.identity.mediaVersion, photo.identity.changeToken);
+    }
+
+    void removed(TrashTarget target) {
+        synchronized (stateLock) {
+            if (catalog == null || !deliveredIds.contains(target.id)) {
+                throw new SecurityException("Photo has not been delivered: " + target.id);
+            }
+            Photo photo = catalog.photosById.get(target.id);
+            if (photo == null || photo.identity == null
+                    || !target.volume.equals(photo.identity.volume)
+                    || !target.mediaVersion.equals(photo.identity.mediaVersion)
+                    || !target.changeToken.equals(photo.identity.changeToken)) {
+                throw new SecurityException("Photo identity changed: " + target.id);
+            }
+            // Force the next catalogue request to re-query MediaStore. This also schedules
+            // removal of the deleted photo's private GPS cache row without resetting the UI.
+            generation++;
+            catalog = null;
+            deliveredIds.clear();
+            stateLock.notifyAll();
+        }
+    }
+
+    void clear() {
+        synchronized (stateLock) {
+            generation++;
+            catalog = null;
+            deliveredIds.clear();
+            stateLock.notifyAll();
+        }
+    }
+
+    void retire() {
+        synchronized (stateLock) {
+            retired = true;
+            clear();
+        }
+    }
+
+    private long currentGeneration() {
+        synchronized (stateLock) {
+            if (retired) throw new IllegalStateException("Device library session was retired");
+            return generation;
+        }
+    }
+
+    private Catalog catalogFor(long requestGeneration) throws Exception {
+        for (;;) {
+            synchronized (stateLock) {
+                requireActiveLocked(requestGeneration);
+                if (catalog != null && catalog.generation == requestGeneration) {
+                    return catalog;
+                }
+                if (!loading) {
+                    loading = true;
+                    loadingGeneration = requestGeneration;
+                    break;
+                }
+                try {
+                    stateLock.wait();
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw interrupted;
+                }
+            }
+        }
+
+        Catalog loaded = null;
+        Exception failure = null;
+        try {
+            loaded = scanCatalog(requestGeneration);
+        } catch (Exception exception) {
+            failure = exception;
+        } finally {
+            synchronized (stateLock) {
+                if (loading && loadingGeneration == requestGeneration) {
+                    loading = false;
+                    loadingGeneration = -1L;
+                }
+                if (failure == null && generation == requestGeneration) {
+                    catalog = loaded;
+                }
+                stateLock.notifyAll();
+            }
+        }
+        if (failure != null) {
+            throw failure;
+        }
+        ensureActive(requestGeneration);
+        return loaded;
+    }
+
+    private Catalog scanCatalog(long requestGeneration) throws Exception {
+        String[] projection = new String[] {
+                MediaStore.Images.Media._ID,
+                MediaStore.Images.Media.DATE_TAKEN,
+                MediaStore.Images.Media.DATE_MODIFIED,
+                MediaStore.Images.Media.SIZE,
+                MediaStore.Images.Media.VOLUME_NAME,
+                Build.VERSION.SDK_INT >= 30 ? MediaStore.Images.Media.GENERATION_MODIFIED
+                        : MediaStore.Images.Media.DATE_MODIFIED,
+                MediaStore.Images.Media.RELATIVE_PATH,
+                MediaStore.Images.Media.BUCKET_DISPLAY_NAME
+        };
+        List<Photo> photos = new ArrayList<Photo>();
+        Cursor cursor = resolver.query(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                projection,
+                null,
+                null,
+                null);
+        if (cursor == null) {
+            throw new IOException("MediaStore returned no cursor");
+        }
+        try {
+            int idColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID);
+            int takenColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_TAKEN);
+            int modifiedColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_MODIFIED);
+            int sizeColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.SIZE);
+            int volumeColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.VOLUME_NAME);
+            int generationColumn = cursor.getColumnIndexOrThrow(Build.VERSION.SDK_INT >= 30
+                    ? MediaStore.Images.Media.GENERATION_MODIFIED : MediaStore.Images.Media.DATE_MODIFIED);
+            int pathColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.RELATIVE_PATH);
+            int bucketColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.BUCKET_DISPLAY_NAME);
+            Map<String, String> versions = new HashMap<String, String>();
+            while (cursor.moveToNext()) {
+                long mediaId = cursor.getLong(idColumn);
+                long dateTaken = cursor.isNull(takenColumn) ? 0L : cursor.getLong(takenColumn);
+                long dateModifiedSeconds = cursor.isNull(modifiedColumn) ? 0L : cursor.getLong(modifiedColumn);
+                // Ignore malformed EXIF years before building the month slider.
+                boolean captured = dateTaken > 0L && dateTaken < 7258118400000L;
+                long takenAt = captured ? dateTaken : secondsToMillis(dateModifiedSeconds);
+                if (mediaId < 0L || takenAt <= 0L || takenAt >= 7258118400000L) {
+                    continue;
+                }
+                String path = normalizePath(cursor.isNull(pathColumn) ? null : cursor.getString(pathColumn));
+                if (("/" + path.toLowerCase(Locale.ROOT) + "/").contains("/.thumbnails/")) continue;
+                String bucket = cursor.isNull(bucketColumn) ? null : cursor.getString(bucketColumn);
+                String volume = cursor.isNull(volumeColumn) ? MediaStore.VOLUME_EXTERNAL
+                        : cursor.getString(volumeColumn);
+                boolean versionKnown = versions.containsKey(volume);
+                String mediaVersion = versions.get(volume);
+                if (!versionKnown) {
+                    mediaVersion = mediaStoreVersion(volume);
+                    versions.put(volume, mediaVersion);
+                }
+                long size = cursor.isNull(sizeColumn) ? 0L : cursor.getLong(sizeColumn);
+                long modifiedIdentity = cursor.isNull(generationColumn) ? 0L : cursor.getLong(generationColumn);
+                String changeToken = Build.VERSION.SDK_INT >= 30 ? "g:" + modifiedIdentity
+                        : "m:" + modifiedIdentity + ":s:" + size;
+                Uri uri = ContentUris.withAppendedId(MediaStore.Images.Media.getContentUri(volume), mediaId);
+                photos.add(new Photo(photoId(volume, mediaId), mediaId, uri, takenAt, captured, path,
+                        albumName(path, bucket), mediaVersion == null ? null
+                                : new PhotoLocationCache.Identity(
+                                        volume, mediaId, mediaVersion, changeToken)));
+            }
+        } finally {
+            cursor.close();
+        }
+        ensureActive(requestGeneration);
+
+        Collections.sort(photos, new Comparator<Photo>() {
+            @Override
+            public int compare(Photo left, Photo right) {
+                int dateOrder = Long.compare(right.takenAt, left.takenAt);
+                if (dateOrder != 0) return dateOrder;
+                int mediaOrder = Long.compare(right.numericId, left.numericId);
+                return mediaOrder != 0 ? mediaOrder : left.id.compareTo(right.id);
+            }
+        });
+
+        List<Photo> allPhotos = Collections.unmodifiableList(new ArrayList<Photo>(photos));
+        List<Photo> dcimPhotos = new ArrayList<Photo>();
+        Map<String, List<Photo>> photosByPath = new HashMap<String, List<Photo>>();
+        Map<String, String> namesByPath = new HashMap<String, String>();
+        Map<String, Photo> photosById = new HashMap<String, Photo>();
+        for (Photo photo : photos) {
+            photosById.put(photo.id, photo);
+            if (isDcimPath(photo.path)) {
+                dcimPhotos.add(photo);
+            }
+            if (!isDcimRoot(photo.path)) {
+                List<Photo> inPath = photosByPath.get(photo.path);
+                if (inPath == null) {
+                    inPath = new ArrayList<Photo>();
+                    photosByPath.put(photo.path, inPath);
+                    namesByPath.put(photo.path, photo.albumName);
+                }
+                inPath.add(photo);
+            }
+        }
+
+        List<Album> albums = new ArrayList<Album>();
+        albums.add(new Album("all", "所有照片", allPhotos));
+        albums.add(new Album("dcim", "DCIM", Collections.unmodifiableList(dcimPhotos)));
+        List<Album> folderAlbums = new ArrayList<Album>();
+        for (Map.Entry<String, List<Photo>> entry : photosByPath.entrySet()) {
+            folderAlbums.add(new Album(albumId(entry.getKey()), namesByPath.get(entry.getKey()),
+                    Collections.unmodifiableList(entry.getValue())));
+        }
+        Collections.sort(folderAlbums, new Comparator<Album>() {
+            @Override
+            public int compare(Album left, Album right) {
+                int nameOrder = left.name.compareToIgnoreCase(right.name);
+                return nameOrder != 0 ? nameOrder : left.id.compareTo(right.id);
+            }
+        });
+        albums.addAll(folderAlbums);
+
+        Map<String, Album> albumsById = new HashMap<String, Album>();
+        for (Album album : albums) {
+            albumsById.put(album.id, album);
+        }
+        Catalog result = new Catalog(
+                requestGeneration,
+                Collections.unmodifiableList(albums),
+                Collections.unmodifiableMap(albumsById),
+                Collections.unmodifiableMap(photosById));
+        scheduleCacheCleanup(result, requestGeneration);
+        return result;
+    }
+
+    private JSONObject readLocation(final Photo photo, boolean locationAllowed,
+            final long requestGeneration, List<PhotoLocationCache.Entry> discovered) throws Exception {
+        JSONObject result = new JSONObject().put("id", photo.id);
+        if (!locationAllowed) {
+            return result.put("status", "denied");
+        }
+
+        InputStream input = null;
+        try {
+            Uri original = MediaStore.setRequireOriginal(photo.uri);
+            input = resolver.openInputStream(original);
+            if (input == null) {
+                throw new FileNotFoundException("Unable to open original image");
+            }
+            ExifInterface exif = new ExifInterface(input);
+            float[] coordinates = new float[2];
+            if (!exif.getLatLong(coordinates)) {
+                PhotoLocationCache.Location location = new PhotoLocationCache.Location(
+                        false, 0.0d, 0.0d);
+                rememberLocation(photo, location, requestGeneration, discovered);
+                return putLocation(result, location);
+            }
+            double latitude = coordinates[0];
+            double longitude = coordinates[1];
+            if (!validCoordinates(latitude, longitude)) {
+                return result.put("status", "error");
+            }
+            PhotoLocationCache.Location location = new PhotoLocationCache.Location(
+                    true, latitude, longitude);
+            rememberLocation(photo, location, requestGeneration, discovered);
+            return putLocation(result, location);
+        } catch (SecurityException denied) {
+            return result.put("status", "denied");
+        } catch (Exception failure) {
+            return result.put("status", "error");
+        } finally {
+            if (input != null) {
+                try {
+                    input.close();
+                } catch (IOException ignored) {
+                    // The location result is already complete; a close failure is not metadata.
+                }
+            }
+        }
+    }
+
+    private Map<String, PhotoLocationCache.Location> cachedLocations(List<Photo> photos) {
+        List<PhotoLocationCache.Identity> identities = new ArrayList<PhotoLocationCache.Identity>(photos.size());
+        for (Photo photo : photos) {
+            if (photo.identity != null) identities.add(photo.identity);
+        }
+        return locationCache.read(identities);
+    }
+
+    private void persistLocation(final Photo photo, PhotoLocationCache.Location location,
+            final long requestGeneration) {
+        if (photo.identity == null) return;
+        locationCache.writeAsync(photo.identity, location, new PhotoLocationCache.Guard() {
+            @Override public boolean active() {
+                synchronized (stateLock) {
+                    return generation == requestGeneration
+                            && hasPermission(Manifest.permission.ACCESS_MEDIA_LOCATION);
+                }
+            }
+        });
+    }
+
+    private void rememberLocation(Photo photo, PhotoLocationCache.Location location,
+            long requestGeneration, List<PhotoLocationCache.Entry> discovered) {
+        if (photo.identity == null) return;
+        if (discovered == null) {
+            persistLocation(photo, location, requestGeneration);
+        } else {
+            discovered.add(new PhotoLocationCache.Entry(photo.identity, location));
+        }
+    }
+
+    private void persistLocations(List<PhotoLocationCache.Entry> discovered,
+            final long requestGeneration) {
+        if (discovered.isEmpty()) return;
+        locationCache.writeBatchAsync(discovered, new PhotoLocationCache.Guard() {
+            @Override public boolean active() {
+                synchronized (stateLock) {
+                    return generation == requestGeneration
+                            && hasPermission(Manifest.permission.ACCESS_MEDIA_LOCATION);
+                }
+            }
+        });
+    }
+
+    private void scheduleCacheCleanup(final Catalog current, final long requestGeneration) {
+        if (hasPartialImageAccess()) return;
+        final Set<String> mounted;
+        try {
+            mounted = MediaStore.getExternalVolumeNames(context);
+        } catch (RuntimeException unavailable) {
+            return;
+        }
+        List<PhotoLocationCache.Identity> snapshot = new ArrayList<PhotoLocationCache.Identity>(
+                current.photosById.size());
+        for (Photo photo : current.photosById.values()) {
+            if (photo.identity != null) snapshot.add(photo.identity);
+        }
+        final Set<String> validVolumes = new HashSet<String>();
+        if (Build.VERSION.SDK_INT >= 30) {
+            validVolumes.addAll(mounted);
+        } else if (mounted.contains(MediaStore.VOLUME_EXTERNAL_PRIMARY)) {
+            validVolumes.add(MediaStore.VOLUME_EXTERNAL_PRIMARY);
+        }
+        locationCache.cleanupAsync(snapshot, validVolumes, new PhotoLocationCache.Guard() {
+            @Override public boolean active() {
+                synchronized (stateLock) {
+                    return generation == requestGeneration && !hasPartialImageAccess();
+                }
+            }
+        });
+    }
+
+    private String mediaStoreVersion(String volume) {
+        try {
+            if (Build.VERSION.SDK_INT < 30
+                    && !MediaStore.VOLUME_EXTERNAL_PRIMARY.equals(volume)) return null;
+            String version = Build.VERSION.SDK_INT >= 30 ? MediaStore.getVersion(context, volume)
+                    : MediaStore.getVersion(context);
+            return version;
+        } catch (RuntimeException unavailable) {
+            // Never read or write a possibly stale row without a database identity.
+            return null;
+        }
+    }
+
+    private static JSONObject putLocation(JSONObject result, PhotoLocationCache.Location location)
+            throws Exception {
+        if (!location.hasGps) return result.put("status", "no-gps");
+        return result.put("lat", location.latitude).put("lng", location.longitude).put("status", "gps");
+    }
+
+    private Photo deliveredPhoto(String id, long requestGeneration) {
+        synchronized (stateLock) {
+            requireActiveLocked(requestGeneration);
+            if (!deliveredIds.contains(id) || catalog == null) {
+                throw new SecurityException("Photo has not been delivered: " + id);
+            }
+            Photo photo = catalog.photosById.get(id);
+            if (photo == null) {
+                throw new SecurityException("Photo is no longer available: " + id);
+            }
+            return photo;
+        }
+    }
+
+    private Bitmap loadThumbnail(Uri uri) throws IOException {
+        Bitmap bitmap = resolver.loadThumbnail(uri, new Size(THUMBNAIL_SIZE, THUMBNAIL_SIZE), null);
+        if (bitmap == null) {
+            throw new IOException("Unable to load thumbnail");
+        }
+        return bitmap;
+    }
+
+    private Bitmap decodePreview(Uri uri, final int maxEdge) throws IOException {
+        ImageDecoder.Source source = ImageDecoder.createSource(resolver, uri);
+        return ImageDecoder.decodeBitmap(source, new ImageDecoder.OnHeaderDecodedListener() {
+            @Override
+            public void onHeaderDecoded(ImageDecoder decoder, ImageDecoder.ImageInfo info, ImageDecoder.Source source) {
+                int width = info.getSize().getWidth();
+                int height = info.getSize().getHeight();
+                int longestEdge = Math.max(width, height);
+                if (width > 0 && height > 0 && longestEdge > maxEdge) {
+                    double scale = (double) maxEdge / (double) longestEdge;
+                    decoder.setTargetSize(
+                            Math.max(1, (int) Math.round(width * scale)),
+                            Math.max(1, (int) Math.round(height * scale)));
+                }
+                decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+                decoder.setMemorySizePolicy(ImageDecoder.MEMORY_POLICY_LOW_RAM);
+            }
+        });
+    }
+
+    private byte[] encodeJpeg(Bitmap bitmap, int quality) throws IOException {
+        LimitedOutputStream output = new LimitedOutputStream(MAX_JPEG_BYTES);
+        if (!bitmap.compress(Bitmap.CompressFormat.JPEG, quality, output)) {
+            throw new IOException("Unable to encode JPEG");
+        }
+        return output.toByteArray();
+    }
+
+    private boolean hasPermission(String permission) {
+        return context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private boolean hasPartialImageAccess() {
+        return Build.VERSION.SDK_INT >= 34
+                && hasPermission(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+                && !hasPermission(Manifest.permission.READ_MEDIA_IMAGES);
+    }
+
+    private void ensureActive(long requestGeneration) {
+        synchronized (stateLock) {
+            requireActiveLocked(requestGeneration);
+        }
+    }
+
+    private void requireActiveLocked(long requestGeneration) {
+        if (retired || generation != requestGeneration) {
+            throw new IllegalStateException("Device library session was cleared");
+        }
+    }
+
+    private static long secondsToMillis(long seconds) {
+        if (seconds <= 0L || seconds > Long.MAX_VALUE / 1000L) {
+            return 0L;
+        }
+        return seconds * 1000L;
+    }
+
+    private static String normalizePath(String value) {
+        if (value == null) {
+            return "";
+        }
+        String path = value.trim().replace('\\', '/');
+        while (path.startsWith("/")) {
+            path = path.substring(1);
+        }
+        while (path.endsWith("/")) {
+            path = path.substring(0, path.length() - 1);
+        }
+        return path;
+    }
+
+    private static String albumName(String path, String bucketName) {
+        if (bucketName != null && !bucketName.trim().isEmpty()) {
+            return bucketName.trim();
+        }
+        if (!path.isEmpty()) {
+            int slash = path.lastIndexOf('/');
+            return path.substring(slash + 1);
+        }
+        return "未分类";
+    }
+
+    private static boolean isDcimPath(String path) {
+        String lower = path.toLowerCase(Locale.ROOT);
+        return lower.equals("dcim") || lower.startsWith("dcim/");
+    }
+
+    private static boolean isDcimRoot(String path) {
+        return path.equalsIgnoreCase("dcim");
+    }
+
+    private static String albumId(String path) {
+        if (path.isEmpty()) {
+            return "a_root";
+        }
+        String encoded = Base64.encodeToString(
+                path.getBytes(StandardCharsets.UTF_8),
+                Base64.URL_SAFE | Base64.NO_PADDING | Base64.NO_WRAP);
+        return "a_" + encoded;
+    }
+
+    static String photoId(String volume, long mediaId) {
+        String encoded = Base64.encodeToString(volume.getBytes(StandardCharsets.UTF_8),
+                Base64.URL_SAFE | Base64.NO_PADDING | Base64.NO_WRAP);
+        return "p_" + encoded + "~" + mediaId;
+    }
+
+    static boolean isPhotoId(String id) {
+        return id != null && id.matches("p_[A-Za-z0-9_-]{1,256}~[0-9]{1,19}");
+    }
+
+    private static boolean validCoordinates(double latitude, double longitude) {
+        return !Double.isNaN(latitude)
+                && !Double.isInfinite(latitude)
+                && !Double.isNaN(longitude)
+                && !Double.isInfinite(longitude)
+                && latitude >= -90.0d
+                && latitude <= 90.0d
+                && longitude >= -180.0d
+                && longitude <= 180.0d;
+    }
+
+    private static final class Photo {
+        final String id;
+        final long numericId;
+        final Uri uri;
+        final long takenAt;
+        final boolean captured;
+        final String path;
+        final String albumName;
+        final PhotoLocationCache.Identity identity;
+
+        Photo(String id, long numericId, Uri uri, long takenAt, boolean captured, String path,
+                String albumName, PhotoLocationCache.Identity identity) {
+            this.id = id;
+            this.numericId = numericId;
+            this.uri = uri;
+            this.takenAt = takenAt;
+            this.captured = captured;
+            this.path = path;
+            this.albumName = albumName;
+            this.identity = identity;
+        }
+    }
+
+    static final class TrashTarget {
+        final String id;
+        final Uri uri;
+        final String volume;
+        final String mediaVersion;
+        final String changeToken;
+
+        TrashTarget(String id, Uri uri, String volume, String mediaVersion, String changeToken) {
+            this.id = id;
+            this.uri = uri;
+            this.volume = volume;
+            this.mediaVersion = mediaVersion;
+            this.changeToken = changeToken;
+        }
+    }
+
+    static final class WidgetPoint {
+        final double latitude;
+        final double longitude;
+        final long takenAt;
+        final int weight;
+
+        WidgetPoint(double latitude, double longitude, long takenAt, int weight) {
+            this.latitude = latitude;
+            this.longitude = longitude;
+            this.takenAt = takenAt;
+            this.weight = weight;
+        }
+    }
+
+    static final class WidgetSnapshot {
+        final int photoCount;
+        final int locatedCount;
+        final List<WidgetPoint> routePoints;
+        final List<WidgetPoint> heatPoints;
+
+        WidgetSnapshot(int photoCount, int locatedCount, List<WidgetPoint> routePoints,
+                List<WidgetPoint> heatPoints) {
+            this.photoCount = photoCount;
+            this.locatedCount = locatedCount;
+            this.routePoints = Collections.unmodifiableList(new ArrayList<WidgetPoint>(routePoints));
+            this.heatPoints = Collections.unmodifiableList(new ArrayList<WidgetPoint>(heatPoints));
+        }
+    }
+
+    static final class WidgetAlbumOption {
+        final String id;
+        final String name;
+        final int count;
+
+        WidgetAlbumOption(String id, String name, int count) {
+            this.id = id;
+            this.name = name;
+            this.count = count;
+        }
+    }
+
+    static final class WidgetMeta {
+        final List<WidgetAlbumOption> albums;
+        final List<Integer> years;
+
+        WidgetMeta(List<WidgetAlbumOption> albums, List<Integer> years) {
+            this.albums = Collections.unmodifiableList(new ArrayList<WidgetAlbumOption>(albums));
+            this.years = Collections.unmodifiableList(new ArrayList<Integer>(years));
+        }
+    }
+
+    private static final class Album {
+        final String id;
+        final String name;
+        final List<Photo> photos;
+
+        Album(String id, String name, List<Photo> photos) {
+            this.id = id;
+            this.name = name;
+            this.photos = photos;
+        }
+    }
+
+    private static final class Catalog {
+        final long generation;
+        final List<Album> albums;
+        final Map<String, Album> albumsById;
+        final Map<String, Photo> photosById;
+
+        Catalog(long generation, List<Album> albums, Map<String, Album> albumsById,
+                Map<String, Photo> photosById) {
+            this.generation = generation;
+            this.albums = albums;
+            this.albumsById = albumsById;
+            this.photosById = photosById;
+        }
+    }
+
+    private static final class LimitedOutputStream extends OutputStream {
+        private final int limit;
+        private final ByteArrayOutputStream delegate = new ByteArrayOutputStream();
+
+        LimitedOutputStream(int limit) {
+            this.limit = limit;
+        }
+
+        @Override
+        public void write(int value) throws IOException {
+            ensureCapacity(1);
+            delegate.write(value);
+        }
+
+        @Override
+        public void write(byte[] buffer, int offset, int length) throws IOException {
+            if (buffer == null) {
+                throw new NullPointerException("buffer");
+            }
+            if (offset < 0 || length < 0 || offset > buffer.length - length) {
+                throw new IndexOutOfBoundsException();
+            }
+            ensureCapacity(length);
+            delegate.write(buffer, offset, length);
+        }
+
+        byte[] toByteArray() {
+            return delegate.toByteArray();
+        }
+
+        private void ensureCapacity(int additional) throws IOException {
+            if (additional > limit - delegate.size()) {
+                throw new IOException("Encoded image exceeds memory limit");
+            }
+        }
+    }
+}

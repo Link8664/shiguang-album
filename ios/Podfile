@@ -1,0 +1,7 @@
+platform :ios, '16.0'
+project 'Shiguang.xcodeproj'
+
+target 'Shiguang' do
+  pod 'AMap3DMap', '11.2.100'
+  pod 'AMapFoundation', '1.9.5'
+end

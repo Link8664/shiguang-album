@@ -1,0 +1,20 @@
+.trail-icon-dot {
+  display:block;
+  box-sizing:border-box;
+  width:12px;
+  height:12px;
+  flex:none;
+  border:2px solid #fff;
+  border-radius:50%;
+  background:var(--map-trail,#477b70);
+  box-shadow:0 1px 4px #18352d42;
+}
+
+.trail-icon-trigger .trail-icon-dot,
+.trail-icon-choices .trail-icon-dot { margin:8px; }
+
+.trail-icon-hidden-preview { color:var(--app-muted); }
+
+.leaflet-container .trail-walker .trail-icon-dot { margin:20px 10px 4px; }
+.leaflet-container .trail-walker--hidden { opacity:0; filter:none; }
+.leaflet-container .trail-walker--hidden > * { animation:none; }

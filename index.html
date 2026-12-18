@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#173f35" />
+    <meta
+      name="description"
+      content="拾光是一款记录生活足迹的地图相册。按时间或地点寻找照片，回放走过的旅程。相册数据在设备内处理。"
+    />
+    <title>拾光 · 地图相册</title>
+    <link rel="icon" href="/touch-icon.png" type="image/png" />
+    <link rel="apple-touch-icon" href="/touch-icon.png" />
+    <link rel="stylesheet" href="/download.css" />
+    <script defer src="/download.js"></script>
+  </head>
+  <body>
+    <main class="download-page">
+      <section class="hero" aria-labelledby="page-title">
+        <div class="brand" aria-label="拾光">
+          <img class="brand-mark" src="/touch-icon.png" alt="" width="42" height="42" />
+          <span>拾光</span>
+        </div>
+
+        <div class="hero-copy">
+          <h1 id="page-title">循着足迹<br />重温时光</h1>
+          <p class="intro">拾光让照片有了时间与地点的脉络。寻找一座城市的回忆，或沿着拍摄记录重走一段旅程。</p>
+
+          <div class="download-actions">
+            <a
+              id="apk-download"
+              class="download-button"
+              href="/downloads/Shiguang-1.0.20.apk"
+              data-public-origin="https://shiguang-photo-album-q7m2.willingtong.chatgpt.site"
+              download="Shiguang-1.0.20.apk"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M12 3v11m0 0 4-4m-4 4-4-4M5 18v2h14v-2" />
+              </svg>
+              下载 Android 版
+            </a>
+            <button type="button" class="copy-download" id="copy-download" hidden>复制下载链接</button>
+          </div>
+          <p class="copy-status" id="copy-status" role="status"></p>
+          <input class="download-url" id="download-url" type="url" aria-label="APK 下载链接" readonly hidden />
+          <p class="version">Android 10 及以上 · ARM64 · 1.0.20</p>
+          <div class="explore-actions">
+            <a class="detail-link" href="https://shiguang-android-personal.willingtong.chatgpt.site/">个人下载与源码包</a>
+            <a class="iphone-link" href="/iphone/">iPhone 网页体验</a>
+            <a class="demo-link" href="#demo">互动演示</a>
+            <a class="detail-link" href="#features">功能介绍</a>
+            <a class="detail-link" href="#how-it-works">实现原理</a>
+            <a class="detail-link" href="#privacy">隐私说明</a>
+          </div>
+        </div>
+
+        <div class="hero-art" aria-hidden="true">
+          <svg class="memory-map" viewBox="0 0 640 680" role="presentation">
+            <defs>
+              <linearGradient id="paper" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0" stop-color="#fffdf5" />
+                <stop offset="1" stop-color="#f3ead4" />
+              </linearGradient>
+              <filter id="shadow" x="-30%" y="-30%" width="160%" height="170%">
+                <feDropShadow dx="0" dy="18" stdDeviation="17" flood-color="#102f28" flood-opacity=".2" />
+              </filter>
+            </defs>
+
+            <path class="map-line line-one" d="M-30 135c96-34 143 59 213 25 61-30 62-116 152-90 88 25 81 126 176 132 66 5 99-26 159-4" />
+            <path class="map-line line-two" d="M35 545c83-87 136-14 208-65 61-43 38-126 115-149 91-27 134 44 257-18" />
+            <path class="map-line line-three" d="M123-20c-5 91 61 111 33 189-26 72-93 90-64 176 27 81 121 63 130 170 6 72-41 110-24 185" />
+
+            <g class="photo-card back-card" filter="url(#shadow)" transform="translate(318 68) rotate(9)">
+              <rect width="236" height="290" rx="8" fill="url(#paper)" />
+              <rect x="17" y="17" width="202" height="212" rx="4" fill="#d5b962" />
+              <circle cx="169" cy="71" r="23" fill="#fae9a1" />
+              <path d="M17 180c38-44 66-56 99-20 23-38 51-45 103 13v56H17Z" fill="#315e4d" />
+              <path d="M17 201c35-21 69-22 101 0 37-30 67-22 101 5v23H17Z" fill="#193e35" />
+            </g>
+
+            <g class="photo-card front-card" filter="url(#shadow)" transform="translate(115 244) rotate(-7)">
+              <rect width="286" height="342" rx="9" fill="url(#paper)" />
+              <rect x="20" y="20" width="246" height="248" rx="5" fill="#b7d0bc" />
+              <path d="M20 194c46-50 73-64 117-18 29-52 72-74 129 1v91H20Z" fill="#315e4d" />
+              <path d="M20 226c49-28 92-25 130 4 41-31 81-28 116 0v38H20Z" fill="#183f35" />
+              <circle cx="205" cy="78" r="29" fill="#f2cf66" />
+              <path d="M159 45c-16 29-14 55 6 80M177 39c-9 37 1 65 30 85" fill="none" stroke="#fff8df" stroke-width="4" stroke-linecap="round" opacity=".55" />
+              <text x="143" y="307" fill="#315e4d" text-anchor="middle" font-size="16" font-family="sans-serif" letter-spacing="3">去年秋天 · 杭州</text>
+            </g>
+
+            <g class="pin" transform="translate(479 417)">
+              <path d="M0 0c0-34 27-61 61-61s61 27 61 61c0 52-61 107-61 107S0 52 0 0Z" fill="#f0c95d" />
+              <circle cx="61" cy="0" r="26" fill="#fff8df" />
+              <circle cx="61" cy="0" r="12" fill="#193f35" />
+            </g>
+
+            <circle class="map-dot" cx="69" cy="161" r="7" />
+            <circle class="map-dot" cx="550" cy="590" r="5" />
+            <circle class="map-dot" cx="93" cy="494" r="4" />
+          </svg>
+        </div>
+      </section>
+      <section class="demo-section" id="demo" aria-labelledby="demo-heading">
+        <div class="demo-description">
+          <h2 id="demo-heading">时间与地点相连</h2>
+          <p>翻阅相册时，地图同步定位拍摄地点。也可以从地图上的热点出发，重温在那里拍下的瞬间。</p>
+          <div class="demo-steps" role="group" aria-label="选择演示">
+            <button type="button" data-demo-step="scroll" aria-pressed="true">按时间浏览</button>
+            <button type="button" data-demo-step="tap" aria-pressed="false">按地点探索</button>
+          </div>
+          <p class="demo-caption" id="demo-caption">照片随着日期切换，地图同步定位。</p>
+        </div>
+        <figure class="demo-view" aria-label="地图与照片联动演示">
+          <div class="demo-map">
+            <span class="demo-water" aria-hidden="true"></span>
+            <span class="demo-route" aria-hidden="true"></span>
+            <button type="button" class="demo-hotspot demo-hotspot-kyoto" aria-label="查看京都照片"></button>
+            <button type="button" class="demo-hotspot demo-hotspot-fuji" aria-label="查看富士山照片"></button>
+            <div class="demo-marker" aria-hidden="true"><img src="/demo-photos/kyoto-temple.webp" alt="" loading="lazy" width="68" height="68" /></div>
+            <strong id="demo-place">京都</strong>
+          </div>
+          <div class="demo-album">
+            <div class="demo-album-heading"><span aria-hidden="true"></span><time id="demo-date" datetime="2024-04-12">4 月 12 日</time></div>
+            <div class="demo-photos">
+              <div class="demo-photo-row"><img src="/demo-photos/kyoto-temple.webp" alt="京都街景" loading="lazy" /><img src="/demo-photos/kyoto-street.webp" alt="京都旅拍" loading="lazy" /><img src="/demo-photos/kyoto-temple.webp" alt="京都街景" loading="lazy" /></div>
+              <div class="demo-photo-row" hidden><img src="/demo-photos/fuji-lake.webp" alt="富士山湖畔" loading="lazy" /><img src="/demo-photos/fuji-town.webp" alt="富士山周边" loading="lazy" /><img src="/demo-photos/fuji-lake.webp" alt="富士山湖畔" loading="lazy" /></div>
+            </div>
+          </div>
+          <figcaption class="demo-credit">示例摄影来自 Unsplash</figcaption>
+        </figure>
+      </section>
+
+      <section class="detail-section" id="features" aria-labelledby="features-heading">
+        <h2 id="features-heading">发现相册里的回忆</h2>
+        <ul class="feature-list">
+          <li>
+            <h3>按时间与地点探索</h3>
+            <p>用日历选定一段时光，或搜索一座城市。地图热力图汇聚照片的拍摄地点，轻触热点就能找到附近的回忆。</p>
+          </li>
+          <li>
+            <h3>重走那段旅程</h3>
+            <p>按拍摄顺序回放足迹，可选择 BRouter 驾车或步行路线，镜头沿路跟随。跨城市保留缩放过渡，还能调整倍速、气泡、路线移动时间和回放图标。</p>
+          </li>
+          <li>
+            <h3>细看每个瞬间</h3>
+            <p>历年今日让同一天的回忆在地图上相遇。回看照片和足迹时，可同步显示拍摄地天气、温度、节日和经授权的本地日历生日。</p>
+          </li>
+          <li>
+            <h3>把足迹做成作品</h3>
+            <p>选择旅迹图册、风物手账或城市夜航，自选照片、标题和地图视角。支持高德底图与离线底图，制作热力海报、带镜头过渡的 GIF 或高清足迹视频。照片气泡与底部轮播均可自定义，生成路线时可选择已下载的离线路网。</p>
+          </li>
+          <li>
+            <h3>桌面上的时光</h3>
+            <p>将指定时间、相册和区域的热力分布、拍摄足迹放在 Android 桌面。每个组件可独立设置与刷新，点开就能回到相册。</p>
+          </li>
+          <li>
+            <h3>选择喜欢的颜色</h3>
+            <p>暖阳、远海和石墨三款主题自动适配系统深浅模式。回放图标可以换成自己的照片、Emoji 或完全隐藏。</p>
+          </li>
+        </ul>
+      </section>
+
+      <section class="detail-section" id="how-it-works" aria-labelledby="principle-heading">
+        <h2 id="principle-heading">拾光如何工作</h2>
+        <ol class="principle-list">
+          <li>
+            <h3>整理照片的拍摄记录</h3>
+            <p>读取已授权的系统相册，按拍摄时间整理，并从照片的 EXIF 信息中提取已有的 GPS 坐标。</p>
+          </li>
+          <li>
+            <h3>将拍摄地点汇成足迹</h3>
+            <p>在设备内完成空间聚合，生成热力图。根据时间顺序连接记录，并随地图范围筛选照片。</p>
+          </li>
+          <li>
+            <h3>让回忆随时可翻阅</h3>
+            <p>本机 SQLite 缓存拍摄位置，按需加载照片缩略图。再次打开时可复用索引，减少重复解析。轨迹依据照片拍摄记录生成。</p>
+          </li>
+        </ol>
+      </section>
+
+      <section class="detail-section privacy-section" id="privacy" aria-labelledby="privacy-heading">
+        <h2 id="privacy-heading">回忆留在你的设备</h2>
+        <p class="privacy-lead">无需注册拾光账号。原始照片、缩略图、自选头像和相册索引均在设备内处理，无需上传到拾光的服务器。</p>
+        <dl class="privacy-list">
+          <div>
+            <dt>你决定访问哪些照片</dt>
+            <dd>Android 依照系统授权范围读取照片及位置，你可以随时调整权限。iPhone 网页在浏览器内处理你主动选中的照片。</dd>
+          </div>
+          <div>
+            <dt>离线也能翻阅</dt>
+            <dd>Android 内置世界地图，断网时仍可浏览相册、查看热力图、回放足迹和制作海报。已安装的离线路网可用于本机路线计算。桌面小组件利用已缓存的位置生成区域分布。</dd>
+          </div>
+          <div>
+            <dt>分享由你选择</dt>
+            <dd>海报、动图和视频在手机上生成，保存或打开系统分享面板前均可预览，并可独立隐藏照片、城市名及精确位置。</dd>
+          </div>
+          <div>
+            <dt>定位和地址按需获取</dt>
+            <dd>点击定位按钮才会请求设备当前位置。首次同意地址查询后，主动查看照片地址时会调用 Android 系统地址服务，该服务可能联网。地址缓存保存在本机，最长有效期 7 天，可随时清除，授权也可以取消。</dd>
+          </div>
+          <div>
+            <dt>在线地图服务</dt>
+            <dd>经你同意开启高德后，设备会直接向高德请求地图，地点搜索会提交输入的关键词。高德 SDK 可能处理提供服务所需的网络与设备信息。<a href="https://lbs.amap.com/pages/privacy/">高德开放平台隐私权政策</a></dd>
+          </div>
+          <div>
+            <dt>可选天气与日历</dt>
+            <dd>节日离线识别。开启生日功能后才会读取本地日历生日。开启历史天气后，设备向 Open-Meteo 提交拍摄日期和约 0.1° 的位置网格查询估算天气，按天缓存于本机，可关闭或清除。<a href="https://open-meteo.com/en/license">Open-Meteo 数据许可</a></dd>
+          </div>
+        </dl>
+      </section>
+
+      <section class="iphone-section" aria-labelledby="iphone-heading">
+        <h2 id="iphone-heading">也可以在 iPhone 上体验</h2>
+        <p>通过 Safari 打开拾光，体验示例相册或选择自己的照片。常用时可从 Safari 的共享菜单添加到主屏幕。</p>
+        <a class="iphone-link" href="/iphone/">打开网页体验</a>
+      </section>
+    </main>
+  </body>
+</html>

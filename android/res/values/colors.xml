@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="album_icon_background">#173F35</color>
+    <color name="widget_text_primary">#173F35</color>
+    <color name="widget_text_muted">#557066</color>
+    <color name="widget_icon_tint">#315D47</color>
+    <color name="widget_config_bg">#F7F4E9</color>
+    <color name="widget_config_card">#EEE9DD</color>
+    <color name="widget_accent">#315D47</color>
+    <color name="widget_picker_panel">#FFFDF8</color>
+    <color name="widget_picker_border">#C8C5B9</color>
+    <color name="widget_picker_selected">#DCEADF</color>
+    <color name="widget_picker_action">#315D47</color>
+</resources>

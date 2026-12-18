@@ -1,0 +1,242 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/widget_config_bg">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="20dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="sans-serif-medium"
+            android:text="@string/widget_config_title"
+            android:textColor="@color/widget_text_primary"
+            android:textSize="24sp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="@string/widget_privacy_tip"
+            android:textColor="@color/widget_text_muted"
+            android:textSize="13sp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="22dp"
+            android:text="@string/widget_album_label"
+            android:textColor="@color/widget_text_primary"
+            android:textStyle="bold" />
+
+        <cn.shiguang.album.ModernPickerSpinner
+            android:id="@+id/widget_album_spinner"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginTop="6dp"
+            android:background="@drawable/widget_picker_field"
+            android:contentDescription="@string/widget_album_label"
+            android:paddingStart="16dp"
+            android:paddingEnd="48dp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:text="@string/widget_period_label"
+            android:textColor="@color/widget_text_primary"
+            android:textStyle="bold" />
+
+        <RadioGroup
+            android:id="@+id/widget_period_group"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp">
+
+            <RadioButton
+                android:id="@+id/widget_period_month"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:checked="true"
+                android:text="@string/widget_period_month"
+                android:textColor="@color/widget_text_primary" />
+
+            <RadioButton
+                android:id="@+id/widget_period_year"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:text="@string/widget_period_year"
+                android:textColor="@color/widget_text_primary" />
+
+            <RadioButton
+                android:id="@+id/widget_period_recent"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:text="@string/widget_period_recent"
+                android:textColor="@color/widget_text_primary" />
+
+            <RadioButton
+                android:id="@+id/widget_period_all"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:text="@string/widget_period_all"
+                android:textColor="@color/widget_text_primary" />
+
+            <RadioButton
+                android:id="@+id/widget_period_specific_year"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:text="@string/widget_period_specific_year"
+                android:textColor="@color/widget_text_primary" />
+        </RadioGroup>
+
+        <cn.shiguang.album.ModernPickerSpinner
+            android:id="@+id/widget_year_spinner"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginTop="4dp"
+            android:background="@drawable/widget_picker_field"
+            android:contentDescription="@string/widget_period_specific_year"
+            android:paddingStart="16dp"
+            android:paddingEnd="48dp"
+            android:visibility="gone" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:text="@string/widget_place_label"
+            android:textColor="@color/widget_text_primary"
+            android:textStyle="bold" />
+
+        <cn.shiguang.album.ModernPickerSpinner
+            android:id="@+id/widget_place_spinner"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginTop="6dp"
+            android:background="@drawable/widget_picker_field"
+            android:contentDescription="@string/widget_place_label"
+            android:paddingStart="16dp"
+            android:paddingEnd="48dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="@string/widget_place_hint"
+            android:textColor="@color/widget_text_muted"
+            android:textSize="13sp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:text="@string/widget_viewport_label"
+            android:textColor="@color/widget_text_primary"
+            android:textStyle="bold" />
+
+        <RadioGroup
+            android:id="@+id/widget_viewport_group"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp">
+
+            <RadioButton
+                android:id="@+id/widget_viewport_auto"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:checked="true"
+                android:text="@string/widget_viewport_auto"
+                android:textColor="@color/widget_text_primary" />
+
+            <RadioButton
+                android:id="@+id/widget_viewport_area"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:text="@string/widget_viewport_area"
+                android:textColor="@color/widget_text_primary" />
+
+            <RadioButton
+                android:id="@+id/widget_viewport_china"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:text="@string/widget_viewport_china"
+                android:textColor="@color/widget_text_primary" />
+
+            <RadioButton
+                android:id="@+id/widget_viewport_world"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:text="@string/widget_viewport_world"
+                android:textColor="@color/widget_text_primary" />
+        </RadioGroup>
+
+        <TextView
+            android:id="@+id/widget_zoom_value"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:text="@string/widget_zoom_label"
+            android:textColor="@color/widget_text_primary"
+            android:textStyle="bold" />
+
+        <SeekBar
+            android:id="@+id/widget_zoom_seek"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:max="12"
+            android:progress="4" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:text="@string/widget_mode_label"
+            android:textColor="@color/widget_text_primary"
+            android:textStyle="bold" />
+
+        <RadioGroup
+            android:id="@+id/widget_mode_group"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp">
+
+            <RadioButton
+                android:id="@+id/widget_mode_heat"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:checked="true"
+                android:text="@string/widget_mode_heat"
+                android:textColor="@color/widget_text_primary" />
+
+            <RadioButton
+                android:id="@+id/widget_mode_route"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:text="@string/widget_mode_route"
+                android:textColor="@color/widget_text_primary" />
+
+            <RadioButton
+                android:id="@+id/widget_mode_both"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:text="@string/widget_mode_both"
+                android:textColor="@color/widget_text_primary" />
+        </RadioGroup>
+
+        <Button
+            android:id="@+id/widget_apply"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginTop="24dp"
+            android:backgroundTint="@color/widget_accent"
+            android:text="@string/widget_apply"
+            android:textColor="#FFFFFF" />
+    </LinearLayout>
+</ScrollView>

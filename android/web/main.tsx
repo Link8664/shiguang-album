@@ -1,0 +1,1613 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import { ArrowLeft, Check, Images, Image as ImageIcon, ImageOff, CalendarDays, Search, Play, Pause, Route, Maximize2, Minimize2, X, Database, ChevronRight, Settings, Share2, PanelsTopLeft, Pin, Map, Train } from 'lucide-react';
+import { demoAlbums, type Photo } from '../../src/data';
+import { localDemoPhotos } from '../../src/localExamples';
+import { filterPhotos, formatPhotoDate, haversineKm } from '../../src/lib/photos';
+import DayGrid from './DayGrid';
+import SheetHandle from './SheetHandle';
+import { inViewport, type Viewport } from './viewport';
+import OfflinePhotoMap, { type MapSelection } from '../../src/components/OfflinePhotoMap';
+import NativePhotoMap from './NativePhotoMap';
+import PhotoViewer from './PhotoViewer';
+import DateRangeDialog from './DateRangeDialog';
+import { read, readIndex, type Access, type Album } from './library';
+import { positionReader } from './positions';
+import MapDiagnostics, { appendMapLog, type MapLogEntry } from './MapDiagnostics';
+import PlaceSearch, { type PlaceResult } from './PlaceSearch';
+import { localPlaces, nearbyCity } from './places';
+import { photoTrail, playbackDates, playbackInterval, readPlaybackSpeed, trailBreaks, trailPoints, type PlaybackSpeed, type TrailStop, type TrailFrame } from './trail';
+import { usePhotoFollow } from './usePhotoFollow';
+import TrailIconPicker, { TrailIconPreview } from './TrailIconPicker';
+import { encodeTrailIcon, readTrailIcon, type TrailIcon } from '../../src/lib/trailIcon';
+import StartupScreen from './StartupScreen';
+import AlbumMark from './AlbumMark';
+import CoordinateProgress from './CoordinateProgress';
+import TrailSpeedPicker from './TrailSpeedPicker';
+import TrailProgress from './TrailProgress';
+import CacheDialog from './CacheDialog';
+import DiscoveryPage from './DiscoveryPage';
+import { AnniversaryMapYearSelector } from './OnThisDay.tsx';
+import { buildAnniversaryModel, anniversaryPhotos, type AnniversarySelection, type AnniversaryDate } from './onThisDay';
+import ShareComposer, { type ShareSource } from './ShareComposer';
+import SkinPicker from './SkinPicker';
+import { readSkin, SKIN_STORAGE_KEY, type Skin } from './skin';
+import { usePageSwipe } from './usePageSwipe';
+import BubbleSettings from './BubbleSettings.tsx';
+import { readBubbleStyle, type BubbleStyle } from './bubbleSettings';
+import { CAMERA_SPEEDS, readCameraSpeed } from './cameraMotion';
+import { pickStartupAlbum, readDefaultAlbumPreference, readLastAlbumId, saveDefaultAlbumPreference, saveLastAlbumId, type DefaultAlbumPreference } from './defaultAlbum';
+import { useGeoAlbums, type GeoAlbum } from './geoAlbums';
+import { encodeWidgetPlaces, parseWidgetOpenRequest, resolveWidgetTimeRange, summarizeWidgetPlaces, widgetBoundsView, type WidgetOpenRequest } from './widgetSync';
+import { buildTripEdges, readTransportEmojis, type TripEdge, type TransportEmoji } from './roadRoutes';
+import RoadNetworkDialog from './RoadNetworkDialog';
+import TripConnections from './TripConnections';
+import { readPlaybackRouteMode, usePlaybackRoutes, type PlaybackRouteMode } from './usePlaybackRoutes';
+import { ROAD_MOVE_LIMITS, readRoadMoveLimit, roadMotionDuration } from './routeMotion';
+import { contextDay, photoCelebrations, celebrationLabel, trailCelebrations, weatherStatusLabel } from './weatherDisplay';
+import { usePhotoWeather } from './usePhotoWeather';
+import { useBirthdayDates } from './useBirthdayDates';
+import type { TrailMapContext } from './TrailMapContext';
+import ChoiceSelect, { closeChoiceSelect } from './ChoiceSelect';
+import '../../src/styles.css';
+import './mobile.css';
+import './theme.css';
+import './photoContext.css';
+
+declare global { interface Window { albumBack?: () => boolean } }
+const newestDemo = [...localDemoPhotos].reverse();
+const emptyPhotos: Photo[] = [];
+const routeOptions = [{ value: 'photo', label: '照片连线' }, { value: 'car', label: '沿道路 · 驾车' }, { value: 'foot', label: '沿道路 · 步行' }];
+const samples = demoAlbums.map(album => ({ ...album, count: localDemoPhotos.filter(p => p.albumId === album.id).length }));
+const initialPath = document.querySelector<HTMLMetaElement>('meta[name=device-path]')!.content;
+const albumName = (a: Album) => a.name === 'Camera' ? '相机' : a.id === 'dcim' ? 'DCIM' : a.name;
+
+// Android supplies the initial value and live updates. The standalone preview
+// gets the same palette from its browser's system preference.
+const root = document.documentElement;
+root.dataset.skin = readSkin();
+const browserTheme = matchMedia('(prefers-color-scheme: dark)');
+let nativeTheme = root.dataset.colorScheme === 'light' || root.dataset.colorScheme === 'dark';
+const syncBrowserTheme = () => {
+  if (!nativeTheme) root.dataset.colorScheme = browserTheme.matches ? 'dark' : 'light';
+};
+syncBrowserTheme();
+browserTheme.addEventListener('change', syncBrowserTheme);
+window.addEventListener('album-system-theme', event => {
+  const theme = (event as CustomEvent<string>).detail;
+  if (theme !== 'light' && theme !== 'dark') return;
+  nativeTheme = true;
+  root.dataset.colorScheme = theme;
+});
+type StopPlayback = {
+  id: number; status: 'loading' | 'playing' | 'paused' | 'finished';
+  dates: [number, number];
+  area: { bounds: Viewport | null; place: MapSelection | null };
+  stops: TrailStop[];
+  points: TrailFrame['points'];
+  breaks: number[];
+  edges?: readonly TripEdge[];
+  /** Stable preparation token, independent from redraws and emoji edits. */
+  tripId?: number;
+  step: number;
+  seek: number;
+};
+type PendingWidgetRoute = {
+  albumId: string;
+  range: [number, number] | null;
+  area: StopPlayback['area'];
+};
+type DevicePosition = { request:number; lat:number; lng:number; accuracy:number };
+type PendingDelete = { photo: Photo; path: string };
+type AddressResult = { address?: string; enabled?: boolean; approximate?: string; error?: string };
+let nextTarget = 0;
+
+function insidePlaybackArea(photo: Photo, { place, bounds }: StopPlayback['area']): photo is Photo & { lat: number; lng: number } {
+  if (photo.lat === undefined || photo.lng === undefined) return false;
+  if (place) return haversineKm(photo.lat, photo.lng, place.lat, place.lng) <= place.radiusKm;
+  return !bounds || inViewport(photo, bounds);
+}
+
+function placeLookupResult(request: number, places: PlaceResult[], error?: string) {
+  window.dispatchEvent(new CustomEvent('album-place-results', { detail: { request, places, error } }));
+}
+
+function TripConnectionsSheet({ edges, onChange, onClose }: {
+  edges: readonly TripEdge[];
+  onChange: (key: string, emoji: TransportEmoji) => void;
+  onClose: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const node = dialog.current;
+    node?.showModal();
+    return () => node?.close();
+  }, []);
+  return <dialog ref={dialog} className="cache-dialog" aria-label="跨城交通方式"
+    onCancel={event => { event.preventDefault(); onClose(); }}
+    onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
+    <header className="cache-dialog-header"><Train size={22}/><h2>跨城交通方式</h2>
+      <button type="button" className="icon-button" aria-label="关闭跨城交通" onClick={onClose}><X size={20}/></button>
+    </header>
+    <div className="cache-dialog-body"><TripConnections edges={edges} onEmojiChange={onChange}/></div>
+  </dialog>;
+}
+
+function App() {
+  const [path, setPath] = useState(initialPath);
+  const [access, setAccess] = useState<Access>();
+  const [albums, setAlbums] = useState<Album[]>();
+  const [album, setAlbum] = useState<Album>();
+  const [photos, setPhotos] = useState<Photo[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [positionError, setPositionError] = useState(false);
+  const [mapError, setMapError] = useState('');
+  const [mapLog, setMapLog] = useState<MapLogEntry[]>([]);
+  const [online, setOnline] = useState(false);
+  const [mapConfigured, setMapConfigured] = useState(false);
+  const [panel, setPanel] = useState(false);
+  const [discoveryOpen, setDiscoveryOpen] = useState(false);
+  const [albumPickerOpen, setAlbumPickerOpen] = useState(false);
+  const [denied, setDenied] = useState(false);
+  const [reload, setReload] = useState(0);
+  const [libraryRevision, setLibraryRevision] = useState(0);
+  const [visible, setVisible] = useState<Photo[]>([]);
+  const [range, setRange] = useState<[number, number] | null>(null);
+  const [anniversary, setAnniversary] = useState<AnniversarySelection | null>(null);
+  const [anniversaryDate, setAnniversaryDate] = useState<AnniversaryDate>();
+  const [overviewFit, setOverviewFit] = useState(0);
+  const [shareSource, setShareSource] = useState<ShareSource | null>(null);
+  const [skin, setSkin] = useState<Skin>(readSkin);
+  const [widgetPeriod, setWidgetPeriod] = useState<WidgetOpenRequest>();
+  const [widgetRoute, setWidgetRoute] = useState<PendingWidgetRoute | null>(null);
+  const [widgetPlaybackArea, setWidgetPlaybackArea] = useState<StopPlayback['area']>();
+  const [wholeYearPlayback, setWholeYearPlayback] = useState(false);
+  const [place, setPlace] = useState<MapSelection | null>(null);
+  const [bounds, setBounds] = useState<Viewport | null>(null);
+  const browseViewport = useRef<Viewport | null>(null);
+  const [scrolled, setScrolled] = useState(false);
+  const [mapHeight, setMapHeight] = useState(45);
+  const [mapExpanded, setMapExpanded] = useState(false);
+  const [calendarOpen, setCalendarOpen] = useState(false);
+  const [activePage, setActivePage] = useState(!document.hidden);
+  const [opened, setOpened] = useState<string>();
+  const [revision, setRevision] = useState(0);
+  const [heatRevision, setHeatRevision] = useState(0);
+  const [searching, setSearching] = useState(false);
+  const [lookup, setLookup] = useState<{ keyword: string; request: number } | null>(null);
+  const [target, setTarget] = useState<{ request: number; place: PlaceResult; filterViewport?: boolean } | null>(null);
+  const [targetLabel, setTargetLabel] = useState('');
+  const [offlineTarget, setOfflineTarget] = useState<PlaceResult | null>(null);
+  const [mapReady, setMapReady] = useState(false);
+  const [playback, setPlayback] = useState<StopPlayback | null>(null);
+  const [seekDraft, setSeekDraft] = useState<number | null>(null);
+  const [seekThumbnailStep, setSeekThumbnailStep] = useState<number>();
+  const lastSeekPreview = useRef(0);
+  const [trailFrameDelivered, setTrailFrameDelivered] = useState<{route:number;step:number;seek:number}>();
+  const [devicePosition, setDevicePosition] = useState<DevicePosition>();
+  const [locating, setLocating] = useState(false);
+  const [locateNotice, setLocateNotice] = useState('');
+  const [progressNotice, setProgressNotice] = useState<{percent: number}>();
+  const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null);
+  const [deletedNotice, setDeletedNotice] = useState('');
+  const deleteRef = useRef<PendingDelete | null>(null);
+  const [cacheOpen, setCacheOpen] = useState(false);
+  const [roadOpen, setRoadOpen] = useState(false);
+  const [connectionsOpen, setConnectionsOpen] = useState(false);
+  const [cacheWorking, setCacheWorking] = useState(false);
+  const [cacheRevision, setCacheRevision] = useState(0);
+  const [scanPaused, setScanPaused] = useState(() => localStorage.getItem('shiguang-pause-position-scan') === 'true');
+  const [defaultAlbumPref, setDefaultAlbumPref] = useState<DefaultAlbumPreference>(() => readDefaultAlbumPreference());
+  const defaultAlbumPrefRef = useRef(defaultAlbumPref);
+  defaultAlbumPrefRef.current = defaultAlbumPref;
+  const resumeAlbumId = useRef<string | undefined>(undefined);
+  const albumRef = useRef(album);
+  albumRef.current = album;
+  const [discoveryLibrary, setDiscoveryLibrary] = useState<Photo[]>(emptyPhotos);
+  const [discoveryLoading, setDiscoveryLoading] = useState(false);
+  const [discoveryError, setDiscoveryError] = useState('');
+  const [discoveryRetry, setDiscoveryRetry] = useState(0);
+  const [discoveryRevision, setDiscoveryRevision] = useState(0);
+  const discoveryReader = useRef<ReturnType<typeof positionReader> | undefined>(undefined);
+  const [geoAlbumId, setGeoAlbumId] = useState<string>();
+  const [geoAlbumName, setGeoAlbumName] = useState('');
+  const [geoSyncReady, setGeoSyncReady] = useState(false);
+  const [removingGeoPhoto, setRemovingGeoPhoto] = useState(false);
+  const [addresses, setAddresses] = useState<Record<string, AddressResult>>({});
+  const addressEpoch = useRef(0);
+  const [resolvingAddress, setResolvingAddress] = useState<string>();
+  const [startupEnabled, setStartupEnabled] = useState(() => localStorage.getItem('shiguang-disable-startup') !== 'true');
+  const [startup, setStartup] = useState(startupEnabled);
+  const [showTrailLine, setShowTrailLine] = useState(() => localStorage.getItem('shiguang-hide-trail') !== 'true');
+  const [showTrailPhoto, setShowTrailPhoto] = useState(() => localStorage.getItem('shiguang-hide-trail-photo') !== 'true');
+  const [showFestivals, setShowFestivals] = useState(() => localStorage.getItem('shiguang-hide-festivals') !== 'true');
+  const [contextEffects, setContextEffects] = useState(() => localStorage.getItem('shiguang-hide-context-effects') !== 'true');
+  const [birthdayRefresh, setBirthdayRefresh] = useState(0);
+  const [routeMode, setRouteMode] = useState(() => readPlaybackRouteMode(localStorage.getItem('shiguang-playback-route')));
+  const [routeRevision, setRouteRevision] = useState(0);
+  const [roadFollowing, setRoadFollowing] = useState(() => localStorage.getItem('shiguang-road-follow') !== 'false');
+  const [roadMoveLimit, setRoadMoveLimit] = useState(() => readRoadMoveLimit(localStorage.getItem('shiguang-road-move-limit')));
+  const [choiceOpen, setChoiceOpen] = useState(false);
+  const [bubbleStyle, setBubbleStyle] = useState(() => readBubbleStyle(localStorage.getItem('shiguang-bubble-style')));
+  const [playbackSpeed, setPlaybackSpeed] = useState(() => readPlaybackSpeed(localStorage.getItem('shiguang-trail-speed')));
+  const [cameraMotion, setCameraMotion] = useState(() => localStorage.getItem('shiguang-camera-motion') !== 'false');
+  const [cameraSpeed, setCameraSpeed] = useState(() => readCameraSpeed(localStorage.getItem('shiguang-camera-speed')));
+  const [speedPicker, setSpeedPicker] = useState(false);
+  const [trailIcon, setTrailIcon] = useState(() => readTrailIcon(localStorage.getItem('shiguang-trail-icon')));
+  const [hasAvatar, setHasAvatar] = useState(() => localStorage.getItem('shiguang-has-trail-avatar') === 'true'
+    || localStorage.getItem('shiguang-trail-icon') === 'photo');
+  const [iconPicker, setIconPicker] = useState(false);
+  const [avatarRevision, setAvatarRevision] = useState(0);
+  const [avatarError, setAvatarError] = useState('');
+  const avatarChanges = useRef(0);
+  const trailIconRef = useRef(trailIcon);
+  trailIconRef.current = trailIcon;
+  const [reducedMotion, setReducedMotion] = useState(() => matchMedia('(prefers-reduced-motion: reduce)').matches);
+  const [playbackMessage, setPlaybackMessage] = useState('');
+  const gallery = useRef<HTMLElement>(null);
+  const reader = useRef<ReturnType<typeof positionReader> | undefined>(undefined);
+  const searchTimer = useRef(0);
+  const lastScrollAt = useRef(0);
+  const lastHeatPublish = useRef(0);
+  const recordMap = (message: string) => setMapLog(entries => appendMapLog(entries, message));
+  const mapActive = online && Boolean(album);
+  const scope = useMemo(() => crypto.randomUUID(), [album?.id, geoAlbumId, range?.[0], range?.[1], anniversary?.month, anniversary?.day, anniversary?.year]);
+  const follow = usePhotoFollow(scope);
+  const avatarUrl = path + 'trail-avatar?v=' + avatarRevision;
+  const locateReset = useRef(0);
+  const inspectProgress = (percent: number) => setProgressNotice({percent});
+  useEffect(() => {
+    if (!progressNotice) return;
+    const timer = window.setTimeout(() => setProgressNotice(undefined), 3500);
+    return () => window.clearTimeout(timer);
+  }, [progressNotice]);
+  const chooseTrailIcon = (icon: TrailIcon) => {
+    setTrailIcon(icon);
+    localStorage.setItem('shiguang-trail-icon', encodeTrailIcon(icon));
+    setIconPicker(false);
+    setAvatarError('');
+  };
+  const openTrailIcons = () => { setAvatarError(''); setIconPicker(true); };
+  const toggleStartup = (enabled: boolean) => {
+    setStartupEnabled(enabled);
+    localStorage.setItem('shiguang-disable-startup', String(!enabled));
+  };
+  const chooseSkin = (value: Skin) => {
+    setSkin(value); document.documentElement.dataset.skin = value;
+    localStorage.setItem(SKIN_STORAGE_KEY, value);
+  };
+  useEffect(() => {
+    const saved = () => {
+      avatarChanges.current++;
+      setAvatarRevision(value => value + 1);
+      setHasAvatar(true);
+      localStorage.setItem('shiguang-has-trail-avatar', 'true');
+      chooseTrailIcon({ kind: 'photo' });
+    };
+    const removed = () => {
+      avatarChanges.current++;
+      setHasAvatar(false);
+      localStorage.removeItem('shiguang-has-trail-avatar');
+      if (trailIconRef.current.kind !== 'photo') return;
+      localStorage.setItem('shiguang-trail-icon', 'dot');
+      setTrailIcon({ kind: 'dot' });
+    };
+    const failed = (event: Event) => setAvatarError(String((event as CustomEvent<string>).detail));
+    window.addEventListener('album-trail-avatar-saved', saved);
+    window.addEventListener('album-trail-avatar-removed', removed);
+    window.addEventListener('album-trail-avatar-error', failed);
+    return () => {
+      window.removeEventListener('album-trail-avatar-saved', saved);
+      window.removeEventListener('album-trail-avatar-removed', removed);
+      window.removeEventListener('album-trail-avatar-error', failed);
+    };
+  }, []);
+  useEffect(() => {
+    const controller = new AbortController();
+    const snapshot = avatarChanges.current;
+    void read<boolean>(path + 'trail-avatar-status', controller.signal).then(exists => {
+      if (controller.signal.aborted || snapshot !== avatarChanges.current) return;
+      setHasAvatar(exists);
+      if (!exists && trailIconRef.current.kind === 'photo') {
+        localStorage.setItem('shiguang-trail-icon', 'dot');
+        setTrailIcon({ kind: 'dot' });
+      }
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [path]);
+  useEffect(() => {
+    const preference = matchMedia('(prefers-reduced-motion: reduce)');
+    const changed = () => setReducedMotion(preference.matches);
+    preference.addEventListener('change', changed);
+    return () => preference.removeEventListener('change', changed);
+  }, []);
+  useEffect(() => {
+    const visibility = () => setActivePage(!document.hidden);
+    document.addEventListener('visibilitychange', visibility);
+    return () => document.removeEventListener('visibilitychange', visibility);
+  }, []);
+  useEffect(() => {
+    if (mapActive) {
+      setMapLog(entries => appendMapLog(entries, '启动高德地图 · 手机直连'));
+    }
+  }, [mapActive]);
+  useEffect(() => {
+    const configured = (event: Event) => {
+      setMapConfigured(Boolean((event as CustomEvent).detail));
+      setReload(value => value + 1);
+    };
+    window.addEventListener('album-map-config', configured);
+    return () => window.removeEventListener('album-map-config', configured);
+  }, []);
+  const clearArea = () => {
+    follow.reset();
+    setWidgetPlaybackArea(undefined);
+    setTarget(null); setTargetLabel(''); setOfflineTarget(null);
+    setBounds(null); setPlace(null); setScrolled(false);
+    setOverviewFit(0);
+  };
+  const stopPlayback = () => {
+    setConnectionsOpen(false);
+    setPlayback(null); setSeekDraft(null); setPlaybackMessage(''); setSpeedPicker(false);
+  };
+  const pauseScan = (paused: boolean) => {
+    setScanPaused(paused);
+    localStorage.setItem('shiguang-pause-position-scan', String(paused));
+    if (paused) {
+      reader.current?.focus([]);
+      discoveryReader.current?.focus([]);
+    }
+  };
+  const toggleTrailPhoto = (value: boolean) => {
+    setShowTrailPhoto(value);
+    localStorage.setItem('shiguang-hide-trail-photo', String(!value));
+  };
+  const chooseBubbleStyle = (value: BubbleStyle) => {
+    setBubbleStyle(value);
+    localStorage.setItem('shiguang-bubble-style', JSON.stringify(value));
+  };
+  const chooseSpeed = (value: PlaybackSpeed) => {
+    setPlaybackSpeed(value);
+    localStorage.setItem('shiguang-trail-speed', String(value));
+    setSpeedPicker(false);
+  };
+  const closeSearch = () => {
+    window.clearTimeout(searchTimer.current);
+    setLookup(null); setSearching(false);
+  };
+  const resetFilters = () => {
+    clearArea(); stopPlayback(); closeSearch(); setCalendarOpen(false); setRange(null); setAnniversary(null); setWidgetRoute(null); setWidgetPlaybackArea(undefined); setWholeYearPlayback(false); setVisible([]); setOpened(undefined);
+  };
+  const updateDefaultAlbum = (next: DefaultAlbumPreference) => {
+    setDefaultAlbumPref(saveDefaultAlbumPreference(next));
+  };
+  const choose = (next: Album, options?: { remember?: boolean }) => {
+    setPanel(false); setAlbumPickerOpen(false); setDiscoveryOpen(false); setCalendarOpen(false); setMapExpanded(false);
+    if (options?.remember !== false) saveLastAlbumId(next.id);
+    if (geoAlbumId || anniversary) { setGeoAlbumId(undefined); resetFilters(); }
+    if (next.id === album?.id) return;
+    setPhotos([]); setLoading(true); setError(''); setPositionError(false);
+    resetFilters(); setAlbum(next);
+  };
+
+  const allAlbum = albums?.find(item => item.id === 'all');
+  const discoverySeparate = Boolean(discoveryOpen && access?.allowed && allAlbum && album?.id !== 'all');
+
+  useEffect(() => {
+    const position = (event: Event) => {
+      const detail = (event as CustomEvent<Omit<DevicePosition,'request'>>).detail;
+      setLocating(false);
+      setLocateNotice('');
+      setDevicePosition({ ...detail, request: ++nextTarget });
+      window.clearTimeout(locateReset.current);
+      follow.reset();
+      setBounds(null); setPlace(null); setTarget(null); setOfflineTarget(null); setTargetLabel('');
+      setScrolled(false);
+    };
+    const locationError = (event: Event) => {
+      window.clearTimeout(locateReset.current);
+      setLocating(false);
+      setLocateNotice(String((event as CustomEvent<string>).detail));
+    };
+    const trash = (event: Event) => {
+      const result = (event as CustomEvent<{id:string;status:'removed'|'error'|'cancelled';message?:string}>).detail;
+      if (result.status === 'removed') {
+        reader.current?.close(); reader.current = undefined;
+        setPhotos(entries => entries.filter(photo => photo.id !== result.id));
+        setVisible(entries => entries.filter(photo => photo.id !== result.id));
+        setOpened(current => current === result.id ? undefined : current);
+        setAddresses(current => {
+          const next = {...current}; delete next[result.id]; return next;
+        });
+        stopPlayback();
+        follow.reset();
+        setLibraryRevision(value => value + 1);
+      }
+      if (deleteRef.current?.photo.id !== result.id) return;
+      deleteRef.current = null; setPendingDelete(null);
+      setDeletedNotice(result.status === 'removed' ? '已删除照片' : result.message || (result.status === 'cancelled' ? '已取消删除' : '照片删除失败'));
+    };
+    const resolved = (event: Event) => {
+      const result = (event as CustomEvent<{id:string;address?:string;error?:string}>).detail;
+      addressEpoch.current++;
+      setResolvingAddress(current => current === result.id ? undefined : current);
+      setAddresses(current => ({ ...current, [result.id]: { ...current[result.id], address:result.address, error:result.error } }));
+    };
+    const cleared = () => { addressEpoch.current++; setAddresses({}); setResolvingAddress(undefined); setCacheRevision(value => value + 1); setDeletedNotice('已清除照片地址缓存'); };
+    const addressPreference = (event: Event) => {
+      const { enabled } = (event as CustomEvent<{ enabled: boolean }>).detail;
+      setAccess(current => current ? { ...current, addressConsent: enabled } : current);
+    };
+    const contextPreference = (event: Event) => {
+      const detail = (event as CustomEvent<{weatherEnabled:boolean;birthdayEnabled:boolean;refreshBirthdays?:boolean;error?:string}>).detail;
+      setAccess(current => current ? { ...current, weatherEnabled: detail.weatherEnabled, birthdayEnabled: detail.birthdayEnabled } : current);
+      if (detail.refreshBirthdays) setBirthdayRefresh(value => value + 1);
+      if (detail.error) setDeletedNotice(detail.error);
+    };
+    const weatherCleared = () => { setCacheRevision(value => value + 1); setDeletedNotice('已清除历史天气缓存'); };
+    window.addEventListener('album-device-position', position);
+    window.addEventListener('album-device-position-error', locationError);
+    window.addEventListener('album-photo-trash', trash);
+    window.addEventListener('album-photo-address', resolved);
+    window.addEventListener('album-photo-address-cleared', cleared);
+    window.addEventListener('album-address-preference', addressPreference);
+    window.addEventListener('album-context-preference', contextPreference);
+    window.addEventListener('album-weather-cleared', weatherCleared);
+    return () => {
+      window.removeEventListener('album-device-position',position);
+      window.removeEventListener('album-device-position-error',locationError);
+      window.removeEventListener('album-photo-trash',trash);
+      window.removeEventListener('album-photo-address',resolved);
+      window.removeEventListener('album-photo-address-cleared',cleared);
+      window.removeEventListener('album-address-preference', addressPreference);
+      window.removeEventListener('album-context-preference', contextPreference);
+      window.removeEventListener('album-weather-cleared', weatherCleared);
+      window.clearTimeout(locateReset.current);
+    };
+  }, [follow.reset]);
+  useEffect(() => {
+    if (!deletedNotice) return;
+    const timer = window.setTimeout(() => setDeletedNotice(''), 3500);
+    return () => window.clearTimeout(timer);
+  }, [deletedNotice]);
+  useEffect(() => {
+    const resetSession = (newPath: string) => {
+      reader.current?.close(); reader.current = undefined;
+      discoveryReader.current?.close(); discoveryReader.current = undefined;
+      deleteRef.current = null; setPendingDelete(null);
+      addressEpoch.current++;
+      setAddresses({}); setResolvingAddress(undefined);
+      setDevicePosition(undefined); setLocating(false);
+      setAlbum(undefined); setAlbums(undefined); setPhotos([]); setAccess(undefined);
+      setLoading(false); resetFilters(); setGeoAlbumId(undefined); setDiscoveryOpen(false); setAlbumPickerOpen(false);
+      setDiscoveryLibrary(emptyPhotos); setDiscoveryLoading(false); setDiscoveryError('');
+      setPanel(false); setCacheWorking(false); setCacheOpen(false); setRoadOpen(false); setShareSource(null);
+      setChoiceOpen(false);
+      setPath(newPath);
+    };
+    const renew = (event: Event) => {
+      resumeAlbumId.current = undefined;
+      setDenied(true);
+      resetSession((event as CustomEvent<string>).detail);
+    };
+    const cacheStatus = (event: Event) => {
+      const { status, message } = (event as CustomEvent<{status: string; message?: string}>).detail;
+      if (status === 'working') {
+        setCacheWorking(true);
+        reader.current?.close(); reader.current = undefined;
+        discoveryReader.current?.close(); discoveryReader.current = undefined;
+        stopPlayback();
+      } else {
+        setCacheWorking(false);
+        if (status === 'error') setDeletedNotice(message || '位置索引处理失败');
+      }
+    };
+    const cacheReset = (event: Event) => {
+      const { path: newPath, rebuild } = (event as CustomEvent<{path: string; rebuild: boolean}>).detail;
+      resumeAlbumId.current = rebuild ? 'all' : albumRef.current?.id;
+      pauseScan(!rebuild);
+      resetSession(newPath);
+      setCacheOpen(true);
+      setCacheRevision(value => value + 1);
+      setDeletedNotice(rebuild ? '已清理位置索引，正在重新解析' : '已清理位置索引，扫描已暂停');
+    };
+    window.addEventListener('album-access', renew);
+    window.addEventListener('album-cache-status', cacheStatus);
+    window.addEventListener('album-cache-reset', cacheReset);
+    return () => {
+      window.removeEventListener('album-access', renew);
+      window.removeEventListener('album-cache-status', cacheStatus);
+      window.removeEventListener('album-cache-reset', cacheReset);
+    };
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const signal = controller.signal;
+    setError('');
+    void (async () => {
+      try {
+        const status = await read<Access>(path + 'access', signal);
+        if (signal.aborted) return;
+        setAccess(status);
+        setMapConfigured(Boolean(status.mapConfigured));
+        setOnline(Boolean(status.mapEnabled));
+        if (!status.allowed) return;
+        const catalog = await read<{ albums: Album[] }>(path + 'albums', signal);
+        if (signal.aborted) return;
+        const available = catalog.albums.filter(a => a.count > 0);
+        setAlbums(available);
+        const selected = available.find(item => item.id === album?.id);
+        const startupTarget = pickStartupAlbum({
+          available, samples,
+          resumeId: resumeAlbumId.current,
+          preference: defaultAlbumPrefRef.current,
+          lastAlbumId: readLastAlbumId(),
+        });
+        resumeAlbumId.current = undefined;
+        if (available.length && (!album || (!selected && !samples.some(item => item.id === album.id)))) {
+          if (startupTarget) choose(startupTarget, { remember: false });
+        } else if (album && !selected && !samples.some(item => item.id === album.id)) {
+          setAlbum(undefined); setPhotos([]); setOpened(undefined);
+        }
+      } catch {
+        if (!signal.aborted) setError('无法读取手机相册，请检查照片权限。');
+      }
+    })();
+    return () => controller.abort();
+  }, [path, reload, libraryRevision]);
+
+  useEffect(() => {
+    const accept = (event: Event) => {
+      const request = parseWidgetOpenRequest((event as CustomEvent).detail);
+      if (request) setWidgetPeriod(request);
+    };
+    const status = (event: Event) => {
+      const message = (event as CustomEvent<string>).detail;
+      if (message) setDeletedNotice(message);
+    };
+    const controller = new AbortController();
+    const requestAvailable = () => {
+      // The native endpoint consumes its saved intent. Do not read it until
+      // this session has confirmed photo access, so a permission renewal can
+      // leave the payload pending for the replacement session.
+      if (!access?.allowed) return;
+      void read<Record<string, unknown> | null>(path + 'widget-open', controller.signal).then(result => {
+        if (!controller.signal.aborted && result) accept(new CustomEvent('album-widget-open', { detail: result }));
+      }).catch(() => {});
+    };
+    window.addEventListener('album-widget-open', accept);
+    window.addEventListener('album-widget-status', status);
+    window.addEventListener('album-widget-available', requestAvailable);
+    requestAvailable();
+    return () => {
+      controller.abort();
+      window.removeEventListener('album-widget-open', accept);
+      window.removeEventListener('album-widget-status', status);
+      window.removeEventListener('album-widget-available', requestAvailable);
+    };
+  }, [path, access?.allowed]);
+
+  useEffect(() => {
+    if (!widgetPeriod || !albums || !access?.allowed) return;
+    if (widgetPeriod.invalidPlace) {
+      setDeletedNotice('该小组件配置的地区已不可用，请重新设置');
+      setWidgetPeriod(undefined);
+      return;
+    }
+    const requestedAlbum = widgetPeriod.albumId ? albums.find(item => item.id === widgetPeriod.albumId) : undefined;
+    if (widgetPeriod.albumId && !requestedAlbum) {
+      setDeletedNotice('该小组件关联的相册已不可用，请重新设置');
+      setWidgetPeriod(undefined);
+      return;
+    }
+    const targetAlbum = requestedAlbum ?? allAlbum ?? albums[0];
+    if (!targetAlbum) return;
+    if (album?.id !== targetAlbum.id) choose(targetAlbum, { remember: false });
+    else { resetFilters(); setGeoAlbumId(undefined); setDiscoveryOpen(false); setPanel(false); setAlbumPickerOpen(false); }
+    const nextRange = resolveWidgetTimeRange(widgetPeriod.period);
+    const widgetArea = { bounds: widgetPeriod.bounds ?? null, place: null };
+    setRange(nextRange);
+    setWholeYearPlayback(widgetPeriod.period === 'year' || widgetPeriod.period.startsWith('year:') || widgetPeriod.period === 'all');
+    setWidgetRoute(widgetPeriod.mode === 'route' || widgetPeriod.mode === 'both'
+      ? { albumId: targetAlbum.id, range: nextRange, area: widgetArea } : null);
+    setWidgetPlaybackArea(widgetArea);
+    if (widgetPeriod.bounds) {
+      const b = widgetPeriod.bounds;
+      const { lat, lng, span } = widgetBoundsView(b);
+      const zoom = Math.max(3, Math.min(13, Math.floor(Math.log2(150 / span))));
+      const placeTarget: PlaceResult = {
+        name: widgetPeriod.placeName || '',
+        lat, lng, zoom, bounds: b, coordinateSystem: 'wgs84',
+      };
+      setTargetLabel(widgetPeriod.placeName || '');
+      setBounds(b);
+      setTarget({ request: ++nextTarget, place: placeTarget });
+      setOfflineTarget(placeTarget);
+    } else if (widgetPeriod.mode === 'heat') {
+      setOverviewFit(++nextTarget);
+    }
+    setMapExpanded(false);
+    setWidgetPeriod(undefined);
+  }, [widgetPeriod, albums, allAlbum, access?.allowed, album?.id]);
+
+  useEffect(() => {
+      if (!album) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    setPositionError(false);
+    if (samples.some(a => a.id === album.id)) {
+      setPhotos(newestDemo.filter(p => p.albumId === album.id));
+      setLoading(false);
+    } else {
+      void readIndex(path, album.id, Boolean(access?.location), signal).then(items => {
+        if (signal.aborted) return;
+        if (access?.location) {
+          reader.current = positionReader(path, album.id, items,
+            () => setRevision(v => v + 1), () => setPositionError(true));
+        }
+        setPhotos(items); setLoading(false);
+      }).catch(() => {
+        if (!signal.aborted) { setLoading(false); setError('相册读取失败，请重试。'); }
+      });
+    }
+    return () => { controller.abort(); reader.current?.close(); reader.current = undefined; };
+  }, [album, access?.location, path, libraryRevision]);
+
+  useEffect(() => {
+    if (!discoverySeparate) {
+      setDiscoveryLibrary(emptyPhotos); setDiscoveryLoading(false); setDiscoveryError('');
+      return;
+    }
+    const controller = new AbortController();
+    const { signal } = controller;
+    let publishTimer = 0;
+    let publishedAt = 0;
+    setDiscoveryLibrary(emptyPhotos); setDiscoveryLoading(true); setDiscoveryError('');
+    void readIndex(path, 'all', Boolean(access?.location), signal).then(items => {
+      if (signal.aborted) return;
+      if (access?.location) {
+        discoveryReader.current = positionReader(path, 'all', items, () => {
+          const progress = discoveryReader.current?.progress();
+          const now = performance.now();
+          const remaining = progress?.resolved === progress?.total ? 0 : Math.max(0, 1700 - (now - publishedAt));
+          window.clearTimeout(publishTimer);
+          const publish = () => { publishedAt = performance.now(); setDiscoveryRevision(value => value + 1); };
+          if (remaining > 0) publishTimer = window.setTimeout(publish, remaining); else publish();
+        }, () => setDiscoveryError('部分照片的位置暂时无法读取'));
+      }
+      setDiscoveryLibrary(items); setDiscoveryLoading(false);
+    }).catch(() => {
+      if (!signal.aborted) { setDiscoveryLoading(false); setDiscoveryError('相册读取失败，请重试。'); }
+    });
+    return () => {
+      controller.abort(); window.clearTimeout(publishTimer);
+      discoveryReader.current?.close(); discoveryReader.current = undefined;
+    };
+  }, [discoverySeparate, path, access?.location, libraryRevision, discoveryRetry]);
+
+  useEffect(() => {
+    discoveryReader.current?.focus([], discoverySeparate && !scanPaused && !cacheWorking ? discoveryLibrary : undefined);
+  }, [discoverySeparate, discoveryLibrary, scanPaused, cacheWorking]);
+
+  const geoEnabled = Boolean((discoveryOpen || geoAlbumId) && access?.allowed && access.location && allAlbum && (discoveryOpen || album?.id === 'all'));
+  const needsResolvedLibrary = (geoEnabled || discoveryOpen) && !discoverySeparate;
+  const resolvedLibrary = useMemo(() => needsResolvedLibrary && reader.current ? photos.map(reader.current.lookup) : photos,
+    [photos, heatRevision, needsResolvedLibrary]);
+  const resolvedDiscovery = useMemo(() => discoverySeparate
+    ? (discoveryReader.current ? discoveryLibrary.map(discoveryReader.current.lookup) : discoveryLibrary) : resolvedLibrary,
+    [discoverySeparate, discoveryLibrary, discoveryRevision, resolvedLibrary]);
+  const discoveryBusy = discoverySeparate ? discoveryLoading || (!discoveryLibrary.length && !discoveryError) : loading;
+  const discoveryReadError = discoverySeparate ? discoveryError : error;
+  const geoState = useGeoAlbums(geoEnabled && !discoveryBusy ? resolvedDiscovery : emptyPhotos, geoEnabled,
+    geoEnabled && !access?.partial && !discoveryBusy && !discoveryReadError, path + ':' + libraryRevision);
+  const lastWidgetPlaces = useRef('');
+  useEffect(() => {
+    if (!geoEnabled || discoveryBusy || discoveryReadError || geoState.loading || geoState.analyzing) {
+      setGeoSyncReady(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setGeoSyncReady(true), 0);
+    return () => window.clearTimeout(timer);
+  }, [path, libraryRevision, geoEnabled, discoveryBusy, discoveryReadError, geoState.loading, geoState.analyzing]);
+  useEffect(() => {
+    const authorizedScope = geoEnabled && !access?.partial && !discoveryBusy && !discoveryReadError
+      && geoSyncReady && !geoState.loading && !geoState.analyzing;
+    if (!authorizedScope) return;
+    const summary = summarizeWidgetPlaces(geoState.albums);
+    const encoded = encodeWidgetPlaces(summary);
+    if (encoded.length > 30000) return;
+    const delivery = `${path}\u0000${encoded}`;
+    if (lastWidgetPlaces.current === delivery) return;
+    lastWidgetPlaces.current = delivery;
+    void fetch(path + 'widget-places/' + encoded, { cache: 'no-store' }).catch(() => {});
+  }, [path, geoEnabled, access?.partial, discoveryBusy, discoveryReadError, geoSyncReady, geoState.loading, geoState.analyzing, geoState.albums]);
+  const geoAlbum = geoAlbumId ? geoState.albums.find(item => item.id === geoAlbumId) : undefined;
+  const availablePhotos = geoAlbumId ? geoAlbum?.photos ?? emptyPhotos : photos;
+  const anniversaryModel = useMemo(() => anniversary ? buildAnniversaryModel(availablePhotos, anniversary) : null,
+    [availablePhotos, anniversary?.month, anniversary?.day]);
+  const anniversaryItems = useMemo(() => anniversaryModel && anniversary ? [...anniversaryPhotos(anniversaryModel, anniversary.year)].sort((a,b) => Date.parse(b.takenAt) - Date.parse(a.takenAt)) : null,
+    [anniversaryModel, anniversary?.year]);
+  const dateScopePhotos = anniversaryItems ?? availablePhotos;
+  const timePhotos = useMemo(() => range ? filterPhotos(dateScopePhotos, { start: range[0], end: range[1] }) : dateScopePhotos, [dateScopePhotos, range]);
+  const roadLibrary = useMemo(() => roadOpen ? (reader.current ? photos.map(reader.current.lookup) : photos) : emptyPhotos,
+    [roadOpen, photos, heatRevision]);
+  // Refresh individual bubbles during scrolling and rebuild the full heat input
+  // once the scroll settles.
+  useEffect(() => {
+    let timer = 0;
+    const publish = () => {
+      const now = Date.now();
+      const progress = reader.current?.progress();
+      const complete = progress && progress.resolved >= progress.total;
+      const interval = photos.length >= 10_000 ? 1800 : 500;
+      const remaining = complete ? 0 : Math.max(0, interval - (now - lastHeatPublish.current),
+        Math.min(260, 260 - (now - lastScrollAt.current)));
+      if (remaining > 0) timer = window.setTimeout(() => {
+        lastHeatPublish.current = Date.now(); setHeatRevision(revision);
+      }, remaining);
+      else { lastHeatPublish.current = now; setHeatRevision(revision); }
+    };
+    publish();
+    return () => window.clearTimeout(timer);
+  }, [revision, photos.length]);
+  const located = useMemo(() => {
+    const current = reader.current;
+    return (current ? timePhotos.map(current.lookup) : timePhotos).filter(p => p.lat !== undefined && p.lng !== undefined);
+  }, [timePhotos, heatRevision]);
+  const shown = useMemo(() => {
+    if (place) return filterPhotos(located, { near: place });
+    if (bounds) return located.filter(p => inViewport(p, bounds));
+    return timePhotos;
+  }, [timePhotos, place, bounds, located]);
+  const pending = useMemo(() => timePhotos.some(photo => (reader.current?.lookup(photo) ?? photo).metadataPending), [timePhotos, heatRevision]);
+  useEffect(() => {
+    if (!overviewFit || loading || !located.length) return;
+    if (pending && !scanPaused && !positionError) return;
+    const positioned = located.filter(photo => Number.isFinite(photo.lat) && Number.isFinite(photo.lng));
+    if (!positioned.length) return;
+    let south = 90, north = -90;
+    const longitudes = positioned.map(photo => {
+      south = Math.min(south, photo.lat!); north = Math.max(north, photo.lat!);
+      return (photo.lng! + 360) % 360;
+    }).sort((a,b) => a-b);
+    let largestGap = -1, start = longitudes[0];
+    for (let index = 0; index < longitudes.length; index++) {
+      const next = index + 1 < longitudes.length ? longitudes[index+1] : longitudes[0] + 360;
+      if (next - longitudes[index] > largestGap) { largestGap = next - longitudes[index]; start = next % 360; }
+    }
+    const span = 360 - largestGap;
+    const wrap = (lng: number) => ((lng + 180) % 360 + 360) % 360 - 180;
+    const lat = (north + south) / 2, lng = wrap(start + span / 2);
+    const west = wrap(start), east = wrap(start + span);
+    const zoom = Math.max(3, Math.min(13, Math.floor(Math.log2(150 / Math.max(span, (north-south) * 1.4, .012)))));
+    const pad = Math.max(.001, (north - south) * .03);
+    const extent = positioned.length > 1 && west < east && east - west > .001 && north - south > .001
+      ? { west, east, north: Math.min(85, north + pad), south: Math.max(-85, south - pad) } : undefined;
+    const result: PlaceResult = { name: '', lat, lng, zoom, bounds: extent, coordinateSystem: 'wgs84' };
+    setOverviewFit(0); setTarget({ request: ++nextTarget, place: result }); setOfflineTarget(result);
+  }, [overviewFit, anniversary, range, loading, located, pending, scanPaused, positionError]);
+  const scanning = Boolean((place || bounds || target?.filterViewport) && pending && !positionError && !scanPaused && !cacheWorking);
+  const selectedPhoto = opened ? shown.find(photo => photo.id === opened) ?? timePhotos.find(photo => photo.id === opened) : undefined;
+  const preview = selectedPhoto && (reader.current?.lookup(selectedPhoto) ?? selectedPhoto);
+  const previewPhotos = opened && shown.some(photo => photo.id === opened) ? shown : timePhotos;
+  const previewId = preview?.id;
+  const previewLat = preview?.lat, previewLng = preview?.lng;
+  const cachedAddress = previewId ? addresses[previewId] : undefined;
+  useEffect(() => {
+    if (!previewId || preview?.source !== 'local' || previewLat === undefined || previewLng === undefined) return;
+    const controller = new AbortController();
+    const signal = controller.signal;
+    const id = previewId;
+    const epoch = addressEpoch.current;
+    // Both of these reads are local. Only the explicit preview action invokes the system address service.
+    void read<{address:string|null;enabled:boolean}>(path + 'photo-address/' + id, signal).then(value => {
+      if (!signal.aborted && epoch === addressEpoch.current) setAddresses(current => ({
+        ...current, [id]: { ...current[id], enabled:value.enabled, address:value.address ?? undefined }
+      }));
+    }).catch(() => {});
+    void nearbyCity(previewLat,previewLng).then(approximate => {
+      if (!signal.aborted) setAddresses(current => ({ ...current, [id]:{ ...current[id], approximate } }));
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [path, previewId, previewLat, previewLng, preview?.source]);
+  useEffect(() => {
+    if (!resolvingAddress) return;
+    const timer = window.setTimeout(() => {
+      setAddresses(current => ({ ...current, [resolvingAddress]: { ...current[resolvingAddress], error:'地址查询暂未返回，可稍后重试' } }));
+      setResolvingAddress(undefined);
+    }, 30_000);
+    return () => window.clearTimeout(timer);
+  }, [resolvingAddress]);
+  const queueDelete = (photo: Photo) => {
+    if (deleteRef.current || photo.source !== 'local') return;
+    stopPlayback();
+    follow.reset();
+    const queued: PendingDelete = {photo, path};
+    deleteRef.current = queued;
+    setPendingDelete(queued);
+  };
+  const removeFromGeoAlbum = async (photo: Photo) => {
+    if (!geoAlbumId || removingGeoPhoto) return;
+    setRemovingGeoPhoto(true);
+    try {
+      await geoState.removePhoto(geoAlbumId, photo);
+      stopPlayback(); follow.reset();
+      setOpened(current => current === photo.id ? undefined : current);
+      setDeletedNotice('已移出地点相册');
+    } catch { setDeletedNotice('移除失败，请重试'); }
+    finally { setRemovingGeoPhoto(false); }
+  };
+  const following = follow.photo;
+  const pendingPhoto = !playback && !panel && !opened && !searching && !calendarOpen && following
+    ? reader.current?.lookup(following) ?? following : undefined;
+  const mapped = useMemo(() => {
+    const photos = reader.current ? visible.map(reader.current.lookup) : visible;
+    return pendingPhoto ? [pendingPhoto, ...photos.filter(photo => photo.id !== pendingPhoto.id)] : photos;
+  }, [visible, revision, pendingPhoto]);
+  const browseDates = useMemo(() => playbackDates(range, dateScopePhotos), [range, dateScopePhotos]);
+  const coordinateProgress = reader.current?.progress() ?? (access?.location || (album && samples.some(item => item.id === album.id))
+    ? {total:photos.length, resolved:photos.length, located:located.length} : null);
+  const selectedPlaybackDates = playback?.dates ?? browseDates;
+  const playbackDateStart = selectedPlaybackDates?.[0];
+  const playbackDateEnd = selectedPlaybackDates?.[1];
+  const playbackArea = playback?.area;
+  const playbackPhotos = useMemo(() => playbackDateStart === undefined ? emptyPhotos : filterPhotos(dateScopePhotos, {
+    start: playbackDateStart, end: playbackDateEnd,
+  }), [dateScopePhotos, playbackDateStart, playbackDateEnd]);
+  const trackPending = useMemo(() => playbackPhotos.some(photo =>
+    (reader.current?.lookup(photo) ?? photo).metadataPending), [playbackPhotos, heatRevision]);
+  const readyTrail = (area: { bounds: Viewport | null; place: MapSelection | null }) => {
+    return photoTrail(playbackPhotos.map(entry => reader.current?.lookup(entry) ?? entry)
+      .filter(photo => insidePlaybackArea(photo, area)));
+  };
+  const needsScan = !scanPaused && !cacheWorking && !discoverySeparate && Boolean(place || bounds || target || anniversary || cacheOpen || discoveryOpen || geoAlbumId || (!panel && !searching && !opened && !calendarOpen));
+  useEffect(() => {
+    if (scanPaused || cacheWorking || discoverySeparate) { reader.current?.focus([]); return; }
+    reader.current?.focus(selectedPhoto ? [selectedPhoto, ...visible] : visible,
+      cacheOpen || discoveryOpen || geoAlbumId ? photos : playback?.status === 'loading' ? playbackPhotos : needsScan ? timePhotos : undefined);
+  }, [visible, selectedPhoto, photos, timePhotos, needsScan, playback?.status, playbackPhotos, scanPaused, cacheWorking, cacheOpen, discoveryOpen, discoverySeparate, geoAlbumId]);
+
+  const startTrail = (allowWaiting: boolean, forcedArea?: StopPlayback['area']) => {
+    if (!selectedPlaybackDates) {
+      setPlaybackMessage('当前范围没有可播放的照片');
+      return;
+    }
+    const area = playback?.status === 'loading' ? playback.area
+      : forcedArea ?? widgetPlaybackArea ?? (wholeYearPlayback || anniversary ? { bounds: null, place: null }
+      : bounds ? { bounds, place }
+      : { bounds: browseViewport.current, place });
+    closeSearch();
+    setCalendarOpen(false);
+    setPlaybackMessage('');
+    setSeekDraft(null);
+    if (allowWaiting && ((!scanPaused && !positionError && trackPending) || (online && !mapReady))) {
+      setPlayback({ id: ++nextTarget, status: 'loading', dates: selectedPlaybackDates, area, stops: [], points: [], breaks: [], step: 0, seek: 0 });
+      return;
+    }
+    const stops = readyTrail(area);
+    if (!stops.length) {
+      setPlayback(null);
+      setPlaybackMessage('当前范围没有带定位的照片');
+      return;
+    }
+    const tripId = ++nextTarget;
+    setPlayback({ id: tripId, tripId, status: 'playing', dates: selectedPlaybackDates, area, stops,
+      points: trailPoints(stops), breaks: trailBreaks(stops), edges: buildTripEdges(stops), step: 0, seek: 0 });
+  };
+
+  const tripId = playback?.tripId;
+  const tripStops = playback?.stops;
+  const playbackRoutes = usePlaybackRoutes(path, tripId, tripStops, routeMode, routeRevision);
+  const roadMatching = Boolean(playback && playbackRoutes.busy);
+  useEffect(() => {
+    const plan = playbackRoutes.plan;
+    if (!plan || plan.mode !== routeMode) return;
+    setPlayback(current => {
+      if (current?.tripId !== plan.tripId) return current;
+      const previous = new globalThis.Map(current.edges?.map(edge => [edge.key, edge]));
+      const edges = plan.edges.map(edge => ({ ...edge, emoji: previous.get(edge.key)?.emoji ?? edge.emoji }));
+      const geometryChanged = edges.some(edge => {
+        const prior = previous.get(edge.key);
+        return prior?.kind !== edge.kind || prior.points.length !== edge.points.length
+          || edge.points.some(([lat, lng], index) => lat !== prior.points[index][0] || lng !== prior.points[index][1]);
+      });
+      return { ...current, id: geometryChanged ? ++nextTarget : current.id, edges,
+        breaks: edges.filter(edge => edge.kind === 'transfer').map(edge => edge.index) };
+    });
+  }, [playbackRoutes.plan, routeMode]);
+
+  const choosePlaybackRoute = (value: PlaybackRouteMode) => {
+    setRouteMode(value);
+    localStorage.setItem('shiguang-playback-route', value);
+  };
+
+  const changeTransferEmoji = (key: string, emoji: TransportEmoji) => {
+    setPlayback(current => current?.edges ? { ...current, id: ++nextTarget,
+      edges: current.edges.map(edge => edge.key === key ? { ...edge, emoji: emoji || undefined } : edge) } : current);
+  };
+
+  const closeShare = () => {
+    setShareSource(null);
+    const emojis = readTransportEmojis();
+    setPlayback(current => {
+      if (!current?.edges) return current;
+      const edges = current.edges.map(edge => edge.kind === 'transfer'
+        ? { ...edge, emoji: emojis[edge.key] || undefined } : edge);
+      return edges.some((edge, index) => edge.emoji !== current.edges![index].emoji)
+        ? { ...current, id: ++nextTarget, edges } : current;
+    });
+  };
+
+  useEffect(() => {
+    const rangeCommitted = widgetRoute?.range === null ? range === null
+      : widgetRoute?.range !== undefined && range?.[0] === widgetRoute.range[0] && range?.[1] === widgetRoute.range[1];
+    if (widgetRoute && album?.id === widgetRoute.albumId && rangeCommitted && !loading && !error && !startup) {
+      const request = widgetRoute;
+      setWidgetRoute(null);
+      startTrail(true, request.area);
+    }
+  }, [widgetRoute, range, loading, error, startup, album?.id]);
+
+  useEffect(() => {
+    if (!activePage || !coordinateProgress || !coordinateProgress.total || coordinateProgress.resolved < coordinateProgress.total) return;
+    const timer = window.setTimeout(() => { void fetch(path + 'widget-refresh', { cache: 'no-store' }).catch(() => {}); }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [path, activePage, coordinateProgress?.total, coordinateProgress?.resolved, cacheRevision, libraryRevision]);
+
+  useEffect(() => {
+    if (playback?.status === 'loading' && !loading && (!trackPending || positionError || scanPaused) && (!online || mapReady)) startTrail(false);
+  }, [playback?.id, playback?.status, loading, trackPending, online, mapReady, positionError, scanPaused, heatRevision]);
+
+  const baseIntervalMs = playbackInterval(playback?.stops.length ?? 0, playbackSpeed);
+  const currentEdge = playback?.step ? playback.edges?.[playback.step - 1] : undefined;
+  const followsRoad = roadFollowing && currentEdge?.kind === 'road';
+  const roadMoveMs = followsRoad && !reducedMotion ? roadMotionDuration(currentEdge, playbackSpeed, roadMoveLimit) : 0;
+  const intervalMs = roadMoveMs ? Math.max(baseIntervalMs, roadMoveMs + 100) : baseIntervalMs;
+  const deliveryReady = Boolean(playback && trailFrameDelivered?.route === playback.id
+    && trailFrameDelivered.step === playback.step && trailFrameDelivered.seek === playback.seek);
+  useEffect(() => {
+    if (playback?.status !== 'playing' || roadMatching || choiceOpen || seekDraft !== null || !activePage || startup || panel || discoveryOpen || albumPickerOpen || opened || searching || calendarOpen || iconPicker || speedPicker || cacheOpen || roadOpen || connectionsOpen || shareSource
+        || !deliveryReady || (online && !mapReady)) return;
+    const advance = () => setPlayback(current => {
+      if (!current || current.status !== 'playing') return current;
+      if (current.step + 1 >= current.stops.length) return { ...current, status: 'finished' };
+      return { ...current, step: current.step + 1 };
+    });
+    const timer = window.setTimeout(advance, intervalMs);
+    return () => window.clearTimeout(timer);
+  }, [playback?.id, playback?.step, playback?.seek, playback?.status, roadMatching, choiceOpen, seekDraft !== null, deliveryReady, activePage, startup, panel, discoveryOpen, albumPickerOpen, opened, searching, calendarOpen, iconPicker, speedPicker, cacheOpen, roadOpen, connectionsOpen, shareSource, online, mapReady, intervalMs]);
+
+  const activeStop = playback?.stops[playback.step];
+  const displayStep = seekDraft ?? playback?.step ?? 0;
+  const displayStop = playback?.stops[displayStep];
+  const weatherEnabled = Boolean(access?.weatherEnabled && access.location);
+  const birthdayEnabled = Boolean(access?.birthdayEnabled && access.allowed);
+  const weatherUrgentPhotos = useMemo(() => {
+    const upcoming = tripStops?.slice(playback?.step ?? 0, (playback?.step ?? 0) + 64).map(stop => stop.photo) ?? mapped.slice(0, 8);
+    return preview ? [preview, ...upcoming] : upcoming;
+  }, [preview, tripStops, playback?.step, mapped]);
+  const weatherBackgroundPhotos = useMemo(() => {
+    if (!weatherEnabled || cacheWorking || scanPaused) return emptyPhotos;
+    const albumPhotos = reader.current ? photos.map(reader.current.lookup) : photos;
+    return discoverySeparate ? [...albumPhotos, ...resolvedDiscovery] : albumPhotos;
+  }, [weatherEnabled, cacheWorking, scanPaused, photos, heatRevision, discoverySeparate, resolvedDiscovery]);
+  const photoWeather = usePhotoWeather(path, weatherEnabled, activePage && !cacheWorking, weatherUrgentPhotos, weatherBackgroundPhotos);
+  const routeBirthdayYears = useMemo(() => {
+    if (!birthdayEnabled) return [];
+    const years = new Set<number>();
+    for (const stop of tripStops ?? []) {
+      const day = stop.photo.source === 'local' ? contextDay(stop.photo) : undefined;
+      if (day) years.add(Number(day.date.slice(0, 4)));
+    }
+    return [...years];
+  }, [birthdayEnabled, tripStops]);
+  const birthdayYears = useMemo(() => {
+    if (!birthdayEnabled) return [];
+    const years = new Set<number>();
+    for (const photo of [preview, activeStop?.photo]) {
+      const day = photo?.source === 'local' ? contextDay(photo) : undefined;
+      if (day) years.add(Number(day.date.slice(0, 4)));
+    }
+    for (const year of routeBirthdayYears) years.add(year);
+    return [...years];
+  }, [birthdayEnabled, preview, activeStop?.photo, routeBirthdayYears]);
+  const birthdayData = useBirthdayDates(path, birthdayEnabled, activePage, birthdayYears, birthdayRefresh);
+  const birthdays = birthdayData.dates;
+  const milestones = useMemo(() => tripStops && (showFestivals || birthdayEnabled)
+    ? trailCelebrations(tripStops, showFestivals, birthdays) : [], [tripStops, showFestivals, birthdayEnabled, birthdays]);
+  const activeCelebration = activeStop ? celebrationLabel(photoCelebrations(activeStop.photo, showFestivals, birthdays)) : undefined;
+  const activeWeather = photoWeather.stateFor(activeStop?.photo);
+  const displayCelebration = displayStop ? celebrationLabel(photoCelebrations(displayStop.photo, showFestivals, birthdays)) : undefined;
+  const displayWeather = photoWeather.stateFor(displayStop?.photo);
+  const previewCelebrations = preview ? photoCelebrations(preview, showFestivals, birthdays) : [];
+  const previewWeather = photoWeather.stateFor(preview);
+  const routeNotice = routeMode === 'photo' ? undefined : playbackRoutes.busy
+    ? playbackRoutes.status === 'resolving' && playbackRoutes.progress
+      ? `沿道路匹配 ${playbackRoutes.progress.done}/${playbackRoutes.progress.total}` : '正在准备离线路网…'
+    : playbackRoutes.status === 'resolved'
+      ? `沿道路 ${playbackRoutes.plan?.edges.filter(edge => edge.kind === 'road').length ?? 0} 段 · 照片连线 ${playbackRoutes.plan?.edges.filter(edge => edge.kind === 'local').length ?? 0} 段`
+      : playbackRoutes.status === 'unavailable' ? '离线路网不足，使用照片连线' : '当前路线使用照片连线';
+  const seekSynchronizing = seekDraft === null && Boolean(playback && playback.seek > 0 && trailFrameDelivered?.seek !== playback.seek);
+  const summaryStop = seekDraft === null ? activeStop : playback?.stops[seekThumbnailStep ?? playback.step];
+  const previewSeek = (step: number) => {
+    setSeekDraft(step);
+    const now = performance.now();
+    if (seekDraft === null || now - lastSeekPreview.current >= 120) {
+      setSeekThumbnailStep(step);
+      lastSeekPreview.current = now;
+    }
+  };
+  const seekTo = (step: number) => {
+    setSeekDraft(null);
+    setPlayback(current => {
+      if (!current?.stops.length) return current;
+      const target = Math.max(0, Math.min(step, current.stops.length - 1));
+      if (target === current.step) return current;
+      return { ...current, step: target, seek: current.seek + 1, status: current.status === 'finished' ? 'paused' : current.status };
+    });
+  };
+  const canPlayNow = useMemo(() => {
+    if (playback?.status !== 'loading') return false;
+    for (const entry of playbackPhotos) {
+      const photo = reader.current?.lookup(entry) ?? entry;
+      if (insidePlaybackArea(photo, playback.area)) return true;
+    }
+    return false;
+  }, [playback?.status, playbackArea, playbackPhotos, heatRevision]);
+  const isMapCovered = startup || panel || discoveryOpen || albumPickerOpen || searching || calendarOpen || iconPicker || speedPicker || cacheOpen || roadOpen || connectionsOpen || choiceOpen || Boolean(opened || shareSource);
+  const trailContext: TrailMapContext | undefined = activeStop && playback && (milestones.length > 0 || activeCelebration || activeWeather.display) ? {
+    markers: milestones.filter(item => item.step <= playback.step),
+    current: activeCelebration ? { ...activeCelebration, pulseKey: `${tripId}:${contextDay(activeStop.photo)?.date}` } : undefined,
+    weather: activeWeather.display,
+    effects: contextEffects,
+    animate: playback.status === 'playing' && !roadMatching && !reducedMotion && activePage && !isMapCovered,
+  } : undefined;
+  const trail = useMemo(() => playback && activeStop ? {
+    id: playback.id, tripId: playback.tripId, points: playback.points, step: playback.step, seek: playback.seek, photo: activeStop.photo, showLine: showTrailLine,
+    showPhoto: showTrailPhoto, photoWaitMs: Math.min(700, Math.round(700 / playbackSpeed)),
+    cameraMotion: cameraMotion && currentEdge?.kind !== 'road' && !roadMatching && !reducedMotion && activePage && !isMapCovered && playback.status === 'playing', cameraSpeed,
+    roadFollow: followsRoad && !roadMatching && !reducedMotion && activePage && !isMapCovered && playback.status === 'playing',
+    breaks: playback.breaks, edges: playback.edges,
+    duration: roadMatching || reducedMotion || !activePage || isMapCovered || playback.status !== 'playing' ? 0
+      : currentEdge?.kind === 'road' ? roadMoveMs : Math.round(baseIntervalMs * .72),
+    appearance: {
+      hidden: trailIcon.kind === 'hidden',
+      emoji: trailIcon.kind === 'emoji' ? trailIcon.emoji : undefined,
+      avatar: trailIcon.kind === 'photo' ? avatarUrl : undefined,
+      animatedBaby: trailIcon.kind === 'animatedBaby',
+    },
+  } : undefined, [playback, activeStop, showTrailLine, showTrailPhoto, playbackSpeed, cameraMotion, cameraSpeed, roadMatching, reducedMotion, activePage, isMapCovered, baseIntervalMs, currentEdge, followsRoad, roadMoveMs, trailIcon, avatarUrl]);
+  const togglePlayback = () => {
+    if (playback?.status === 'playing' || playback?.status === 'paused') {
+      setPlayback({ ...playback, status: playback.status === 'playing' ? 'paused' : 'playing' });
+    } else if (playback?.status === 'loading') {
+      stopPlayback();
+    } else if (playback?.status === 'finished' && playback.stops.length) {
+      setSeekDraft(null);
+      setPlayback({ ...playback, step: 0, seek: playback.seek + 1, status: 'playing' });
+    } else { follow.reset(); startTrail(true); }
+  };
+  const openSearch = () => { follow.reset(); stopPlayback(); setSearching(true); };
+  const searchPlace = (keyword: string, request: number) => {
+    window.clearTimeout(searchTimer.current);
+    if (online && mapReady) {
+      setLookup({ keyword, request });
+      searchTimer.current = window.setTimeout(() => {
+        setLookup(null);
+        void localPlaces(keyword).then(
+          places => placeLookupResult(request, places, places.length ? undefined : '高德搜索超时，请重试'),
+          () => placeLookupResult(request, [], '无法读取本地地名'),
+        );
+      }, 8_000);
+    } else {
+      void localPlaces(keyword).then(
+        places => placeLookupResult(request, places),
+        () => placeLookupResult(request, [], '无法读取本地地名'),
+      );
+    }
+  };
+  useEffect(() => {
+    if (!lookup) return;
+    const completed = (event: Event) => {
+      const response = (event as CustomEvent<{request: number; places?: PlaceResult[]; error?: string}>).detail;
+      if (response.request !== lookup.request) return;
+      window.clearTimeout(searchTimer.current);
+      setLookup(null);
+      if (response.places?.length) return;
+      void localPlaces(lookup.keyword).then(places => {
+        if (places.length) placeLookupResult(lookup.request, places);
+      }).catch(() => {});
+    };
+    window.addEventListener('album-place-results', completed);
+    return () => window.removeEventListener('album-place-results', completed);
+  }, [lookup]);
+  useEffect(() => () => window.clearTimeout(searchTimer.current), []);
+  const choosePlace = (result: PlaceResult) => {
+    closeSearch();
+    setWidgetPlaybackArea(undefined);
+    setPlace(null);
+    setBounds(null);
+    setScrolled(false);
+    setTargetLabel(result.name);
+    setTarget({ request: ++nextTarget, place: result, filterViewport: true });
+    setOfflineTarget(result.coordinateSystem === 'wgs84' ? result : null);
+  };
+  const selectMemoryRange = (dates: [number, number], annual: boolean, play = false) => {
+    const library = resolvedDiscovery;
+    if (allAlbum && album?.id !== allAlbum.id) choose(allAlbum, { remember: false });
+    else {
+      resetFilters(); setGeoAlbumId(undefined); setDiscoveryOpen(false); setPanel(false);
+    }
+    setRange(dates); setWholeYearPlayback(annual); setMapExpanded(false);
+    if (play) {
+      setPlayback({ id: ++nextTarget, status: 'loading', dates, area: { bounds: null, place: null },
+        stops: [], points: [], breaks: [], step: 0, seek: 0 });
+    } else {
+      const recent = library.find(photo => {
+        const time = Date.parse(photo.takenAt);
+        return photo.lat !== undefined && photo.lng !== undefined && time >= dates[0] && time <= dates[1];
+      });
+      if (recent?.lat !== undefined && recent.lng !== undefined) {
+        const result: PlaceResult = { name: '', lat: recent.lat, lng: recent.lng, zoom: 12, coordinateSystem: 'wgs84' };
+        setTarget({ request: ++nextTarget, place: result });
+        setOfflineTarget(result);
+      }
+    }
+  };
+  const openDiscovery = () => { follow.reset(); setDiscoveryOpen(true); };
+  const selectAnniversary = (selection: AnniversarySelection) => {
+    if (allAlbum && album?.id !== allAlbum.id) choose(allAlbum, { remember: false });
+    else { resetFilters(); setGeoAlbumId(undefined); setDiscoveryOpen(false); setPanel(false); }
+    setAnniversaryDate({ month: selection.month, day: selection.day });
+    setAnniversary(selection); setOverviewFit(++nextTarget); setMapExpanded(false); setDevicePosition(undefined);
+  };
+  const switchAnniversaryYear = (year: number | null) => {
+    if (!anniversary || anniversary.year === year) return;
+    clearArea(); stopPlayback(); setAnniversary({ ...anniversary, year });
+    setOverviewFit(++nextTarget); setVisible([]); setOpened(undefined); setDevicePosition(undefined);
+  };
+  const openShare = (source: ShareSource) => {
+    follow.reset();
+    if (playback?.status === 'playing') setPlayback({ ...playback, status: 'paused' });
+    setShareSource({ ...source, pending: source.pending ?? source.photos.some(photo => photo.metadataPending) });
+  };
+  const shareCurrent = () => {
+    const source = playback?.stops.length ? playback.stops.map(stop => stop.photo)
+      : (place || bounds ? shown : timePhotos).map(photo => reader.current?.lookup(photo) ?? photo);
+    if (!source.length) return;
+    const label = geoAlbum?.name || targetLabel;
+    const kind = playback ? 'route' : geoAlbumId ? 'city' : wholeYearPlayback ? 'year' : anniversary ? 'memory' : 'route';
+    const title = kind === 'city' && label ? `在${label}的日子` : kind === 'year' && range ? `${new Date(range[0]).getUTCFullYear()}，走过的时光`
+      : anniversary ? `${anniversary.month}月${anniversary.day}日的回忆` : '这一程，留下的足迹';
+    const viewport = browseViewport.current;
+    let initialBounds: ShareSource['initialBounds'];
+    if (viewport && [viewport.south, viewport.west, viewport.north, viewport.east].every(Number.isFinite)) {
+      const south = Math.max(-90, Math.min(90, viewport.south)), north = Math.max(-90, Math.min(90, viewport.north));
+      const span = viewport.east - viewport.west;
+      const normalizeLongitude = (value: number) => ((value + 180) % 360 + 360) % 360 - 180;
+      const west = Math.abs(span) >= 360 ? -180 : normalizeLongitude(viewport.west);
+      const east = Math.abs(span) >= 360 ? 180 : normalizeLongitude(viewport.east);
+      if (north > south && east !== west) initialBounds = { south, west, north, east };
+    }
+    openShare({ kind, title, label, photos: source, pending: source.some(photo => photo.metadataPending),
+      tripEdges: playback?.stops.length ? playback.edges : undefined,
+      initialBounds,
+      citySummary: geoAlbum?.level === 'city' ? [{ name: geoAlbum.name, count: source.length }] : undefined });
+  };
+  const selectGeoAlbum = (item: GeoAlbum) => {
+    if (allAlbum && album?.id !== allAlbum.id) choose(allAlbum, { remember: false });
+    else { resetFilters(); setPanel(false); setDiscoveryOpen(false); }
+    setGeoAlbumId(item.id); setGeoAlbumName(item.name); setMapExpanded(false);
+    if (item.photos.length) {
+      const first = item.photos.find(photo => photo.lat !== undefined && photo.lng !== undefined);
+      if (first?.lat !== undefined && first.lng !== undefined) {
+        const result: PlaceResult = { name: item.name, lat: first.lat, lng: first.lng, zoom: item.level === 'region' ? 8 : 11, coordinateSystem: 'wgs84' };
+        setTarget({ request: ++nextTarget, place: result }); setOfflineTarget(result);
+      }
+    }
+  };
+  const onPlaceArea = (request: number, area: Viewport, lat: number, lng: number) => {
+    if (target?.request !== request) return;
+    if (target.filterViewport) setBounds(area);
+    if (target.place.coordinateSystem !== 'wgs84') setOfflineTarget({ name: target.place.name, lat, lng, zoom: target.place.zoom });
+  };
+  const openPhoto = (photo: Photo) => {
+    follow.reset();
+    setOpened(photo.id);
+  };
+  const openSettings = () => { setAlbumPickerOpen(false); setPanel(true); };
+  const onTrailFrame = (route: number, step: number, seek: number) => setTrailFrameDelivered(current =>
+    current?.route === route && current.step === step && current.seek === seek ? current : {route,step,seek});
+  const mapProps = {
+    photos: mapped, selection: place, viewKey: scope, followVisible: true,
+    contextPhotos: located, holdCenter: Boolean(place || bounds || target || playback || devicePosition), trail, trailContext, bubbleStyle, onTrailFrame,
+    followOutside: scrolled && !playback,
+    devicePosition, locateDeviceUrl: path + 'locate-device', locating,
+    onLocateDevice: () => {
+      setLocating(true); setLocateNotice('正在获取当前位置…');
+      window.clearTimeout(locateReset.current);
+      locateReset.current = window.setTimeout(() => {
+        setLocating(false); setLocateNotice('定位暂未返回，可重新定位');
+      },30_000);
+    },
+    onBrowseViewport: (area: Viewport) => { browseViewport.current = area; },
+    scanLocations: pending && needsScan,
+    onOpenPhoto: openPhoto,
+    onViewportChange: (area: Viewport | null) => {
+      if (playback || isMapCovered) return;
+      if (!area) { clearArea(); return; }
+      clearArea(); setBounds(area); browseViewport.current = area;
+    },
+    onSelect: (selection: MapSelection) => {
+      if (isMapCovered) return;
+      stopPlayback(); clearArea(); setPlace(selection);
+    },
+    pendingCount: mapped.filter(p => p.metadataPending).length,
+  };
+  useEffect(() => {
+    window.albumBack = () => {
+      if (closeChoiceSelect()) return true;
+      const roadDialog = document.querySelector<HTMLElement>('.road-network-dialog[open] [aria-label="关闭离线路网"]');
+      if (roadDialog) roadDialog.click();
+      else if (connectionsOpen) setConnectionsOpen(false);
+      else if (roadOpen) setRoadOpen(false);
+      else if (shareSource) closeShare();
+      else if (startup) setStartup(false);
+      else if (speedPicker) setSpeedPicker(false);
+      else if (iconPicker) setIconPicker(false);
+      else if (opened) setOpened(undefined);
+      else if (cacheOpen) { if (!cacheWorking) setCacheOpen(false); }
+      else if (panel) setPanel(false);
+      else if (albumPickerOpen) setAlbumPickerOpen(false);
+      else if (discoveryOpen) {
+        const dialogCancel = [...document.querySelectorAll<HTMLButtonElement>('.discovery-confirm button')].find(button => button.textContent?.trim() === '取消');
+        if (dialogCancel) dialogCancel.click();
+        else setDiscoveryOpen(false);
+      }
+      else if (searching) closeSearch();
+      else if (calendarOpen) setCalendarOpen(false);
+      else if (mapExpanded) setMapExpanded(false);
+      else if (playback) stopPlayback();
+      else if (place || bounds) clearArea();
+      else if (range || anniversary) resetFilters();
+      else if (geoAlbumId) { resetFilters(); setGeoAlbumId(undefined); }
+      else return false;
+      return true;
+    };
+    return () => { delete window.albumBack; };
+  });
+  usePageSwipe(Boolean(album) && !startup && !panel && !albumPickerOpen && !cacheOpen && !roadOpen && !connectionsOpen && !searching && !calendarOpen && !iconPicker && !speedPicker && !choiceOpen && !opened && !shareSource,
+    discoveryOpen, openDiscovery, () => setDiscoveryOpen(false));
+  const listItem = (item: Album) => {
+    const cover = item.coverId ? path + 'thumb/' + item.coverId : newestDemo.find(p => p.albumId === item.id)?.thumbnail;
+    const isPinned = defaultAlbumPref.mode === 'fixed' && defaultAlbumPref.albumId === item.id;
+    return <div key={item.id} className="album-tile">
+      <button type="button" className="album-row" onClick={() => choose(item)} aria-pressed={album?.id === item.id && !geoAlbumId}>
+        <span className="album-cover">{cover && <img loading="lazy" decoding="async" alt="" src={cover}/>}
+          {album?.id === item.id && !geoAlbumId && <Check size={18}/>}</span>
+        <span>{albumName(item)}</span><small>{item.count.toLocaleString()} 张</small>
+      </button>
+      <button type="button" className="album-pin-button" aria-pressed={isPinned}
+        aria-label={isPinned ? `取消默认相册 ${albumName(item)}` : `将${albumName(item)}设为启动默认相册`}
+        title={isPinned ? '当前默认相册（点击改为记住上次浏览）' : '设为启动默认相册'}
+        onClick={() => updateDefaultAlbum(isPinned ? { mode: 'last', albumId: 'all' } : { mode: 'fixed', albumId: item.id })}>
+        <Pin size={13}/>{isPinned && <span>默认</span>}
+      </button>
+    </div>;
+  };
+  const allDefaultChoices = [...(albums ?? []), ...samples];
+  const albumControls = <>
+    {(!access || (access.allowed && !albums)) && !error && <p role="status">正在打开相册…</p>}
+    {access && !access.allowed && <div className="intro-card">
+      <Images size={30}/><h2>重温走过的每一程</h2>
+      <p>授权后直接打开所有照片。照片只在本机读取，显示拍摄地点需要照片位置权限。</p>
+      <a className="authorize" href={path + 'request'}>允许访问照片</a>
+      {denied && <p>尚未获得照片权限。可重试，或<a href={path + 'settings'}>前往系统设置</a>。</p>}
+    </div>}
+    {!album && error && <p role="alert">{error} <button onClick={() => setReload(v => v + 1)}>重试</button></p>}
+    {access?.allowed && albums && <>
+      <div className="access-line">
+        <a href={path + 'refresh'}>刷新相册</a>
+        {access.partial ? <a href={path + 'request'}>更改已选照片</a> : <a href={path + 'settings'}>管理权限</a>}
+      </div>
+      <div className="default-album-bar">
+        <span>启动时打开</span>
+        <div className="default-album-pills" role="group" aria-label="启动默认相册方式">
+          <button type="button" aria-pressed={defaultAlbumPref.mode === 'last'} onClick={() => updateDefaultAlbum({ mode: 'last', albumId: defaultAlbumPref.albumId })}>记住上次</button>
+          <button type="button" aria-pressed={defaultAlbumPref.mode === 'fixed'} onClick={() => updateDefaultAlbum({ mode: 'fixed', albumId: album?.id || defaultAlbumPref.albumId || 'all' })}>
+            {defaultAlbumPref.mode === 'fixed' ? `固定：${albumName(allDefaultChoices.find(a => a.id === defaultAlbumPref.albumId) ?? { id: 'all', name: '所有照片', count: 0 })}` : '固定相册'}
+          </button>
+        </div>
+      </div>
+      {access.partial && <p>仅显示已授权的照片</p>}
+      {!access.location && <p>未获照片位置权限。<a href={path + 'request'}>申请位置权限</a></p>}
+      {albums.length ? <div className="album-group">{albums.map(listItem)}</div> : <p>没有可访问的照片</p>}
+    </>}
+    {access && (!access.allowed || albums) && <><h2>示例相册</h2><div className="album-group">{samples.map(listItem)}</div></>}
+  </>;
+  const chooser = (albumPickerOpen || !album) && <section className="chooser album-picker-panel" aria-label="选择相册" inert={panel || cacheOpen || roadOpen}>
+    <header><AlbumMark className="settings-brand-mark"/><strong>{album ? '选择相册' : '拾光'}</strong>
+      <button className="icon-button" aria-label={album ? '返回照片' : '进入设置'} onClick={() => album ? setAlbumPickerOpen(false) : openSettings()}>{album ? <X/> : <Settings/>}</button>
+    </header>
+    {albumControls}
+  </section>;
+  const settings = panel && <section className="chooser settings-page" aria-label="设置" inert={cacheOpen || roadOpen || iconPicker}>
+    <header><button className="icon-button settings-back" aria-label="返回" onClick={() => setPanel(false)}><ArrowLeft/></button><strong>设置</strong></header>
+    <div className="settings-options"><SkinPicker value={skin} onChange={chooseSkin}/></div>
+    {access && <div className="map-option">
+      <label><span>使用高德地图</span><input type="checkbox" checked={online} disabled={!mapConfigured} onChange={event => {
+        const enabled = event.target.checked;
+        setOnline(enabled); stopPlayback(); clearArea(); setMapError('');
+        void fetch(path + 'map-preference/' + (enabled ? 'online' : 'offline'), { cache: 'no-store' }).catch(() => {});
+      }}/></label>
+      <p><a href={path + 'map-settings'}>{mapConfigured ? '高德地图授权密钥' : '配置高德地图'}</a></p>
+      <button className="trail-icon-setting" type="button" onClick={openTrailIcons}>
+        <TrailIconPreview icon={trailIcon} photoUrl={avatarUrl}/> 更换回放图标
+      </button>
+      {mapError && <p role="alert">{mapError}</p>}
+      {coordinateProgress && coordinateProgress.total > 0 && <div className="settings-progress">
+        <span>照片位置整理</span><strong>{coordinateProgress.resolved.toLocaleString()} / {coordinateProgress.total.toLocaleString()}</strong>
+        <progress value={coordinateProgress.resolved} max={coordinateProgress.total}/>
+        <small>已定位 {coordinateProgress.located.toLocaleString()} 张</small>
+      </div>}
+    </div>}
+    <div className="settings-options">
+      <BubbleSettings value={bubbleStyle} onChange={chooseBubbleStyle}/>
+      <label className="native-setting-row"><span>跨地点镜头动画</span><input type="checkbox" checked={cameraMotion} onChange={event => {
+        setCameraMotion(event.target.checked); localStorage.setItem('shiguang-camera-motion', String(event.target.checked));
+      }}/></label>
+      {cameraMotion && <div className="camera-speed-setting">
+        <span>镜头速度</span><div className="camera-speed-choices" role="group" aria-label="镜头速度">
+          {CAMERA_SPEEDS.map(speed => <button key={speed} type="button" aria-pressed={cameraSpeed === speed} onClick={() => {
+            setCameraSpeed(speed); localStorage.setItem('shiguang-camera-speed', String(speed));
+          }}>{speed}×</button>)}
+        </div>
+      </div>}
+      {access && <button className="native-setting-row settings-entry" type="button" onClick={() => setCacheOpen(true)}><span><Database size={19}/> 缓存管理</span><ChevronRight size={18}/></button>}
+      <button className="native-setting-row settings-entry" type="button" onClick={() => setRoadOpen(true)}><span><Map size={19}/> 离线路网</span><ChevronRight size={18}/></button>
+      <a className="native-setting-row settings-entry" href={path+'widget-pin'}><span><PanelsTopLeft size={19}/> 添加桌面小组件</span><ChevronRight size={18}/></a>
+      <label className="native-setting-row"><span>回放照片气泡</span>
+        <input type="checkbox" checked={showTrailPhoto} onChange={event => toggleTrailPhoto(event.target.checked)}/></label>
+      <div className="native-setting-row context-route-setting"><span>回放路线方式</span>
+        <ChoiceSelect label="回放路线方式" value={routeMode} options={routeOptions} onOpenChange={setChoiceOpen}
+          onChange={value => choosePlaybackRoute(readPlaybackRouteMode(value))}/></div>
+      <label className="native-setting-row"><span>沿道路移动并跟随视角</span><input type="checkbox" checked={roadFollowing} onChange={event => {
+        setRoadFollowing(event.target.checked); localStorage.setItem('shiguang-road-follow', String(event.target.checked));
+      }}/></label>
+      <div className="native-setting-row context-route-setting"><span>路线移动最长时间</span>
+        <ChoiceSelect label="路线移动最长时间" value={String(roadMoveLimit)} disabled={!roadFollowing} onOpenChange={setChoiceOpen}
+          options={ROAD_MOVE_LIMITS.map(limit => ({value:String(limit),label:`${limit / 1000} 秒`}))} onChange={value => {
+          const limit = readRoadMoveLimit(value);
+          setRoadMoveLimit(limit); localStorage.setItem('shiguang-road-move-limit', String(limit));
+        }}/></div>
+      <label className="native-setting-row"><span>启动动画</span>
+        <input type="checkbox" checked={startupEnabled} onChange={event => toggleStartup(event.target.checked)}/></label>
+      <div className="default-album-setting">
+        <span>启动默认相册</span>
+        <ChoiceSelect id="default-album-select" label="启动默认相册" value={defaultAlbumPref.mode === 'last' ? '__last__' : defaultAlbumPref.albumId}
+          options={[{value:'__last__',label:'记住上次打开的相册'}, ...allDefaultChoices.map(item => ({value:item.id,label:`${albumName(item)}（${item.count.toLocaleString()} 张）`}))]}
+          onOpenChange={setChoiceOpen} onChange={value => {
+            if (value === '__last__') updateDefaultAlbum({ mode: 'last', albumId: defaultAlbumPref.albumId });
+            else updateDefaultAlbum({ mode: 'fixed', albumId: value });
+          }}/>
+      </div>
+    </div>
+    <div className="settings-options context-settings">
+      <label className="native-setting-row"><span>节日标记</span><input type="checkbox" checked={showFestivals} onChange={event => {
+        setShowFestivals(event.target.checked); localStorage.setItem('shiguang-hide-festivals', String(!event.target.checked));
+      }}/></label>
+      <a className="native-setting-row" href={path + 'birthday-toggle'} role="switch" aria-checked={Boolean(access?.birthdayEnabled)}>
+        <span>系统日历生日</span><span className={'context-switch' + (access?.birthdayEnabled ? ' is-on' : '')} aria-hidden="true"/>
+      </a>
+      <a className="native-setting-row" href={path + 'weather-toggle'} role="switch" aria-checked={Boolean(access?.weatherEnabled)}>
+        <span>历史天气与后台缓存</span><span className={'context-switch' + (access?.weatherEnabled ? ' is-on' : '')} aria-hidden="true"/>
+      </a>
+      <label className="native-setting-row"><span>天气和节日动态特效</span><input type="checkbox" checked={contextEffects} onChange={event => {
+        setContextEffects(event.target.checked); localStorage.setItem('shiguang-hide-context-effects', String(!event.target.checked));
+      }}/></label>
+      <p className="context-settings-note">节日离线识别。生日读取经授权的本地日历。天气根据拍摄日期和区域查询，按天保存供离线回放。<a href={path + 'weather-source'}>Open-Meteo · CC BY 4.0</a></p>
+      {birthdayEnabled && birthdayData.unavailable && <p className="context-settings-note" role="status">部分生日暂未读取，返回应用后会重试。</p>}
+    </div>
+    <div className="settings-options">
+      <a className="native-setting-row" href={path+'settings'}>照片访问权限 <ChevronRight size={18}/></a>
+      <a className="native-setting-row" href={path+'address-settings'}>地址查询授权 <span className="settings-row-status">{access?.addressConsent ? '已授权' : '未授权'}<ChevronRight size={18}/></span></a>
+      <MapDiagnostics path={path} direct={mapConfigured} entries={mapLog}/>
+    </div>
+  </section>;
+  const iconDialog = iconPicker && <TrailIconPicker icon={trailIcon} photoUrl={avatarUrl} hasPhoto={hasAvatar}
+    onChoose={chooseTrailIcon} choosePhotoUrl={path + 'pick-trail-avatar'} chooseGifUrl={path + 'pick-trail-gif'}
+    removePhotoUrl={path + 'remove-trail-avatar'}
+    onClose={() => setIconPicker(false)} photoError={avatarError}/>;
+  const welcome = startup && <StartupScreen onDismiss={() => setStartup(false)}
+    onDisable={() => toggleStartup(false)} reducedMotion={reducedMotion}/>;
+  const cacheDialog = cacheOpen && <CacheDialog path={path} progress={coordinateProgress} revision={cacheRevision}
+    working={cacheWorking} paused={scanPaused} onPause={pauseScan} onClose={() => setCacheOpen(false)}/>;
+  const roadDialog = roadOpen && <RoadNetworkDialog path={path} photos={tripStops?.length ? tripStops.map(stop => stop.photo) : roadLibrary}
+    onClose={() => setRoadOpen(false)} onChanged={() => setRouteRevision(value => value + 1)}/>;
+  const connectionsDialog = connectionsOpen && playback?.edges && <TripConnectionsSheet edges={playback.edges}
+    onChange={changeTransferEmoji} onClose={() => setConnectionsOpen(false)}/>;
+  const discoveryProgress = discoverySeparate ? discoveryReader.current?.progress() : coordinateProgress;
+  const discoveryPage = discoveryOpen && <div className="discovery-wrapper" inert={panel || cacheOpen || Boolean(shareSource)}>
+    <DiscoveryPage photos={resolvedDiscovery} geoState={discoveryReadError ? { ...geoState, error: '部分照片读取失败' } : geoState}
+      geoAvailable={Boolean(access?.allowed && access.location && allAlbum)} albumLoading={discoveryBusy}
+      photosPending={Boolean(discoveryProgress && discoveryProgress.resolved < discoveryProgress.total && !scanPaused && !positionError && !discoveryError)}
+      onBack={() => setDiscoveryOpen(false)} onSettings={openSettings} onSelectGeo={selectGeoAlbum}
+      onSelectMemory={dates => selectMemoryRange(dates, false)} onSelectYear={(dates, play) => selectMemoryRange(dates, true, play)}
+      initialAnniversaryDate={anniversaryDate} initialAnniversaryYear={anniversary?.year} onSelectAnniversary={selectAnniversary} onShare={openShare}
+      onShareLibrary={() => openShare({ kind: 'year', title: '这些年，走过的时光', photos: resolvedDiscovery.filter(photo => photo.timeSource !== 'file') })}
+      onRequestLocation={access?.location ? undefined : () => { setDiscoveryOpen(false); setAlbumPickerOpen(true); }}
+      onRetry={discoveryReadError ? () => { if (discoverySeparate) setDiscoveryRetry(value => value + 1); else if (album) { setError(''); setLoading(true); setAlbum({ ...album }); } } : undefined}/>
+  </div>;
+  if (!album) return <>{chooser}{settings}{iconDialog}{cacheDialog}{roadDialog}{welcome}</>;
+
+  const title = loading ? '正在打开相册…' : scrolled && visible[0] ? formatPhotoDate(visible[0])
+    : scanning && !shown.length ? '正在查找照片…' : shown.length.toLocaleString() + ' 张照片';
+  return <>
+    <main className={'album-map-view' + (mapExpanded ? ' is-map-expanded' : '')} style={{ '--map-height': mapHeight + '%' } as React.CSSProperties} inert={isMapCovered}>
+      <div className={'map-region' + (anniversaryModel ? ' has-anniversary' : '')}>
+        {online ? <NativePhotoMap {...mapProps} path={path} covered={isMapCovered}
+          onInspectProgress={inspectProgress}
+          locating={locating} loading={loading} progress={coordinateProgress}
+          onMenu={openSettings} onAlbums={() => setAlbumPickerOpen(true)} onDiscovery={openDiscovery} onShare={shareCurrent} shareAvailable={!loading && shown.length > 0}
+          topInset={anniversaryModel ? 46 : 0}
+          onSearch={openSearch} lookup={lookup} target={target} onPlaceArea={onPlaceArea}
+          onReadyChange={ready => { setMapReady(ready); if (!ready) setTrailFrameDelivered(undefined); }} onFailure={reason => {
+          recordMap(reason);
+          setLookup(null); setOnline(false); if (!offlineTarget) clearArea(); setMapError(reason);
+        }}/> : <>
+          <OfflinePhotoMap {...mapProps} cameraTarget={offlineTarget ?? undefined}
+            onCameraReady={area => { if (target?.filterViewport) setBounds(area); }}/>
+          <div className="offline-map-tools">
+            <button type="button" className="offline-map-button" aria-label="选择相册" onClick={() => setAlbumPickerOpen(true)}><Images size={20}/></button>
+            {coordinateProgress && <CoordinateProgress progress={coordinateProgress} converting={loading} onInspect={inspectProgress}/>}
+            <button className="map-discovery-button" type="button" onClick={openDiscovery} aria-label="打开回忆与地点相册">历年今日<ChevronRight size={13}/></button>
+            <button className="offline-map-button" aria-label="搜索地名" onClick={openSearch}><Search size={20}/></button>
+            <button type="button" className="offline-map-button map-share-button" aria-label="制作分享海报" onClick={shareCurrent} disabled={loading || !shown.length}><Share2 size={20}/></button>
+            <button className="offline-map-button" aria-label="设置" onClick={openSettings}><Settings size={20}/></button>
+          </div>
+        </>}
+        {anniversaryModel && anniversary && <AnniversaryMapYearSelector model={anniversaryModel} value={anniversary.year}
+          onChange={switchAnniversaryYear} onReset={resetFilters} onOpenDiscovery={openDiscovery}/>} 
+      </div>
+      <section className="photo-sheet" aria-label={geoAlbumId ? geoAlbum?.name ?? geoAlbumName : albumName(album)}>
+        <SheetHandle text={title} percent={mapHeight} setPercent={setMapHeight} expanded={mapExpanded}
+          setExpanded={setMapExpanded}/>
+        {!activeStop && !mapExpanded && <button className="track-toggle" type="button" disabled={loading}
+          aria-label="播放轨迹" onClick={togglePlayback}><Play size={18}/></button>}
+        {!mapExpanded && <button className="calendar-toggle" aria-label="选择起止日期" aria-expanded={calendarOpen} onClick={() => {
+          follow.reset(); setCalendarOpen(true);
+        }}><CalendarDays size={18}/></button>}
+        {!mapExpanded && (place || bounds || target?.filterViewport || range || geoAlbumId) && <button className="area-reset" aria-label="清除筛选" onClick={() => {
+          if (place || bounds || target?.filterViewport) clearArea();
+          else if (range) resetFilters();
+          else { resetFilters(); setGeoAlbumId(undefined); }
+        }}><X size={15}/><span>{targetLabel || (place ? '附近' : bounds ? '地图范围' : range ? '日期' : geoAlbum?.name ?? geoAlbumName)}</span></button>}
+        {(playback || playbackMessage) && <div className="trail-status">
+          <div className="trail-summary">
+            {summaryStop && <button className="trail-preview" type="button" disabled={seekDraft !== null} onClick={() => setOpened(summaryStop.photo.id)}
+              aria-label="查看当前轨迹照片">{showTrailPhoto ? <img src={summaryStop.photo.thumbnail} alt=""/> : <ImageIcon size={20}/>}</button>}
+            <span role="status">{displayStop ? <>{formatPhotoDate(displayStop.photo)}<small className="route-counter">{(displayStep+1).toLocaleString()} / {playback!.stops.length.toLocaleString()}</small></> : playbackMessage ||
+              (trackPending ? '正在准备当前范围的拍摄位置' : '正在等待地图加载')}</span>
+          </div>
+          {displayStop && (displayCelebration || displayWeather.target) && <div className="trail-context-summary">
+            {contextDay(displayStop.photo)?.date && contextDay(displayStop.photo)?.date !== displayStop.photo.takenAt.slice(0, 10) && <small>当地 {contextDay(displayStop.photo)?.date}</small>}
+            {displayCelebration && <span>{displayCelebration.icon} {displayCelebration.label}</span>}
+            {displayWeather.display ? <span>{displayWeather.display.icon} {displayWeather.display.label} {displayWeather.display.temperature}</span>
+              : displayWeather.target && <small>{weatherStatusLabel(displayWeather.row)}</small>}
+          </div>}
+          {activeStop && playback && <TrailProgress key={playback.id} total={playback.stops.length} step={displayStep}
+            first={contextDay(playback.stops[0].photo)?.date ?? playback.stops[0].photo.takenAt.slice(0,10)}
+            last={contextDay(playback.stops.at(-1)!.photo)?.date ?? playback.stops.at(-1)!.photo.takenAt.slice(0,10)}
+            waiting={seekSynchronizing} milestones={milestones}
+            onPreview={previewSeek} onCommit={seekTo} onCancel={() => setSeekDraft(null)}/>}
+          {activeStop && <div className="trail-route-mode"><div className="trail-route-selector"><span>路线</span>
+            <ChoiceSelect label="主页面轨迹路线" value={routeMode} options={routeOptions} onOpenChange={setChoiceOpen}
+              onChange={value => choosePlaybackRoute(readPlaybackRouteMode(value))}/></div>{routeNotice && <small role="status">{routeNotice}</small>}
+            {routeMode !== 'photo' && !roadMatching && (playbackRoutes.status === 'unavailable' || playbackRoutes.status === 'approximate' || playbackRoutes.plan?.edges.some(edge => edge.kind === 'local')) && <button type="button" onClick={() => setRoadOpen(true)}>离线路网</button>}
+          </div>}
+          <div className="trail-controls">
+            {playback?.status === 'loading' && <button type="button" onClick={() => startTrail(false)}
+              title="播放当前已解析位置的照片" disabled={!canPlayNow || (online && !mapReady)}>立即播放</button>}
+            {activeStop && <>
+              <button type="button" className="trail-control" aria-label={playback?.status === 'playing' ? '暂停轨迹' : '播放轨迹'} onClick={togglePlayback}>
+                {playback?.status === 'playing' ? <Pause size={20}/> : <Play size={20}/>}
+              </button>
+              <button type="button" className="trail-control trail-speed" aria-label={'播放速度 ' + playbackSpeed + '倍'} aria-haspopup="dialog" onClick={() => setSpeedPicker(true)}>{playbackSpeed}×</button>
+              <button type="button" className="trail-control" aria-pressed={showTrailPhoto} aria-label="显示照片气泡" title="照片气泡" onClick={() => toggleTrailPhoto(!showTrailPhoto)}>
+                {showTrailPhoto ? <ImageIcon size={19}/> : <ImageOff size={19}/>}
+              </button>
+              <button className="trail-control" type="button" aria-pressed={showTrailLine} aria-label="显示轨迹线" title="轨迹线" onClick={() => {
+                setShowTrailLine(!showTrailLine);
+                localStorage.setItem('shiguang-hide-trail', String(showTrailLine));
+              }}><Route size={19}/></button>
+              <button className="trail-control trail-icon-trigger" type="button" aria-label="更换回放图标" onClick={openTrailIcons}>
+                <TrailIconPreview icon={trailIcon} photoUrl={avatarUrl}/>
+              </button>
+              <button type="button" className="trail-control" aria-label="分享轨迹" onClick={shareCurrent}><Share2 size={18}/></button>
+              {playback?.edges?.some(edge => edge.kind === 'transfer') && <button type="button" className="trail-control" aria-label="配置跨城交通" onClick={() => setConnectionsOpen(true)}><Train size={18}/></button>}
+              <button type="button" className="trail-control" aria-label={mapExpanded ? '展开相册' : '全屏地图'}
+                aria-pressed={mapExpanded} title={mapExpanded ? '展开相册' : '全屏地图'} onClick={() => setMapExpanded(value => !value)}>
+                {mapExpanded ? <Minimize2 size={19}/> : <Maximize2 size={19}/>}
+              </button>
+            </>}
+            <button type="button" className="trail-control" aria-label="退出轨迹" onClick={stopPlayback}><X size={19}/></button>
+          </div>
+        </div>}
+    {(error || mapError || positionError) && <div className="phone-note" role="status">
+      <span>{error || mapError || '读取拍摄地点失败'}</span>
+      <button onClick={() => {
+        if (error) { setError(''); setAlbum({ ...album }); setLoading(true); }
+        else if (mapError) { setMapError(''); setOnline(mapConfigured); }
+        else { setPositionError(false); reader.current?.retry(); }
+      }}>重试</button>
+      <button onClick={() => { setError(''); setMapError(''); setPositionError(false); }}>关闭</button>
+    </div>}
+        <section key={scope} className="gallery-section" ref={gallery} aria-label="照片列表" inert={mapExpanded} aria-hidden={mapExpanded || undefined}>
+          {!loading && <DayGrid photos={shown} onOpen={openPhoto} scrollRoot={gallery}
+            collapsed={mapExpanded}
+            onUserScroll={() => { lastScrollAt.current = Date.now(); setScrolled(true); }} onVisiblePhotosChange={setVisible}
+            onScrubStart={follow.reset}
+            onPassPhotos={(passed, current) => {
+              if (playback) return;
+              const locatePhotos = (items: Photo[]) => items.map(photo => reader.current?.lookup(photo) ?? photo);
+              const passedLocated = locatePhotos(passed).filter(photo => photo.lat !== undefined && photo.lng !== undefined);
+              const currentLocated = locatePhotos(current).filter(photo => photo.lat !== undefined && photo.lng !== undefined);
+              const passedPhoto = passedLocated.at(-1);
+              const finalPhoto = currentLocated.find(photo => photo.id === passedPhoto?.id) ?? currentLocated[0];
+              follow.follow(passedPhoto ?? finalPhoto, finalPhoto);
+            }}/>}
+          {!loading && !shown.length && !scanning && !error && <p className="blank-library">{place || bounds ? '这片区域没有已定位的照片' : '这段时间没有照片'}</p>}
+        </section>
+      </section>
+    </main>
+    {preview && <PhotoViewer photo={preview} photos={previewPhotos}
+      onClose={() => setOpened(undefined)} onChange={photo => setOpened(photo.id)}
+      celebrations={previewCelebrations} weather={previewWeather.display}
+      weatherStatus={previewWeather.target && !previewWeather.display ? weatherStatusLabel(previewWeather.row) : undefined}
+      contextDate={contextDay(preview)?.date} weatherSourceUrl={path + 'weather-source'}
+      deleteUrl={geoAlbumId ? undefined : path + 'trash-photo/' + preview.id}
+      onDelete={geoAlbumId ? undefined : queueDelete} deletePending={Boolean(pendingDelete) || removingGeoPhoto}
+      onRemoveFromGeoAlbum={geoAlbumId ? removeFromGeoAlbum : undefined}
+      address={cachedAddress?.address} approximateAddress={cachedAddress?.approximate} addressError={cachedAddress?.error}
+      addressEnabled={cachedAddress?.enabled !== false && preview.source === 'local' && previewLat !== undefined && previewLng !== undefined}
+      addressRequestUrl={path + 'resolve-photo-address/' + preview.id}
+      resolvingAddress={resolvingAddress === preview.id}
+      onResolveAddress={() => {
+        setResolvingAddress(preview.id);
+        setAddresses(current => ({ ...current,[preview.id]:{...current[preview.id],error:undefined} }));
+      }}/>}
+    {discoveryPage}
+    {shareSource && <ShareComposer source={shareSource} path={path} onlineMap={online}
+      bubbleStyle={bubbleStyle} showTrailPhoto={showTrailPhoto} onClose={closeShare}/>}
+    {chooser}
+    {settings}
+    {cacheDialog}
+    {roadDialog}
+    {connectionsDialog}
+    {iconDialog}
+    {speedPicker && <TrailSpeedPicker speed={playbackSpeed} onChoose={chooseSpeed} onClose={() => setSpeedPicker(false)}/>}
+    {searching && <PlaceSearch onClose={closeSearch} onChoose={choosePlace} onSearch={searchPlace}/>}
+    {calendarOpen && <DateRangeDialog photos={availablePhotos} range={range} onClose={() => setCalendarOpen(false)}
+      onApply={value => {
+        setCalendarOpen(false);
+        if (value?.[0] === range?.[0] && value?.[1] === range?.[1]) return;
+        stopPlayback();
+        follow.reset();
+        setWidgetPlaybackArea(undefined);
+        setRange(value);
+        setAnniversary(null); setOverviewFit(0);
+        setWholeYearPlayback(false);
+        setVisible([]);
+        setScrolled(false);
+      }}/>}
+    {(pendingDelete || deletedNotice || locateNotice || progressNotice) && <div className="android-snackbar" role="status">
+      <span>{pendingDelete ? '请确认系统删除' : progressNotice ? '已完成 ' + progressNotice.percent + '% 坐标转换处理' : deletedNotice || locateNotice}</span>
+      {!pendingDelete && <button onClick={() => {setDeletedNotice('');setLocateNotice('');setProgressNotice(undefined);}}>关闭</button>}
+    </div>}
+    {welcome}
+  </>;
+}
+
+createRoot(document.getElementById('root')!).render(<App/>);

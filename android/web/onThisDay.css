@@ -1,0 +1,40 @@
+.anniversary-feature, .anniversary-feature * { box-sizing: border-box; }
+.anniversary-feature { min-width: 0; padding: 10px 0 24px; border-bottom: 1px solid var(--app-line); }
+.anniversary-card { position: relative; min-height: 330px; overflow: hidden; padding: 24px 18px 16px; border-radius: 26px; color: var(--app-text); background: linear-gradient(145deg, var(--app-selected), var(--app-control-fill)); box-shadow: 0 12px 30px rgb(22 46 34 / .12); }
+.anniversary-card.has-cover { color: #fff; background: #193228; }
+.anniversary-cover, .anniversary-shade { position: absolute; inset: 0; width: 100%; height: 100%; }
+.anniversary-cover { object-fit: cover; }
+.anniversary-shade { display:none; background: linear-gradient(180deg, rgb(9 20 15 / .2) 0%, rgb(8 18 14 / .52) 48%, rgb(6 15 11 / .9) 100%); }
+.anniversary-card.has-cover .anniversary-shade { display:block; }
+.anniversary-copy, .anniversary-date-control, .anniversary-years, .anniversary-open { position: relative; z-index: 1; }
+.anniversary-kicker { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 750; letter-spacing: .12em; }
+.anniversary-kicker svg { width: 15px; height: 15px; }
+.anniversary-copy h2 { max-width: 320px; margin: 10px 0 7px; font-size: clamp(25px, 7vw, 34px); line-height: 1.12; letter-spacing: -.035em; }
+.anniversary-copy p { margin: 0; font-size: 12px; line-height: 1.5; opacity: .85; }
+.anniversary-date-control { display: flex; gap: 8px; margin-top: 20px; }
+.anniversary-date-control > div { min-width:0; }
+.anniversary-date-control .choice-select__trigger { min-height:38px; padding:0 8px 0 11px; border:1px solid currentColor; border-radius:999px; color:inherit; background:rgb(255 255 255 / .14); backdrop-filter:blur(12px); font-size:12px; font-weight:720; }
+.anniversary-date-control .choice-select__trigger > svg { color:inherit; }
+.anniversary-years { display: flex; min-width: 0; gap: 7px; overflow-x: auto; margin: 14px -2px 0; padding: 2px 2px 5px; scrollbar-width: none; }
+.anniversary-years::-webkit-scrollbar { display: none; }
+.anniversary-years button { min-height: 34px; flex: none; padding: 0 12px; border: 1px solid currentColor; border-radius: 999px; color: inherit; background: transparent; font-size: 11px; font-weight: 700; opacity: .78; }
+.anniversary-years button[aria-selected="true"] { color: var(--app-button-fg); border-color: var(--app-accent); background: var(--app-accent); opacity: 1; }
+.anniversary-card.has-cover .anniversary-years button[aria-selected="true"] { color: #173427; border-color: #fff; background: #fff; }
+.anniversary-open { display: grid; width: 100%; min-height: 54px; grid-template-columns: minmax(0, 1fr) auto; align-items: center; margin-top: 10px; padding: 9px 13px; border: 0; border-radius: 16px; color: var(--app-button-fg); background: var(--app-accent); text-align: left; }
+.anniversary-card.has-cover .anniversary-open { color: #173427; background: #fff; }
+.anniversary-open > span { display: flex; min-width: 0; align-items: center; gap: 7px; font-size: 12px; font-weight: 760; }
+.anniversary-open small { grid-column: 1; padding-left: 23px; font-size: 10px; opacity: .68; }
+.anniversary-open > svg { grid-column: 2; grid-row: 1 / span 2; width: 18px; }
+.anniversary-open span svg { width: 16px; height: 16px; }
+.anniversary-open:disabled { cursor: default; opacity: .48; }
+.anniversary-map-selector { position:absolute; z-index:1200; top:54px; left:7px; right:7px; min-height:42px; display:flex; min-width:0; align-items:center; gap:6px; padding:3px 6px; border:1px solid var(--app-line); border-radius:14px; color:var(--app-control); background:var(--map-control-bg); box-shadow:0 2px 6px rgb(var(--app-shadow) / .12); }
+.map-region:has(.native-map) .anniversary-map-selector { left:0; right:0; top:52px; height:46px; border-radius:0; border-inline:0; box-shadow:none; background:var(--app-surface); }
+.map-region.has-anniversary:has(.native-map) { min-height:144px; }
+.is-map-expanded .map-region.has-anniversary:has(.native-map) { min-height:0; }
+.anniversary-map-reset { display: grid; width: 36px; height: 36px; flex: none; padding: 0; place-items: center; border: 0; border-radius: 12px; color: var(--app-control); background: var(--app-control-fill); }
+.anniversary-map-reset svg { width: 16px; height: 16px; }
+.anniversary-map-date { min-height: 36px; flex: none; padding: 0 9px; border: 0; border-radius: 12px; color: var(--app-accent); background: var(--app-selected); font-size: 11px; font-weight: 750; }
+.anniversary-map-selector .anniversary-map-years { flex: 1; margin: 0; padding-bottom: 2px; }
+.anniversary-map-selector .anniversary-map-years button { min-height:34px; padding-inline:10px; }
+@media (max-width: 350px) { .anniversary-card { padding-inline: 14px; } .anniversary-map-selector { right: 6px; left: 6px; } }
+@media (prefers-reduced-motion: reduce) { .anniversary-years { scroll-behavior: auto; } }

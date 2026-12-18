@@ -1,0 +1,31 @@
+.skin-picker { min-width:0; margin:0; padding:15px 0 16px; border:0; color:var(--app-text); }
+.skin-picker legend { padding:0; font-size:15px; font-weight:600; letter-spacing:.01em; }
+.skin-picker__options { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; margin-top:11px; }
+.skin-picker__option {
+  display:grid; min-width:0; min-height:84px; padding:9px 7px 8px; place-items:center; align-content:center; gap:7px;
+  border:1px solid var(--app-line); border-radius:14px; color:var(--app-text); background:var(--app-surface);
+  font:inherit; text-align:center; transition:transform 120ms ease,background 120ms ease,border-color 120ms ease,box-shadow 120ms ease;
+}
+.skin-picker__option:active { transform:scale(.97); background:var(--app-control-fill); }
+.skin-picker__option[aria-checked='true'] { border-color:var(--app-accent); background:var(--app-selected); box-shadow:inset 0 0 0 1px var(--app-accent); }
+.skin-picker__option:focus-visible { outline:3px solid var(--app-focus); outline-offset:2px; }
+.skin-picker__option > span:last-child { display:grid; min-width:0; gap:1px; }
+.skin-picker__option strong { font-size:13px; font-weight:650; }
+.skin-picker__option small { overflow:hidden; color:var(--app-muted); font-size:10px; text-overflow:ellipsis; white-space:nowrap; }
+.skin-picker__swatch { display:flex; width:45px; height:22px; overflow:hidden; border:1px solid rgb(0 0 0 / .1); border-radius:999px; box-shadow:0 2px 6px rgb(22 29 26 / .12); }
+.skin-picker__swatch i { flex:1; }
+.skin-picker__option--warm .skin-picker__swatch i:nth-child(1) { background:#f7f1e5; }
+.skin-picker__option--warm .skin-picker__swatch i:nth-child(2) { background:#173f35; }
+.skin-picker__option--warm .skin-picker__swatch i:nth-child(3) { background:#c56f4c; }
+.skin-picker__option--ocean .skin-picker__swatch i:nth-child(1) { background:#edf5f5; }
+.skin-picker__option--ocean .skin-picker__swatch i:nth-child(2) { background:#174655; }
+.skin-picker__option--ocean .skin-picker__swatch i:nth-child(3) { background:#d49d4f; }
+.skin-picker__option--graphite .skin-picker__swatch i:nth-child(1) { background:#f2f1ed; }
+.skin-picker__option--graphite .skin-picker__swatch i:nth-child(2) { background:#343737; }
+.skin-picker__option--graphite .skin-picker__swatch i:nth-child(3) { background:#ad735d; }
+@media (max-width:350px) {
+  .skin-picker__options { gap:5px; }
+  .skin-picker__option { min-height:78px; padding-inline:4px; }
+  .skin-picker__option small { font-size:9px; }
+}
+@media (prefers-reduced-motion:reduce) { .skin-picker__option { transition:none; } }

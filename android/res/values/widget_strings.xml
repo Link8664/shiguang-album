@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_name">拾光足迹</string>
+    <string name="widget_description">可按时间、相册、城市与视角筛选的照片热力与足迹</string>
+    <string name="widget_map_description">照片位置分布图，点按打开拾光</string>
+    <string name="widget_refresh">刷新组件</string>
+    <string name="widget_settings">组件设置</string>
+    <string name="widget_config_title">拾光足迹组件</string>
+    <string name="widget_privacy_tip">仅在本机使用已获授权且已缓存的位置，并按约 500 米范围模糊显示；不显示照片，也不会联网读取地图。</string>
+    <string name="widget_album_label">相册来源</string>
+    <string name="widget_period_label">时间范围</string>
+    <string name="widget_period_month">本月</string>
+    <string name="widget_period_year">本年</string>
+    <string name="widget_period_recent">近 30 天</string>
+    <string name="widget_period_all">全部时间</string>
+    <string name="widget_period_specific_year">指定年份</string>
+    <string name="widget_place_label">区域与城市筛选</string>
+    <string name="widget_place_hint">在拾光的地点相册整理照片后，可选择包含拍摄位置的城市和地区。</string>
+    <string name="widget_viewport_label">地图视角范围</string>
+    <string name="widget_viewport_auto">自动贴合照片</string>
+    <string name="widget_viewport_area">聚焦所选区域</string>
+    <string name="widget_viewport_china">全国视角</string>
+    <string name="widget_viewport_world">全球视角</string>
+    <string name="widget_zoom_label">视角缩放</string>
+    <string name="widget_mode_label">呈现方式</string>
+    <string name="widget_mode_heat">热力分布</string>
+    <string name="widget_mode_route">按时间连接足迹</string>
+    <string name="widget_mode_both">热力 + 足迹</string>
+    <string name="widget_apply">保存组件</string>
+</resources>

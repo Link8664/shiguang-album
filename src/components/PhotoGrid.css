@@ -1,0 +1,11 @@
+.photo-grid.virtual-photo-grid { display:block;position:relative;width:100%;contain:layout style }
+.virtual-photo-grid .photo-card { position:absolute;margin:0;overflow:hidden }
+.virtual-photo-grid .photo-card__image { height:var(--virtual-image-height);aspect-ratio:auto }
+.virtual-photo-grid .photo-card__caption { height:var(--virtual-caption-height);overflow:hidden }
+.photo-card__loading { display:flex;align-items:center;justify-content:center;width:100%;height:100%;color:#78837b;font-size:11px }
+@media (max-width:640px) {
+  .virtual-photo-grid .photo-card__image { border-radius:1px }
+  .virtual-photo-grid .photo-card__caption { display:none }
+  .photo-card__loading { font-size:0 }
+  .photo-card__loading::after { content:'…';font-size:11px }
+}

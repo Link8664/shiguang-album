@@ -1,0 +1,213 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>高德地图</title><style>html,body,#map{width:100%;height:100%;margin:0;overflow:hidden;background:#edf0e4}.amap-logo,.amap-copyright{opacity:.8}</style></head><body><div id="map"></div>
+<script nonce="__SCRIPT_NONCE__">
+window._AMapSecurityConfig = { serviceHost: location.origin + '/_AMapService' };
+const key = __AMAP_KEY_JSON__;
+const send = (type, extra = {}) => parent.postMessage({ source: 'album-amap', type, ...extra }, location.origin);
+let map, heat, photos = [], revision = 0, renderedRevision = 0, circle;
+let baseReady = false, followed, followMode = false, userGesture = false, viewportTimer, lastAnchor;
+const hot = new Map();
+const anchor = () => {
+  if (!followMode) return;
+  const first = photos[0];
+  const pixel = first && map.lngLatToContainer(first.position);
+  const marker = pixel ? { id: first.id, x: Math.round(pixel.x), y: Math.round(pixel.y) } : {};
+  if (lastAnchor?.id === marker.id && lastAnchor?.x === marker.x && lastAnchor?.y === marker.y) return;
+  lastAnchor = marker;
+  send('anchor', marker);
+};
+const reportViewport = () => {
+  anchor();
+  if (!userGesture || !followMode) return;
+  clearTimeout(viewportTimer);
+  viewportTimer = setTimeout(() => {
+    userGesture = false;
+    const rect = map.getBounds();
+    const sw = rect.getSouthWest(), ne = rect.getNorthEast();
+    // The map's viewport is GCJ-02. Use the closest converted sample to
+    // estimate the local offset for testing the GPS catalogue against it.
+    const center = map.getCenter();
+    let dx = 0, dy = 0, nearest = .25;
+    for (const p of hot.values()) {
+      const distance = Math.hypot(center.getLng() - p.position.getLng(), center.getLat() - p.position.getLat());
+      if (distance < nearest) {
+        nearest = distance;
+        dx = p.lng - p.position.getLng();
+        dy = p.lat - p.position.getLat();
+      }
+    }
+    send('viewport', { bounds: { west: sw.getLng() + dx, south: sw.getLat() + dy, east: ne.getLng() + dx, north: ne.getLat() + dy } });
+  }, 180);
+};
+const reportReady = () => {
+  if (baseReady) send('base-ready');
+  if (heat) send('ready');
+};
+let activeViewKey, pendingFit = true, manualViewport = false;
+const holdViewport = () => { manualViewport = true; pendingFit = false; };
+const startGesture = () => {
+  holdViewport(); userGesture = true; clearTimeout(viewportTimer);
+  viewportTimer = setTimeout(() => { userGesture = false; }, 2500);
+};
+const conversions = new Map();
+const spotRadius = () => Math.max(4, Math.min(10, 4 + (map.getZoom() - 2) * .65));
+const converted = (points) => {
+  const missing = [];
+  for (const point of points) {
+    const id = point.lng + ',' + point.lat;
+    if (!conversions.has(id) && !missing.some((p) => p.lng === point.lng && p.lat === point.lat)) missing.push(point);
+  }
+  for (let offset = 0; offset < missing.length; offset += 40) {
+    const batch = missing.slice(offset, offset + 40);
+    let resolveBatch, rejectBatch;
+    const promise = new Promise((resolve, reject) => { resolveBatch = resolve; rejectBatch = reject; });
+    batch.forEach((p, index) => conversions.set(p.lng + ',' + p.lat, promise.then((locations) => locations[index])));
+    let finished = false;
+    const finish = (status, result) => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timeout);
+      if (status === 'complete' && result?.locations?.length === batch.length) resolveBatch(result.locations);
+      else {
+        batch.forEach((p) => conversions.delete(p.lng + ',' + p.lat));
+        const code = String(result?.infocode || result?.info || result || '');
+        rejectBatch(new Error(/^(?:[0-9]{5}|[A-Z_]{3,48})$/.test(code) ? code : 'CONVERT_FAILED'));
+      }
+    };
+    const timeout = setTimeout(() => finish('error', 'TIMEOUT'), 10000);
+    // Bind all point consumers before the SDK can synchronously reject a batch.
+    Promise.resolve().then(() => {
+      try { AMap.convertFrom(batch.map((p) => new AMap.LngLat(p.lng, p.lat)), 'gps', finish); }
+      catch { finish('error', 'CONVERT_FAILED'); }
+    });
+  }
+  return Promise.all(points.map(async (p) => ({ ...p, position: await conversions.get(p.lng + ',' + p.lat) })));
+};
+const fit = () => {
+  if (!photos.length) return false;
+  if (photos.every(p => p.lat === photos[0].lat && p.lng === photos[0].lng)) { map.setZoomAndCenter(11, photos[0].position, true); return true; }
+  const lngs = photos.map((p) => p.position.getLng()), lats = photos.map((p) => p.position.getLat());
+  map.setBounds(new AMap.Bounds([Math.min(...lngs), Math.min(...lats)], [Math.max(...lngs), Math.max(...lats)]), true, [24,24,24,24], 11);
+  return true;
+};
+const update = async (points, selection, viewKey, followVisible, holdCenter) => {
+  followMode = Boolean(followVisible);
+  if (activeViewKey !== viewKey) {
+    activeViewKey = viewKey;
+    hot.clear();
+    if (!manualViewport) pendingFit = true;
+  }
+  const current = ++revision;
+  let result;
+  try { result = await converted(points); }
+  catch (error) {
+    if (current !== revision) return;
+    photos = [];
+    anchor();
+    if (circle) { map.remove(circle); circle = undefined; }
+    heat.setDataSet({ data: Array.from(hot.values(), p => ({lng:p.position.getLng(), lat:p.position.getLat(), count:1})), max: 1 });
+    send('coordinate-error', { code: error.message });
+    return;
+  }
+  if (current !== revision || !map) return;
+  try {
+    photos = result;
+    renderedRevision = current;
+    heat.setOptions({ radius: spotRadius() });
+    if (followVisible) for (const point of photos) hot.set(point.id, point);
+    const background = followVisible ? Array.from(hot.values()) : photos;
+    heat.setDataSet({ data: background.map((p) => ({ lng: p.position.getLng(), lat: p.position.getLat(), count: 1 })), max: 1 });
+    if (circle) { map.remove(circle); circle = undefined; }
+    const selected = selection && photos.find((p) => p.lat === selection.lat && p.lng === selection.lng);
+    if (selected && !followVisible) {
+      circle = new AMap.Circle({ center: selected.position, radius: selection.radiusKm * 1000, strokeColor:'#557b61',strokeWeight:1,fillOpacity:.08 });
+      map.add(circle);
+    }
+    if (followVisible) {
+      const first = photos[0];
+      if (!userGesture && !holdCenter && first && (!followed || first.lng !== followed.lng || first.lat !== followed.lat)) {
+        if (!followed && !manualViewport) map.setZoomAndCenter(15, first.position, true);
+        else {
+          const pixel = map.lngLatToContainer(first.position);
+          const size = map.getSize();
+          if (pixel.x < size.width * .275 || pixel.x > size.width * .725 || pixel.y < size.height * .275 || pixel.y > size.height * .725) {
+            map.setCenter(first.position, true);
+          }
+        }
+        followed = first;
+        pendingFit = false;
+      }
+    } else if (pendingFit && !manualViewport) pendingFit = !fit();
+    send('updated', { count: photos.length });
+    anchor();
+  } catch { if (current === revision) send('error', { stage: 'heat', message: '高德热力图绘制失败' }); }
+};
+window.addEventListener('message', (event) => {
+  if (event.origin !== location.origin || event.source !== parent) return;
+  const data = event.data;
+  if (data?.type === 'probe') { reportReady(); return; }
+  if (!map || !heat) return;
+  if (data?.type === 'photos') update(data.photos, data.selection, data.viewKey, data.followVisible, data.holdCenter);
+  if (data?.type === 'locate' || data?.type === 'world') {
+    userGesture = false; clearTimeout(viewportTimer);
+    if (followMode) send('viewport', { bounds: null });
+  }
+  if (data?.type === 'locate') {
+    if (followMode && photos.length) map.setCenter(photos[0].position, true);
+    else { manualViewport = false; pendingFit = renderedRevision !== revision || !fit(); }
+  }
+  if (data?.type === 'world') { holdViewport(); map.setZoomAndCenter(2, [105, 35], true); }
+  if (data?.type === 'zoom-in') { startGesture(); map.zoomIn(); }
+  if (data?.type === 'zoom-out') { startGesture(); map.zoomOut(); }
+});
+window.albumMapReady = () => {
+  try {
+    send('sdk-ready');
+    map = new AMap.Map('map', {
+      zoom: 4, center: [105, 35], viewMode: '2D', resizeEnable: true,
+      mapStyle: 'amap://styles/light', features: ['bg', 'road', 'point'], showLabel: true,
+    });
+    map.on('complete', () => { baseReady = true; send('base-ready'); });
+    map.on('dragstart', startGesture);
+    map.on('mapmove', anchor);
+    map.on('dragging', startGesture);
+    map.on('zoomchange', anchor);
+    map.on('resize', anchor);
+    map.on('dragend', reportViewport);
+    map.on('moveend', reportViewport);
+    map.on('zoomend', reportViewport);
+    const mapElement = document.getElementById('map');
+    mapElement.addEventListener('wheel', startGesture, { capture: true, passive: true });
+    mapElement.addEventListener('dblclick', startGesture, { capture: true, passive: true });
+    mapElement.addEventListener('touchstart', (event) => { if (event.touches.length > 1) startGesture(); }, { capture: true, passive: true });
+    map.plugin(['AMap.HeatMap'], () => {
+      try {
+        heat = new AMap.HeatMap(map, { radius: spotRadius(), opacity: [.14, .72], gradient: { .18:'#a48be4', .45:'#61d5dc', .72:'#f4df72', 1:'#f08bab' } });
+      } catch { send('error', { stage: 'heat', message: '高德热力图初始化失败' }); return; }
+      map.on('zoomend', () => heat.setOptions({ radius: spotRadius() }));
+      map.on('click', (event) => {
+        const pixel = map.lngLatToContainer(event.lnglat);
+        let closest, distance = Infinity;
+        for (const point of followMode ? hot.values() : photos) {
+          const pos = map.lngLatToContainer(point.position);
+          const gap = Math.hypot(pos.x - pixel.x, pos.y - pixel.y);
+          if (gap < distance) { closest = point; distance = gap; }
+        }
+        if (closest && distance <= 36) send('selected', { id: closest.id });
+      });
+      send('ready');
+    });
+  } catch { send('error', { stage: 'init', message: '高德地图初始化失败' }); }
+};
+const script = document.createElement('script');
+script.crossOrigin = 'anonymous';
+script.src = 'https://webapi.amap.com/maps?v=2.0&key=' + encodeURIComponent(key) + '&callback=albumMapReady';
+script.onerror = () => send('error', { stage: 'sdk', message: '高德地图脚本未能加载，请检查网络。' });
+window.addEventListener('securitypolicyviolation', event => {
+  const directive = event.effectiveDirective;
+  if (/^(script-src(-elem)?|img-src|connect-src|worker-src|font-src|style-src(-elem)?)$/.test(directive)) {
+    send('map-resource-blocked', { directive });
+  }
+});
+send('loading-sdk');
+document.head.append(script);
+</script></body></html>

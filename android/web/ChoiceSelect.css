@@ -1,0 +1,42 @@
+.choice-select { min-width:0; }
+.choice-select__trigger {
+  display:grid; width:100%; min-height:40px; grid-template-columns:minmax(0,1fr) 18px; align-items:center; gap:8px;
+  padding:7px 10px 7px 12px; border:1px solid var(--app-line); border-radius:12px; color:var(--app-text);
+  background:var(--app-control-fill); box-shadow:none; font:inherit; text-align:left;
+}
+.choice-select__trigger > span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.choice-select__trigger > svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; color:var(--app-muted); transition:transform .18s ease; }
+.choice-select__trigger[aria-expanded='true'] > svg { transform:rotate(180deg); }
+.choice-select__trigger:focus-visible { outline:3px solid var(--app-focus); outline-offset:2px; }
+.choice-select__trigger:disabled { cursor:default; opacity:.46; }
+
+.choice-select-dialog { width:100%; max-width:none; height:100%; max-height:none; margin:0; padding:0; border:0; color:var(--app-text); background:transparent; overflow:hidden; }
+.choice-select-dialog::backdrop { background:rgb(8 18 14 / .52); backdrop-filter:blur(2px); }
+.choice-select-sheet {
+  position:absolute; right:0; bottom:0; left:0; display:grid; width:min(100%,560px); max-height:min(72dvh,640px);
+  margin:auto; overflow:hidden; border:1px solid color-mix(in srgb,var(--app-line) 82%,transparent); border-bottom:0;
+  border-radius:24px 24px 0 0; background:var(--app-surface); box-shadow:0 -16px 48px rgb(8 24 16 / .24);
+  animation:choice-sheet-in .2s cubic-bezier(.2,.8,.2,1);
+}
+.choice-select-sheet header { position:relative; display:grid; min-height:60px; grid-template-columns:52px minmax(0,1fr) 52px; align-items:center; padding:8px 12px 4px; border-bottom:1px solid var(--app-line); }
+.choice-select-sheet h2 { grid-column:2; margin:0; overflow:hidden; font-size:16px; font-weight:680; text-align:center; text-overflow:ellipsis; white-space:nowrap; }
+.choice-select-grabber { position:absolute; top:7px; left:50%; width:34px; height:4px; border-radius:99px; background:var(--app-line); transform:translateX(-50%); }
+.choice-select-cancel { grid-column:3; min-height:38px; padding:0; border:0; color:var(--app-accent); background:transparent; font:inherit; font-size:13px; }
+.choice-select-cancel:focus-visible { outline:3px solid var(--app-focus); outline-offset:0; border-radius:10px; }
+.choice-select-options { min-height:0; overflow:auto; overscroll-behavior:contain; padding:8px 12px calc(12px + env(safe-area-inset-bottom)); scroll-padding:8px; }
+.choice-select-options button { display:grid; width:100%; min-height:50px; grid-template-columns:minmax(0,1fr) 28px; align-items:center; gap:10px; padding:9px 10px 9px 14px; border:0; border-radius:13px; color:var(--app-text); background:transparent; font:inherit; text-align:left; }
+.choice-select-options button + button { margin-top:3px; }
+.choice-select-options button > span:first-child { min-width:0; overflow-wrap:anywhere; line-height:1.35; }
+.choice-select-options button[aria-selected='true'] { color:var(--app-accent); background:var(--app-selected); font-weight:680; }
+.choice-select-options button:focus-visible { outline:3px solid var(--app-focus); outline-offset:-2px; }
+.choice-select-options button:disabled { opacity:.4; }
+.choice-select-check { display:grid; width:28px; height:28px; place-items:center; border-radius:50%; }
+.choice-select-check svg { width:19px; height:19px; fill:none; stroke:currentColor; stroke-width:2.2; stroke-linecap:round; stroke-linejoin:round; }
+@keyframes choice-sheet-in { from { opacity:.5; transform:translateY(24px); } to { opacity:1; transform:none; } }
+@media (min-width:640px) and (min-height:560px) {
+  .choice-select-sheet { right:20px; bottom:20px; left:20px; max-height:min(68dvh,600px); border-bottom:1px solid var(--app-line); border-radius:24px; }
+}
+@media (prefers-reduced-motion:reduce) {
+  .choice-select-sheet { animation:none; }
+  .choice-select__trigger > svg { transition:none; }
+}

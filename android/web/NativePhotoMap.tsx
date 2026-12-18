@@ -1,0 +1,366 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Images, LocateFixed, Search, Settings, ChevronRight, Share2 } from 'lucide-react';
+import type { Photo } from '../../src/data';
+import type { PhotoMapProps } from '../../src/components/OfflinePhotoMap';
+import { heatBucketsForView, prepareHeatPoints } from './heatBuckets';
+import type { Viewport } from './viewport';
+import { command, newMapInstance } from './mapCommand';
+import { MAX_TRAIL_CHUNK_SIZE, trailChunk } from './trailTransport';
+import type { PlaceResult } from './PlaceSearch';
+import CoordinateProgress, { type PhotoProgress } from './CoordinateProgress';
+import { limitedTrailMarkers } from './TrailMapContext';
+
+type Lookup = { keyword: string; request: number };
+
+// Small camera movements reuse the existing detail snapshot, which also
+// includes the surrounding archive. Zooming or a larger pan refines it.
+function similarDetail(previous: Viewport | null, next: Viewport) {
+  if (!previous) return false;
+  const width = Math.max(.000001, ((previous.east - previous.west) % 360 + 360) % 360 || 360);
+  const height = Math.max(.000001, previous.north - previous.south);
+  const nextWidth = ((next.east - next.west) % 360 + 360) % 360 || 360;
+  const nextHeight = next.north - next.south;
+  const horizontal = Math.abs(((next.west - previous.west + 540) % 360) - 180);
+  return horizontal < width * .12 && Math.abs(next.south - previous.south) < height * .12
+    && Math.abs(nextWidth - width) < width * .15 && Math.abs(nextHeight - height) < height * .15;
+}
+
+function point(photo?: Photo) {
+  if (!photo || photo.lat === undefined || photo.lng === undefined) return null;
+  const sample = photo.source === 'demo' ? photo.thumbnail.match(/\/([a-z-]+)\.webp$/)?.[1] : undefined;
+  return { id: photo.id, lat: photo.lat, lng: photo.lng, sample };
+}
+
+function clipped(value: string, maximum: number) {
+  return Array.from(value).slice(0, maximum).join('');
+}
+
+export default function NativePhotoMap({ path, photos, contextPhotos, selection, viewKey, onSelect, holdCenter, followOutside, onViewportChange, onBrowseViewport,
+  onOpenPhoto, onFailure, onMenu, onAlbums, onDiscovery, onShare, shareAvailable, topInset = 0, covered, lookup, onSearch, target, onPlaceArea, trail, onReadyChange,
+  devicePosition, onLocateDevice, locateDeviceUrl, locating, progress, onTrailFrame, onInspectProgress, loading, bubbleStyle, trailContext }: PhotoMapProps & {
+  path: string;
+  covered: boolean;
+  onFailure: (reason: string) => void;
+  onMenu: () => void;
+  onAlbums: () => void;
+  onDiscovery: () => void;
+  onShare: () => void;
+  shareAvailable: boolean;
+  topInset?: number;
+  lookup: Lookup | null;
+  target: { request: number; place: PlaceResult } | null;
+  onSearch: () => void;
+  onPlaceArea: (request: number, area: Viewport, lat: number, lng: number) => void;
+  onReadyChange: (ready: boolean) => void;
+  locating: boolean;
+  progress: PhotoProgress | null;
+  loading: boolean;
+  onInspectProgress: (percent: number) => void;
+  onTrailFrame: (route: number, step: number, seek: number) => void;
+}) {
+  const host = useRef<HTMLElement>(null);
+  const [instance] = useState(newMapInstance);
+  const latest = useRef({ onFailure, onSelect, onViewportChange, onOpenPhoto, photos, contextPhotos, onPlaceArea, onReadyChange, onBrowseViewport });
+  latest.current = { onFailure, onSelect, onViewportChange, onOpenPhoto, photos, contextPhotos, onPlaceArea, onReadyChange, onBrowseViewport };
+  const [ready, setReady] = useState(false);
+  const [detail, setDetail] = useState<Viewport | null>(null);
+  const heatPoints = useMemo(() => prepareHeatPoints(contextPhotos ?? []), [contextPhotos]);
+  const heat = useMemo(() => heatBucketsForView(heatPoints, detail), [heatPoints, detail]);
+  const detailRef = useRef<Viewport | null>(null);
+  const detailTimer = useRef<number | undefined>(undefined);
+  const latestDetail = useRef<Viewport | null>(null);
+  const [converting, setConverting] = useState(false);
+  const heatSequence = useRef(0);
+  const routeRef = useRef<NonNullable<PhotoMapProps['trail']> | undefined>(trail);
+  routeRef.current = trail;
+  const delivery = useRef({ route: 0, loaded: 0, running: false, requested: false, epoch: 0, retries: 0, lastProgress: 0 });
+  const activeDelivery = useRef(false);
+  const transmittedDevice = useRef(0);
+  const sendTrail = useRef<() => void>(() => {});
+  const coveredRef = useRef(covered);
+  coveredRef.current = covered;
+  const frameCallback = useRef(onTrailFrame);
+  frameCallback.current = onTrailFrame;
+  const [delivered, setDelivered] = useState<{route:number;step:number;seek:number}>();
+  const awaitingFrame = ready && !covered && trail && (delivered?.route !== trail.id || delivered.step !== trail.step || delivered.seek !== trail.seek);
+  const mapTrailError = () => latest.current.onFailure('高德轨迹同步失败，已切换离线地图');
+  sendTrail.current = () => {
+    const state = delivery.current;
+    state.requested = true;
+    if (!activeDelivery.current || state.running || coveredRef.current) return;
+    state.running = true;
+    void (async () => {
+      while (activeDelivery.current && !coveredRef.current && state.requested && delivery.current === state) {
+        state.requested = false;
+        const route = routeRef.current;
+        if (!route) {
+          if (state.route !== 0) {
+            state.route = 0;
+            state.loaded = 0;
+            await command(path, instance, { type: 'trail' }).done;
+          }
+          continue;
+        }
+        const epoch = state.epoch;
+        if (state.route !== route.id) {
+          state.route = route.id;
+          state.loaded = 0;
+          state.retries = 0;
+        }
+        while (routeRef.current?.id === route.id && state.loaded <= routeRef.current.step &&
+            activeDelivery.current && !coveredRef.current && delivery.current === state && epoch === state.epoch) {
+          const start = state.loaded;
+          const jumpSize = routeRef.current.step - start;
+          const chunk = jumpSize > MAX_TRAIL_CHUNK_SIZE ? trailChunk(route, start, MAX_TRAIL_CHUNK_SIZE) : trailChunk(route, start);
+          if (!await command(path, instance, chunk).done) {
+            if (delivery.current === state) mapTrailError();
+            return;
+          }
+          if (epoch !== state.epoch) break;
+          state.loaded = start + chunk.points.length;
+          state.lastProgress = performance.now();
+        }
+        const latestRoute = routeRef.current;
+        if (!activeDelivery.current || coveredRef.current || delivery.current !== state || epoch !== state.epoch
+            || latestRoute?.id !== route.id || !latestRoute || latestRoute.step >= state.loaded) continue;
+        const forwarded = await command(path, instance, {
+          type: 'trail', route: latestRoute.id, step: latestRoute.step, seek: latestRoute.seek,
+          tripId: latestRoute.tripId,
+          anchor: point(latestRoute.photo),
+          emoji: latestRoute.appearance.emoji, avatar: Boolean(latestRoute.appearance.avatar),
+          animatedBaby: Boolean(latestRoute.appearance.animatedBaby),
+          hidden: Boolean(latestRoute.appearance.hidden),
+          showLine: latestRoute.showLine, showPhoto: latestRoute.showPhoto,
+          photoWaitMs: latestRoute.photoWaitMs, duration: latestRoute.duration,
+          roadFollow: Boolean(latestRoute.roadFollow),
+          cameraMotion: Boolean(latestRoute.cameraMotion), cameraSpeed: latestRoute.cameraSpeed ?? 1,
+        }).done;
+        if (!forwarded && delivery.current === state) { mapTrailError(); return; }
+      }
+    })().finally(() => {
+      state.running = false;
+      if (state.requested && activeDelivery.current && !coveredRef.current && delivery.current === state) sendTrail.current();
+    });
+  };
+  useEffect(() => {
+    const state = { route: 0, loaded: 0, running: false, requested: false, epoch: 0, retries: 0, lastProgress: performance.now() };
+    delivery.current = state;
+    activeDelivery.current = false;
+    transmittedDevice.current = 0;
+    setConverting(false);
+    setDelivered(undefined);
+    setReady(false);
+    setDetail(null);
+    detailRef.current = null;
+    latestDetail.current = null;
+    window.clearTimeout(detailTimer.current);
+    detailTimer.current = undefined;
+    latest.current.onReadyChange(false);
+    const listen = (event: Event) => {
+      const data = (event as CustomEvent).detail;
+      switch (event.type) {
+        case 'album-map-ready': activeDelivery.current = true; setReady(true); latest.current.onReadyChange(true); break;
+        case 'album-map-failed': latest.current.onFailure(String(data)); break;
+        case 'album-map-heat-ready':
+          if (data[0] === heatSequence.current) setConverting(false);
+          break;
+        case 'album-map-trail-sync': {
+          const route = routeRef.current;
+          if (!route || route.id !== data[0] || !Number.isInteger(data[1]) || data[1] < 0 || data[1] > route.points.length) break;
+          if (++state.retries > 3) { mapTrailError(); break; }
+          state.epoch++;
+          state.route = route.id;
+          state.loaded = data[1];
+          state.lastProgress = performance.now();
+          sendTrail.current();
+          break;
+        }
+        case 'album-map-trail-frame': {
+          const route = routeRef.current;
+          const seek = Number(data[2] ?? 0);
+          if (route && route.id === data[0] && route.step === data[1] && route.seek === seek) {
+            state.retries = 0;
+            state.lastProgress = performance.now();
+            setDelivered(current => current && current.route === data[0] && current.step === data[1] && current.seek === seek ? current : {route:data[0],step:data[1],seek});
+            frameCallback.current(data[0], data[1], seek);
+          }
+          break;
+        }
+        case 'album-map-open-photo': {
+          const current = latest.current;
+          const photo = current.photos.find(item => item.id === data) ?? current.contextPhotos?.find(item => item.id === data);
+          if (photo) current.onOpenPhoto?.(photo);
+          break;
+        }
+        case 'album-map-viewport': {
+          const [west, south, east, north] = data;
+          latest.current.onViewportChange?.({ west, south, east, north });
+          break;
+        }
+        case 'album-map-detail': {
+          const [west, south, east, north] = data;
+          latestDetail.current = { west, south, east, north };
+          if (detailTimer.current === undefined) {
+            detailTimer.current = window.setTimeout(() => {
+              detailTimer.current = undefined;
+              const next = latestDetail.current;
+              if (!next || similarDetail(detailRef.current, next)) return;
+              detailRef.current = next;
+              setDetail(next);
+            }, 200);
+          }
+          break;
+        }
+        case 'album-browse-viewport': {
+          const [west, south, east, north] = data;
+          latest.current.onBrowseViewport?.({ west, south, east, north });
+          break;
+        }
+        case 'album-place-area': {
+          const [request, west, south, east, north, lat, lng] = data;
+          latest.current.onPlaceArea(request, { west, south, east, north }, lat, lng);
+          break;
+        }
+        case 'album-map-select': {
+          const [lat, lng] = data;
+          latest.current.onSelect({ lat, lng, radiusKm: 20, label: '附近照片' });
+          break;
+        }
+      }
+    };
+    const events = ['album-map-ready', 'album-map-failed', 'album-map-open-photo', 'album-map-viewport',
+      'album-map-detail', 'album-map-select', 'album-place-area', 'album-browse-viewport',
+      'album-map-heat-ready', 'album-map-trail-sync','album-map-trail-frame'];
+    events.forEach(name => window.addEventListener(name, listen));
+    return () => {
+      events.forEach(name => window.removeEventListener(name, listen));
+      activeDelivery.current = false;
+      window.clearTimeout(detailTimer.current);
+      detailTimer.current = undefined;
+      state.epoch++;
+      latest.current.onReadyChange(false);
+      command(path, instance, { type: 'close' });
+    };
+  }, [path, instance]);
+
+  useEffect(() => {
+    if (covered) {
+      command(path, instance, { type: 'hide' });
+      return;
+    }
+    const element = host.current;
+    if (!element) return;
+    let frame = 0;
+    const display = () => {
+      const size = element.getBoundingClientRect();
+      const scale = window.devicePixelRatio;
+      const topRail = 52 + topInset;
+      if (size.height <= topRail + 26 || size.width < 1) {
+        command(path, instance, { type: 'hide' });
+        return;
+      }
+      command(path, instance, {
+        type: 'show',
+        left: Math.round(size.left * scale),
+        top: Math.round((size.top + topRail) * scale),
+        width: Math.round(size.width * scale),
+        height: Math.round((size.height - topRail - 10) * scale),
+      });
+    };
+    const scheduleDisplay = () => {
+      if (frame) cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => { frame = 0; display(); });
+    };
+    const observer = new ResizeObserver(scheduleDisplay);
+    observer.observe(element);
+    display();
+    return () => { observer.disconnect(); cancelAnimationFrame(frame); };
+  }, [path, instance, covered, topInset]);
+
+  useEffect(() => {
+    if (!ready) return;
+    if (lookup) command(path, instance, { type: 'place-search', ...lookup });
+    else command(path, instance, { type: 'place-search-cancel' });
+  }, [path, instance, ready, lookup]);
+
+  useEffect(() => {
+    if (ready && !covered) command(path, instance, { type: 'place-target', ...target });
+  }, [path, instance, ready, covered, target]);
+
+  useEffect(() => {
+    if (ready && !covered) sendTrail.current();
+  }, [path, instance, ready, covered, trail]);
+
+  useEffect(() => {
+    if (ready && !covered && bubbleStyle) command(path, instance, { type: 'bubble-style', ...bubbleStyle });
+  }, [path, instance, ready, covered, bubbleStyle]);
+
+  useEffect(() => {
+    if (!ready || covered) return;
+    command(path, instance, { type: 'trail-context', context: trailContext
+      ? {
+        ...trailContext,
+        markers: limitedTrailMarkers(trailContext.markers),
+        current: trailContext.current && {
+          icon: clipped(trailContext.current.icon, 8), label: clipped(trailContext.current.label, 44),
+          pulseKey: trailContext.current.pulseKey && clipped(trailContext.current.pulseKey, 96),
+        },
+        weather: trailContext.weather && {
+          ...trailContext.weather,
+          icon: clipped(trailContext.weather.icon, 8),
+          label: clipped(trailContext.weather.label, 28),
+          temperature: clipped(trailContext.weather.temperature, 12),
+        },
+      }
+      : null });
+  }, [path, instance, ready, covered, trailContext]);
+
+  useEffect(() => {
+    if (!awaitingFrame) return;
+    delivery.current.lastProgress = performance.now();
+    const timer = window.setInterval(() => {
+      if (performance.now() - delivery.current.lastProgress > 10000) mapTrailError();
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [awaitingFrame, trail?.id, trail?.step, trail?.seek]);
+
+  useEffect(() => {
+    if (!ready || covered) return;
+    setConverting(true);
+    const sent = command(path, instance, { type: 'heat', scope: viewKey, buckets: heat });
+    heatSequence.current = sent.sequence;
+    // The matching SDK callback marks the coordinate conversion complete.
+    void sent.done.then(success => {
+      if (!success && heatSequence.current === sent.sequence && activeDelivery.current) {
+        latest.current.onFailure('高德坐标同步失败，已切换离线地图');
+      }
+    });
+  }, [path, instance, viewKey, ready, covered, heat]);
+
+  useEffect(() => {
+    if (!ready || covered || !devicePosition || transmittedDevice.current === devicePosition.request) return;
+    transmittedDevice.current = devicePosition.request;
+    command(path, instance, { type: 'device-position', ...devicePosition });
+  }, [path, instance, ready, covered, devicePosition]);
+
+  const active = photos.find(p => p.lat !== undefined && p.lng !== undefined);
+  useEffect(() => {
+    if (!ready || covered) return;
+    command(path, instance, {
+      type: 'photos', scope: viewKey, anchor: point(active), hold: Boolean(selection || holdCenter), followOutside,
+    });
+  }, [path, instance, active, selection, viewKey, ready, holdCenter, followOutside, covered]);
+
+  return <section ref={host} className="photo-map native-map" aria-label="高德原生地图">
+    <div className="native-map-tools">
+      <button onClick={onAlbums} aria-label="选择相册"><Images size={20}/></button>
+      <a className="native-locate" href={locateDeviceUrl} role="button" aria-label="定位到当前位置" aria-disabled={locating}
+        onClick={event => { if (locating) event.preventDefault(); else onLocateDevice?.(); }}><LocateFixed size={20}/></a>
+      {progress && <CoordinateProgress progress={progress} converting={loading || !ready || converting} onInspect={onInspectProgress} />}
+      <button className="map-discovery-button" type="button" onClick={onDiscovery} aria-label="打开回忆与地点相册">历年今日<ChevronRight size={13}/></button>
+      <button onClick={onSearch} aria-label="搜索地名"><Search size={20}/></button>
+      <button className="map-share-button" type="button" aria-label="制作分享海报" onClick={onShare} disabled={!shareAvailable}><Share2 size={20}/></button>
+      <button onClick={onMenu} aria-label="设置"><Settings size={20}/></button>
+    </div>
+  </section>;
+}

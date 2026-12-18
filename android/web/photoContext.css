@@ -1,0 +1,60 @@
+.context-settings .native-setting-row { min-height: 46px; }
+.context-switch {
+  position: relative; display: inline-block; flex: 0 0 44px; height: 26px;
+  border: 1px solid var(--app-line); border-radius: 999px; background: var(--app-control-fill);
+}
+.context-switch::after {
+  content: ''; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px;
+  border-radius: 50%; background: var(--app-muted); transition: transform .16s ease;
+}
+.context-switch.is-on { background: var(--app-accent); border-color: var(--app-accent); }
+.context-switch.is-on::after { transform: translateX(18px); background: #fff; }
+.context-settings-note { margin: 9px 0 5px; color: var(--app-muted); font-size: 12px; line-height: 1.55; }
+.context-settings-note a { display: inline-block; margin-inline-start: 4px; color: var(--app-accent); }
+.context-route-setting > .choice-select { max-width: 54%; }
+.trail-route-mode {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 5px 9px; min-width: 0;
+  padding: 2px 4px; color: var(--app-muted); font-size: 12px;
+}
+.trail-route-selector { display: flex; align-items: center; gap: 6px; }
+.trail-route-mode .choice-select__trigger { min-height: 34px; padding: 0 10px; color: var(--app-text); background: var(--app-surface); border: 1px solid var(--app-line); }
+.trail-route-mode small { font: inherit; color: inherit; }
+.trail-route-mode button:not(.choice-select__trigger) { min-height: 29px; padding: 0 6px; color: var(--app-accent); }
+.trail-context-summary { display: flex; flex-wrap: wrap; gap: 4px 9px; padding: 2px 4px; align-items: center; min-width: 0; }
+.trail-context-summary span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.trail-context-summary small { color: var(--app-muted); font-size: 11px; }
+.trail-milestones { height: 25px; position: relative; margin: 1px 8px -2px; }
+.trail-milestones button {
+  position: absolute; top: 0; transform: translateX(-50%); min-height: 24px; min-width: 20px;
+  padding: 0 2px; border: 1px solid transparent; font-size: 13px; line-height: 21px;
+  border-radius: 7px; background: var(--app-playback);
+}
+.trail-milestones button.is-current { border-color: var(--app-accent); background: var(--app-selected); }
+.trail-milestones button sup { font-size: 9px; margin-inline-start: 1px; color: var(--app-muted); }
+.photo-viewer-context { margin-top: 10px; display: grid; gap: 8px; }
+.photo-context-date { display: block; color: var(--viewer-muted, var(--app-muted)); font-size: 12px; }
+.photo-context-celebrations { display: flex; flex-wrap: wrap; gap: 6px; }
+.photo-context-chip {
+  padding: 4px 9px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  background: color-mix(in srgb, var(--app-accent) 12%, transparent); border-radius: 7px; font-size: 13px;
+}
+.photo-context-weather { display: grid; gap: 3px; font-size: 14px; line-height: 1.35; }
+.photo-context-weather b { font-weight: 650; margin-inline-end: 4px; }
+.photo-context-weather small { color: var(--viewer-muted, var(--app-muted)); font-size: 11px; }
+.photo-context-weather a { color: inherit; text-underline-offset: 2px; }
+.cache-weather-notice { padding: 6px 0 0; color: var(--app-muted); font-size: 12px; line-height: 1.45; }
+.album-map-view .map-region .trail-context-status {
+  top: 61px; width: max-content; max-width: calc(100% - 24px); flex-wrap: wrap;
+  justify-content: center; gap: 3px 8px; padding: 6px 10px; font-size: 12px;
+}
+.album-map-view .map-region .trail-context-status__event {
+  display: block; overflow: hidden; text-overflow: ellipsis; max-width: 100%;
+}
+.album-map-view .map-region .trail-context-status__event b { margin-inline-end: 4px; }
+.album-map-view .map-region .trail-context-status__source {
+  display: block; flex-basis: 100%; margin: 0; text-align: center;
+}
+.album-map-view .map-region .trail-context-celebration { top: 80px; }
+.album-map-view .map-region.has-anniversary .trail-context-status { top: 106px; }
+.album-map-view .map-region.has-anniversary .trail-context-celebration { top: 125px; }
+@media (prefers-reduced-motion: reduce) { .context-switch::after { transition: none; } }

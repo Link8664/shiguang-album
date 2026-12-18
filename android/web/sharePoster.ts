@@ -1,0 +1,1605 @@
+import type { Photo } from '../../src/data.ts';
+import { DEFAULT_BUBBLE_STYLE, type BubbleStyle } from './bubbleSettings.ts';
+import type { PosterMapFrame, PosterMapFrameRequest } from './posterMapCapture.ts';
+import type { TripEdge } from './roadRoutes.ts';
+import { photoTrail } from './trail.ts';
+import {
+  POSTER_MAX_ZOOM, POSTER_MIN_ZOOM, buildPosterTimeline, posterCameraForView, posterRoutePosition, projectPosterPoint, unprojectPosterPoint,
+  type PosterCamera, type PosterCameraMode, type PosterCenter, type PosterInitialView, type PosterTimelineFrame, type PosterViewport,
+} from './posterCamera.ts';
+
+export type { PosterCameraMode, PosterCenter, PosterInitialView, PosterViewport } from './posterCamera.ts';
+
+export type SharePosterKind = 'route' | 'city' | 'year' | 'memory';
+export type SharePosterTemplate = 'atlas' | 'journal' | 'night';
+export type SharePosterFormat = 'png' | 'jpeg';
+export type SharePosterMapLayer = 'route' | 'heat' | 'both';
+
+export type SharePosterSpec = {
+  type: SharePosterKind;
+  template: SharePosterTemplate;
+  title: string;
+  subtitle?: string;
+  tag?: string;
+  keywords?: readonly string[];
+  /** Selected photo IDs in display/playback order (up to 12). */
+  selectedPhotoIds?: readonly string[];
+  /** Pre-resolved, city-level labels. Raw Photo.location is never rendered. */
+  citySummary?: readonly { name: string; count: number }[];
+  includePhotos?: boolean;
+  /** When false, coordinates are coarsened and location names are omitted. */
+  includePreciseLocation?: boolean;
+  /** Shows only sanitized city-level summaries, never raw Photo.location. */
+  includeCityNames?: boolean;
+  includeRoute?: boolean;
+  mapLayerMode?: SharePosterMapLayer;
+  showTrailLine?: boolean;
+  /** Resolved geometry for each chronological arrival in photoTrail(photos). */
+  tripEdges?: readonly TripEdge[];
+  showPhotoBubble?: boolean;
+  bubbleStyle?: BubbleStyle;
+  /** Static exports keep the selected montage; animations may follow the chronological photo. */
+  photoDisplay?: 'selected' | 'follow';
+  mapZoomScale?: number;
+  cameraMode?: PosterCameraMode;
+  initialView?: PosterInitialView;
+  initialBounds?: PosterViewport;
+  mapCenter?: PosterCenter;
+  width?: number;
+  height?: number;
+  pixelRatio?: number;
+};
+
+export type PosterPoint = {
+  lat: number;
+  lng: number;
+  time: number;
+  label: string;
+  startsSegment: boolean;
+  sourceIndex: number;
+  photoId?: string;
+  edgeKind?: TripEdge['kind'];
+  emoji?: string;
+};
+export type SharePosterModel = {
+  spec: Required<Omit<SharePosterSpec, 'keywords' | 'citySummary' | 'selectedPhotoIds' | 'initialBounds' | 'mapCenter'>> & {
+    keywords: string[];
+    citySummary: { name: string; count: number }[];
+    selectedPhotoIds: string[];
+    initialBounds: PosterViewport | null;
+    mapCenter: PosterCenter | null;
+  };
+  photos: readonly Photo[];
+  coverPhotos: readonly Photo[];
+  points: readonly PosterPoint[];
+  trailPhotos: readonly Photo[];
+  cityCounts: readonly { label: string; count: number }[];
+  dateLabel: string;
+  photoCount: number;
+  monthCount: number;
+  monthCounts: readonly number[];
+  yearLabel: string;
+};
+
+type Polygon = number[][][];
+type Geography = { features?: Array<{ geometry?: { type?: string; coordinates?: Polygon | Polygon[] } }> };
+type WaterGeography = { features?: Array<{ properties?: { kind?: 'river' | 'lake'; rank?: number }; geometry?: { type?: string; coordinates?: unknown } }> };
+
+export type SharePosterRenderOptions = {
+  signal?: AbortSignal;
+  progress?: number;
+  geography?: Geography | null;
+  waterGeography?: WaterGeography | null;
+  loadGeography?: boolean;
+  /** Uses thumbnails for responsive editor previews. Exports request fitted image sizes. */
+  preview?: boolean;
+  /** Android map renderer. Capture failures are intentionally propagated to the caller. */
+  captureMap?: { capture(request: PosterMapFrameRequest, signal?: AbortSignal): Promise<PosterMapFrame> };
+  /** A frame prepared before an animation starts; ownership remains with the caller. */
+  nativeFrame?: PosterMapFrame;
+  nativeFrameBlend?: { next: PosterMapFrame; mix: number };
+  /** Internal continuous camera sample shared by capture and overlay rendering. */
+  timelineFrame?: PosterTimelineFrame;
+};
+
+export type SharePosterExportOptions = SharePosterRenderOptions & {
+  format?: SharePosterFormat;
+  quality?: number;
+};
+
+export type SharePosterAnimationOptions = Omit<SharePosterRenderOptions, 'progress'> & {
+  frameCount?: number;
+  framesPerSecond?: number;
+  maxWidth?: number;
+  videoBitsPerSecond?: number;
+  canvasFactory?: (width: number, height: number) => HTMLCanvasElement;
+  onProgress?: (completed: number, total: number) => void;
+  durationSeconds?: number;
+  onMapProgress?: (completed: number, total: number) => void;
+};
+
+export type SharePosterExport = {
+  blob: Blob;
+  width: number;
+  height: number;
+  mimeType: string;
+  extension: 'png' | 'jpg' | 'gif' | 'webm' | 'mp4';
+};
+
+/** Kept in sync with the native capture transport; the encoded request is also capped at 64 KiB. */
+export const MAX_POSTER_ROUTE_POINTS = 1200;
+const DEFAULT_WIDTH = 1080;
+const DEFAULT_HEIGHT = 1620;
+
+const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, Number.isFinite(value) ? value : min));
+const clean = (value: string | undefined, max: number) => (value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+
+function safeCityName(value: string) {
+  const name = clean(value, 24);
+  if (!name || /(?:pending|loading|unknown|error|失败|待解析|解析中|无位置|no\s*gps)/i.test(name)) return '';
+  if (/[-+]?\d{1,3}(?:\.\d+)?\s*[,，]\s*[-+]?\d{1,3}(?:\.\d+)?/.test(name)) return '';
+  return name;
+}
+
+export function normalizeCitySummary(cities: readonly { name: string; count: number }[] | undefined) {
+  const counts = new Map<string, number>();
+  for (const city of cities ?? []) {
+    const name = safeCityName(city.name), count = Math.max(0, Math.floor(city.count));
+    if (name && count) counts.set(name, (counts.get(name) ?? 0) + count);
+  }
+  return [...counts].map(([label, count]) => ({ label, count })).sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, 'zh-CN'));
+}
+
+export function normalizeLongitude(value: number) {
+  return ((value + 180) % 360 + 360) % 360 - 180;
+}
+
+function normalizedSpec(spec: SharePosterSpec): SharePosterModel['spec'] {
+  const mapLayerMode: SharePosterMapLayer = spec.mapLayerMode === 'heat' || spec.mapLayerMode === 'both' ? spec.mapLayerMode : 'route';
+  return {
+    type: ['route', 'city', 'year', 'memory'].includes(spec.type) ? spec.type : 'memory',
+    template: ['atlas', 'journal', 'night'].includes(spec.template) ? spec.template : 'atlas',
+    title: clean(spec.title, 40) || '我的时光地图',
+    subtitle: clean(spec.subtitle, 80),
+    tag: clean(spec.tag, 24),
+    keywords: [...new Set((spec.keywords ?? []).map(item => clean(item, 16)).filter(Boolean))].slice(0, 6),
+    selectedPhotoIds: [...new Set((spec.selectedPhotoIds ?? []).map(item => item.trim()).filter(Boolean))].slice(0, 12),
+    citySummary: normalizeCitySummary(spec.citySummary).map(({ label: name, count }) => ({ name, count })),
+    includePhotos: spec.includePhotos !== false,
+    includePreciseLocation: spec.includePreciseLocation !== false,
+    includeCityNames: spec.includeCityNames !== false,
+    includeRoute: spec.includeRoute !== false,
+    mapLayerMode,
+    showTrailLine: spec.showTrailLine !== false,
+    tripEdges: spec.includePreciseLocation === false ? [] : [...(spec.tripEdges ?? [])],
+    showPhotoBubble: spec.showPhotoBubble !== false,
+    bubbleStyle: spec.bubbleStyle && ['circle', 'rounded', 'square'].includes(spec.bubbleStyle.shape)
+      && ['small', 'medium', 'large'].includes(spec.bubbleStyle.size) ? spec.bubbleStyle : DEFAULT_BUBBLE_STYLE,
+    photoDisplay: spec.photoDisplay === 'follow' ? 'follow' : 'selected',
+    mapZoomScale: clamp(spec.mapZoomScale ?? 1, POSTER_MIN_ZOOM, spec.includePreciseLocation === false ? 1 : POSTER_MAX_ZOOM),
+    cameraMode: spec.cameraMode === 'fixed' ? 'fixed' : 'follow',
+    initialView: spec.initialView === 'start' || spec.initialView === 'current' ? spec.initialView : 'overview',
+    initialBounds: spec.initialBounds ?? null,
+    mapCenter: spec.mapCenter ?? null,
+    width: Math.round(clamp(spec.width ?? DEFAULT_WIDTH, 480, 2400)),
+    height: Math.round(clamp(spec.height ?? DEFAULT_HEIGHT, 640, 3200)),
+    pixelRatio: clamp(spec.pixelRatio ?? 1, 0.5, 3),
+  };
+}
+
+function dateRange(photos: readonly Photo[]) {
+  let first = Infinity, last = -Infinity;
+  for (const photo of photos) {
+    const time = Date.parse(photo.takenAt);
+    if (!Number.isFinite(time)) continue;
+    first = Math.min(first, time);
+    last = Math.max(last, time);
+  }
+  if (!Number.isFinite(first)) return '未记录日期';
+  const format = new Intl.DateTimeFormat('zh-CN', { timeZone: 'UTC', year: 'numeric', month: '2-digit', day: '2-digit' });
+  const start = format.format(first), end = format.format(last);
+  return start === end ? start : `${start} — ${end}`;
+}
+
+function evenlySample<T>(items: readonly T[], limit: number): T[] {
+  if (limit <= 0) return [];
+  if (limit === 1) return items.length ? [items[Math.floor((items.length - 1) / 2)]] : [];
+  if (items.length <= limit) return [...items];
+  const output: T[] = [];
+  for (let index = 0; index < limit; index++) output.push(items[Math.round(index * (items.length - 1) / (limit - 1))]);
+  return output;
+}
+
+function validRouteCoordinate(point: readonly [number, number]) {
+  return Number.isFinite(point[0]) && Number.isFinite(point[1]) && Math.abs(point[0]) <= 90;
+}
+
+function sampleEdgePoints(points: readonly (readonly [number, number])[], limit: number) {
+  const valid = points.filter(validRouteCoordinate);
+  const count = Math.min(valid.length, Math.max(2, limit));
+  if (valid.length <= count) return valid;
+  const cumulative = [0];
+  for (let index = 1; index < valid.length; index++) {
+    const latitude = (valid[index - 1][0] + valid[index][0]) * Math.PI / 360;
+    const dy = valid[index][0] - valid[index - 1][0], dx = (valid[index][1] - valid[index - 1][1]) * Math.cos(latitude);
+    cumulative.push(cumulative.at(-1)! + Math.hypot(dx, dy));
+  }
+  const total = cumulative.at(-1)!;
+  if (!(total > 0)) return evenlySample(valid, count);
+  return Array.from({ length: count }, (_, sampleIndex) => {
+    const target = total * sampleIndex / (count - 1);
+    let high = 1;
+    while (high < cumulative.length - 1 && cumulative[high] < target) high++;
+    const low = high - 1, span = cumulative[high] - cumulative[low];
+    const part = span > 0 ? (target - cumulative[low]) / span : 0;
+    return [valid[low][0] + (valid[high][0] - valid[low][0]) * part,
+      valid[low][1] + (valid[high][1] - valid[low][1]) * part] as const;
+  });
+}
+
+/**
+ * Turns arrival-indexed road geometry into a bounded chronological native projection request.
+ * Transfer endpoints always survive the budget. Coarse sharing deliberately ignores resolved
+ * geometry so an exact road or emoji cannot reveal more than its rounded photo stops.
+ */
+export function planPosterRoutePoints(
+  stops: ReturnType<typeof photoTrail>,
+  edges: readonly TripEdge[] | undefined,
+  precise: boolean,
+  limit = MAX_POSTER_ROUTE_POINTS,
+): PosterPoint[] {
+  if (!stops.length) return [];
+  const maximum = Math.max(2, Math.min(MAX_POSTER_ROUTE_POINTS, Math.floor(limit)));
+  if (!precise) {
+    const sampledIndices = evenlySample(stops.map((_, index) => index), maximum);
+    const raw = sampledIndices.map((sourceIndex, index) => ({
+      lat: Math.round(stops[sourceIndex].lat), lng: Math.round(stops[sourceIndex].lng),
+      time: stops[sourceIndex].time, label: '', sourceIndex, photoId: stops[sourceIndex].photo.id,
+      startsSegment: index > 0 && stops.slice(sampledIndices[index - 1] + 1, sourceIndex + 1).some(stop => stop.startsSegment),
+    } satisfies PosterPoint));
+    return raw.filter((point, index) => !index || point.startsSegment
+      || point.lat !== raw[index - 1].lat || point.lng !== raw[index - 1].lng);
+  }
+
+  const byArrival = new Map<number, TripEdge>();
+  for (const edge of edges ?? []) {
+    if (Number.isSafeInteger(edge.index) && edge.index > 0 && edge.index < stops.length && edge.points.length >= 2) {
+      byArrival.set(edge.index, edge);
+    }
+  }
+  if (stops.length > maximum) {
+    const hasDetailedGeometry = [...byArrival.values()].some(edge => edge.points.length > 2);
+    const anchorLimit = hasDetailedGeometry ? Math.max(2, Math.floor(maximum * 0.65)) : maximum;
+    const important = new Set<number>([0, stops.length - 1]);
+    for (const [arrival, edge] of byArrival) if (edge.kind === 'transfer' || stops[arrival].startsSegment || edge.kind === 'road') {
+      important.add(arrival - 1); important.add(arrival);
+    }
+    const evenly = evenlySample(stops.map((_, index) => index), anchorLimit);
+    for (const index of evenly) important.add(index);
+    let selected = [...important].sort((a, b) => a - b);
+    if (selected.length > anchorLimit) {
+      const mandatory = selected.filter(index => index === 0 || index === stops.length - 1
+        || byArrival.get(index)?.kind === 'transfer' || byArrival.get(index + 1)?.kind === 'transfer');
+      const mandatorySet = new Set(mandatory);
+      const remainder = selected.filter(index => !mandatorySet.has(index));
+      selected = mandatory.length >= anchorLimit ? evenlySample(mandatory, anchorLimit)
+        : [...mandatory, ...evenlySample(remainder, anchorLimit - mandatory.length)].sort((a, b) => a - b);
+      if (selected.at(-1) !== stops.length - 1) selected[selected.length - 1] = stops.length - 1;
+    } else if (selected.length < anchorLimit) {
+      const available = stops.map((_, index) => index).filter(index => !important.has(index));
+      selected.push(...evenlySample(available, Math.min(available.length, anchorLimit - selected.length)));
+      selected.sort((a, b) => a - b);
+    }
+    if (hasDetailedGeometry) {
+      const sampledStops = selected.map(index => stops[index]);
+      const sampledEdges: TripEdge[] = [];
+      for (let index = 1; index < selected.length; index++) {
+        const from = selected[index - 1], to = selected[index];
+        const coordinates: (readonly [number, number])[] = [[stops[from].lat, stops[from].lng]];
+        let kind: TripEdge['kind'] = 'road', transfer: TripEdge | undefined;
+        for (let cursor = from + 1; cursor <= to; cursor++) {
+          const edge = byArrival.get(cursor);
+          if (edge?.kind === 'transfer' || stops[cursor].startsSegment) { kind = 'transfer'; transfer ??= edge; }
+          else if (kind === 'road' && edge?.kind !== 'road') kind = 'local';
+          const geometry = edge?.points.slice(1) ?? [[stops[cursor].lat, stops[cursor].lng] as const];
+          for (const point of geometry) coordinates.push([point[0], coordinates.at(-1)![1]
+            + normalizeLongitude(point[1] - coordinates.at(-1)![1])]);
+        }
+        sampledEdges.push({ index, key: String(index), kind,
+          points: sampleEdgePoints(coordinates, 64).map(([lat, lng]) => [lat, lng] as [number, number]), emoji: transfer?.emoji });
+      }
+      return planPosterRoutePoints(sampledStops, sampledEdges, true, maximum)
+        .map(point => ({ ...point, sourceIndex: selected[point.sourceIndex] }));
+    }
+    return selected.map((sourceIndex, index) => {
+      const stop = stops[sourceIndex], prior = selected[index - 1] ?? sourceIndex;
+      let transfer: TripEdge | undefined;
+      for (let cursor = prior + 1; cursor <= sourceIndex; cursor++) {
+        if (byArrival.get(cursor)?.kind === 'transfer') { transfer = byArrival.get(cursor); break; }
+      }
+      return { lat: stop.lat, lng: stop.lng, time: stop.time, label: '', sourceIndex, photoId: stop.photo.id,
+        startsSegment: Boolean(index && (transfer || stops.slice(prior + 1, sourceIndex + 1).some(item => item.startsSegment))),
+        edgeKind: transfer?.kind, emoji: clean(transfer?.emoji, 8) || undefined } satisfies PosterPoint;
+    });
+  }
+  const segments = Array.from({ length: Math.max(0, stops.length - 1) }, (_, offset) => {
+    const arrival = offset + 1, edge = byArrival.get(arrival);
+    const geometry = edge?.points.filter(validRouteCoordinate) ?? [];
+    const points: readonly (readonly [number, number])[] = geometry.length >= 2
+      ? geometry : [[stops[offset].lat, stops[offset].lng], [stops[arrival].lat, stops[arrival].lng]];
+    return { arrival, edge, points };
+  });
+  if (!segments.length) {
+    const stop = stops[0];
+    return [{ lat: stop.lat, lng: stop.lng, time: stop.time, label: '', startsSegment: false,
+      sourceIndex: 0, photoId: stop.photo.id }];
+  }
+
+  // Every arrival needs one endpoint. Distribute remaining slots by geometry complexity,
+  // while transfer edges get a representative midpoint for a legible dashed arc.
+  const minimums = segments.map(() => 1);
+  let spare = maximum - stops.length;
+  for (let index = 0; index < segments.length && spare > 0; index++) {
+    if (segments[index].edge?.kind === 'transfer' && segments[index].points.length > 2) {
+      minimums[index]++;
+      spare--;
+    }
+  }
+  const remaining = Math.max(0, maximum - 1 - minimums.reduce((sum, value) => sum + value, 0));
+  const capacities = segments.map((segment, index) => Math.max(0, segment.points.length - 1 - minimums[index]));
+  const totalCapacity = capacities.reduce((sum, value) => sum + value, 0);
+  const allocations = minimums.map((minimum, index) => minimum + (totalCapacity
+    ? Math.floor(remaining * capacities[index] / totalCapacity) : 0));
+  let used = allocations.reduce((sum, value) => sum + value, 0);
+  for (let index = 0; used < maximum - 1 && index < segments.length; index = (index + 1) % segments.length) {
+    if (allocations[index] < segments[index].points.length - 1) { allocations[index]++; used++; }
+    else if (segments.every((segment, cursor) => allocations[cursor] >= segment.points.length - 1)) break;
+  }
+
+  const output: PosterPoint[] = [];
+  const first = stops[0];
+  output.push({ lat: first.lat, lng: first.lng, time: first.time, label: '', startsSegment: false,
+    sourceIndex: 0, photoId: first.photo.id });
+  for (let segmentIndex = 0; segmentIndex < segments.length && output.length < maximum; segmentIndex++) {
+    const { arrival, edge, points } = segments[segmentIndex];
+    const selected = sampleEdgePoints(points, allocations[segmentIndex] + 1).slice(1);
+    selected.forEach((coordinate, localIndex) => {
+      if (output.length >= maximum) return;
+      const fraction = selected.length ? (localIndex + 1) / selected.length : 1;
+      const previousStop = stops[arrival - 1], stop = stops[arrival];
+      const isArrival = localIndex === selected.length - 1;
+      const previousLng = output.at(-1)?.lng ?? coordinate[1];
+      const lng = coordinate[1] + 360 * Math.round((previousLng - coordinate[1]) / 360);
+      output.push({ lat: coordinate[0], lng, time: previousStop.time + (stop.time - previousStop.time) * fraction,
+        label: '', startsSegment: Boolean(edge?.kind === 'transfer' || (!edge && stop.startsSegment)) && localIndex === 0,
+        sourceIndex: isArrival ? arrival : arrival - 1, photoId: isArrival ? stop.photo.id : undefined,
+        edgeKind: edge?.kind, emoji: edge?.kind === 'transfer' && localIndex === Math.floor(selected.length / 2)
+          ? clean(edge.emoji, 8) || undefined : undefined });
+    });
+  }
+  return output;
+}
+
+export function buildSharePosterModel(photos: readonly Photo[], input: SharePosterSpec): SharePosterModel {
+  const spec = normalizedSpec(input);
+  const stops = photoTrail(photos);
+  const points = planPosterRoutePoints(stops, spec.tripEdges, spec.includePreciseLocation);
+  const eligible = photos.filter(photo => Boolean(photo.thumbnail || photo.src));
+  let covers: Photo[] = [];
+  if (spec.includePhotos) {
+    if (spec.selectedPhotoIds.length) {
+      const byId = new Map(eligible.map(photo => [photo.id, photo]));
+      covers = spec.selectedPhotoIds.map(id => byId.get(id)).filter((item): item is Photo => Boolean(item));
+    } else covers = evenlySample(eligible, 4);
+  }
+  const years = new Set<number>(), months = new Set<string>(), monthCounts = Array<number>(12).fill(0);
+  for (const photo of photos) {
+    const date = new Date(photo.takenAt);
+    if (!Number.isFinite(date.getTime())) continue;
+    const year = date.getUTCFullYear(), month = date.getUTCMonth();
+    years.add(year); months.add(`${year}-${month}`); monthCounts[month]++;
+  }
+  const sortedYears = [...years].sort();
+  const cityCounts = spec.includeRoute && spec.includeCityNames ? normalizeCitySummary(spec.citySummary) : [];
+  return { spec, photos, coverPhotos: covers, points, trailPhotos: stops.map(stop => stop.photo), cityCounts, dateLabel: dateRange(photos), photoCount: photos.length,
+    monthCount: months.size, monthCounts, yearLabel: sortedYears.length === 1 ? String(sortedYears[0]) : sortedYears.length ? `${sortedYears[0]}—${sortedYears.at(-1)}` : '未记录年份' };
+}
+
+export function projectPosterRoute(points: readonly Pick<PosterPoint, 'lat' | 'lng'>[], width: number, height: number, padding = 0, zoomScale = 1) {
+  if (!points.length) return [];
+  const innerWidth = Math.max(1, width - padding * 2), innerHeight = Math.max(1, height - padding * 2);
+  const camera = posterCameraForView(points, innerWidth, innerHeight, { mode: 'fixed', initialView: 'overview', zoom: zoomScale, precise: true });
+  return points.map(point => {
+    const projected = projectPosterPoint(camera, point, innerWidth, innerHeight, false);
+    return { x: projected.x + padding, y: projected.y + padding };
+  });
+}
+
+function aborted(signal?: AbortSignal) {
+  if (signal?.aborted) throw new DOMException('Poster export cancelled', 'AbortError');
+}
+
+function abortable<T>(promise: Promise<T>, signal?: AbortSignal) {
+  if (!signal) return promise;
+  aborted(signal);
+  return new Promise<T>((resolve, reject) => {
+    const cancel = () => reject(new DOMException('Poster export cancelled', 'AbortError'));
+    signal.addEventListener('abort', cancel, { once: true });
+    promise.then(value => { signal.removeEventListener('abort', cancel); resolve(value); }, error => { signal.removeEventListener('abort', cancel); reject(error); });
+  });
+}
+
+function loadImage(url: string, signal?: AbortSignal) {
+  if (!url || typeof Image === 'undefined') return Promise.resolve(null);
+  if (/^https?:/i.test(url) && (typeof location === 'undefined' || new URL(url, location.href).origin !== location.origin)) return Promise.resolve(null);
+  return new Promise<HTMLImageElement | null>((resolve, reject) => {
+    aborted(signal);
+    const image = new Image();
+    image.decoding = 'async';
+    const cleanup = () => {
+      image.onload = null;
+      image.onerror = null;
+      signal?.removeEventListener('abort', cancel);
+    };
+    const cancel = () => {
+      cleanup();
+      image.removeAttribute('src');
+      reject(new DOMException('Poster export cancelled', 'AbortError'));
+    };
+    image.onload = () => { cleanup(); resolve(image); };
+    image.onerror = () => { cleanup(); resolve(null); };
+    signal?.addEventListener('abort', cancel, { once: true });
+    image.src = url;
+  });
+}
+
+async function loadImageWithFallback(primary: string, fallback: string, signal?: AbortSignal) {
+  const image = await loadImage(primary, signal);
+  if (image || !fallback || fallback === primary) return image;
+  aborted(signal);
+  return loadImage(fallback, signal);
+}
+
+async function mapConcurrent<T, R>(items: readonly T[], concurrency: number, mapper: (item: T) => Promise<R>) {
+  const output = Array<R>(items.length); let cursor = 0;
+  const worker = async () => {
+    while (cursor < items.length) { const index = cursor++; output[index] = await mapper(items[index]); }
+  };
+  await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, worker));
+  return output;
+}
+
+type PosterImage = HTMLCanvasElement | null;
+const modelImages = new WeakMap<SharePosterModel, { preview?: Promise<PosterImage[]>; export?: Promise<PosterImage[]> }>();
+const modelFollowImages = new WeakMap<SharePosterModel, Map<string, Promise<PosterImage>>>();
+const previewPhotoImages = new Map<string, HTMLCanvasElement>();
+const modelGeographyPaths = new WeakMap<SharePosterModel, Map<string, Path2D>>();
+
+function photoCellSize(model: SharePosterModel, index: number) {
+  const margin = DEFAULT_WIDTH * 0.075, contentBottom = DEFAULT_HEIGHT - margin - 128;
+  const map = posterMapLayout(model), recap = model.spec.type === 'city' || model.spec.type === 'year';
+  const y = (map ? map.y + map.height + 20 : margin + 175) + (recap ? 170 : 0);
+  const count = model.coverPhotos.length;
+  const rows = Math.max(1, Math.ceil(count / 4));
+  const columns = Math.min(4, count - Math.floor(index / 4) * 4);
+  const width = (DEFAULT_WIDTH - margin * 2 - 10 * Math.max(0, columns - 1)) / Math.max(1, columns);
+  return {
+    width: Math.max(1, width * model.spec.width * model.spec.pixelRatio / DEFAULT_WIDTH),
+    height: Math.max(1, (contentBottom - y - 10 * (rows - 1)) / rows * model.spec.height * model.spec.pixelRatio / DEFAULT_HEIGHT),
+  };
+}
+
+function sizedPreviewUrl(url: string, maxEdge: number) {
+  if (!/^\/phone\/[^/]+\/preview\/[^/?#]+$/.test(url)) return url;
+  return `${url}/${Math.round(clamp(maxEdge, 256, 2048))}`;
+}
+
+async function loadFittedPhoto(photo: Photo, width: number, height: number, preview: boolean, signal?: AbortSignal): Promise<PosterImage> {
+  const maxEdge = preview ? 256 : Math.ceil(Math.max(width, height));
+  const src = sizedPreviewUrl(photo.src, maxEdge);
+  const image = await loadImageWithFallback(preview ? photo.thumbnail || src : src || photo.thumbnail, preview ? src : photo.thumbnail, signal);
+  if (!image) return null;
+  try {
+    aborted(signal);
+    const scale = Math.min(1, width / image.naturalWidth, height / image.naturalHeight, (preview ? 256 : 2048) / Math.max(image.naturalWidth, image.naturalHeight));
+    const fitted = document.createElement('canvas');
+    fitted.width = Math.max(1, Math.round(image.naturalWidth * scale));
+    fitted.height = Math.max(1, Math.round(image.naturalHeight * scale));
+    const context = fitted.getContext('2d');
+    if (!context) return null;
+    context.drawImage(image, 0, 0, fitted.width, fitted.height);
+    return fitted;
+  } finally { image.removeAttribute('src'); }
+}
+
+async function loadPosterImages(model: SharePosterModel, signal?: AbortSignal, preview = false) {
+  let cached = modelImages.get(model);
+  if (!cached) { cached = {}; modelImages.set(model, cached); }
+  const key = preview ? 'preview' : 'export';
+  const photos = model.coverPhotos.map((photo, index) => ({ photo, ...photoCellSize(model, index) }));
+  cached[key] ??= mapConcurrent(photos, 2, async ({ photo, width, height }) => {
+    aborted(signal);
+    if (!preview) return loadFittedPhoto(photo, width, height, false, signal);
+    const cacheKey = photo.thumbnail || photo.src;
+    const hit = previewPhotoImages.get(cacheKey);
+    if (hit) {
+      previewPhotoImages.delete(cacheKey); previewPhotoImages.set(cacheKey, hit);
+      return hit;
+    }
+    const image = await loadFittedPhoto(photo, 256, 256, true, signal);
+    if (image) {
+      previewPhotoImages.set(cacheKey, image);
+      if (previewPhotoImages.size > 24) previewPhotoImages.delete(previewPhotoImages.keys().next().value!);
+    }
+    return image;
+  });
+  return cached[key]!;
+}
+
+export function activePosterPhotoIndex(model: SharePosterModel, progress = 1, routePositionOverride?: number) {
+  if (!model.trailPhotos.length || !model.points.length) return -1;
+  const position = routePositionOverride ?? posterRoutePosition(model.points, clamp(progress, 0, 1));
+  const index = Math.min(model.points.length - 1, Math.max(0, Math.round(position)));
+  return Math.min(model.trailPhotos.length - 1, Math.max(0, model.points[index]?.sourceIndex ?? 0));
+}
+
+async function loadFollowPhoto(model: SharePosterModel, photo: Photo | undefined, preview: boolean, signal?: AbortSignal) {
+  if (!photo || !(photo.thumbnail || photo.src)) return null;
+  let cached = modelFollowImages.get(model);
+  if (!cached) { cached = new Map(); modelFollowImages.set(model, cached); }
+  const key = `${preview ? 'p' : 'e'}:${photo.id}`;
+  let pending = cached.get(key);
+  if (!pending) {
+    pending = loadFittedPhoto(photo, preview ? 320 : 720, preview ? 320 : 720, preview, signal);
+    cached.set(key, pending);
+    while (cached.size > 6) cached.delete(cached.keys().next().value!);
+  }
+  return pending;
+}
+
+async function loadFollowImages(model: SharePosterModel, progress: number | undefined, preview: boolean, signal?: AbortSignal,
+  routePositionOverride?: number) {
+  const active = activePosterPhotoIndex(model, progress ?? 1, routePositionOverride);
+  if (active < 0) return { active: null as PosterImage, activeSlot: 0, strip: [] as PosterImage[] };
+  const indices = [active - 1, active, active + 1].filter(index => index >= 0 && index < model.trailPhotos.length);
+  const images = await mapConcurrent(indices, 2, index => loadFollowPhoto(model, model.trailPhotos[index], preview, signal));
+  const activeSlot = indices.indexOf(active);
+  return { active: images[activeSlot] ?? null, activeSlot, strip: images };
+}
+
+/** Releases private decoded photo references when a composer closes. */
+export function releaseSharePoster(model: SharePosterModel) {
+  modelImages.delete(model); modelFollowImages.delete(model); modelGeographyPaths.delete(model);
+}
+
+export function clearPosterPreviewImages() { previewPhotoImages.clear(); }
+
+let geographyPromise: Promise<Geography | null> | null = null;
+let waterGeographyPromise: Promise<WaterGeography | null> | null = null;
+async function posterGeography(model: SharePosterModel, options: SharePosterRenderOptions) {
+  if (!model.spec.includeRoute || options.loadGeography === false) return null;
+  if (options.geography !== undefined) return options.geography;
+  if (typeof fetch === 'undefined') return null;
+  // Keep the shared asset request independent from any one preview lifecycle;
+  // the caller is still cancelled immediately after the shared read settles.
+  geographyPromise ??= fetch('/world-countries.geojson')
+    .then(response => response.ok ? response.json() as Promise<Geography> : null)
+    .catch(error => { if (error instanceof DOMException && error.name === 'AbortError') throw error; return null; });
+  return geographyPromise;
+}
+
+async function posterWaterGeography(model: SharePosterModel, options: SharePosterRenderOptions) {
+  if (!model.spec.includeRoute || options.loadGeography === false) return null;
+  if (options.waterGeography !== undefined) return options.waterGeography;
+  if (typeof fetch === 'undefined') return null;
+  waterGeographyPromise ??= fetch('/poster-water.geojson')
+    .then(response => response.ok ? response.json() as Promise<WaterGeography> : null)
+    .catch(() => null);
+  return waterGeographyPromise;
+}
+
+function roundedRect(context: CanvasRenderingContext2D, x: number, y: number, width: number, height: number, radius: number) {
+  context.beginPath(); context.roundRect(x, y, width, height, radius); context.closePath();
+}
+
+function cover(context: CanvasRenderingContext2D, image: CanvasImageSource, x: number, y: number, width: number, height: number) {
+  const sourceWidth = 'naturalWidth' in image ? image.naturalWidth : (image as HTMLCanvasElement).width;
+  const sourceHeight = 'naturalHeight' in image ? image.naturalHeight : (image as HTMLCanvasElement).height;
+  const scale = Math.max(width / sourceWidth, height / sourceHeight);
+  const sw = width / scale, sh = height / scale;
+  context.drawImage(image, (sourceWidth - sw) / 2, (sourceHeight - sh) / 2, sw, sh, x, y, width, height);
+}
+
+function contain(context: CanvasRenderingContext2D, image: CanvasImageSource, x: number, y: number, width: number, height: number) {
+  const sourceWidth = 'naturalWidth' in image ? image.naturalWidth : (image as HTMLCanvasElement).width;
+  const sourceHeight = 'naturalHeight' in image ? image.naturalHeight : (image as HTMLCanvasElement).height;
+  const scale = Math.min(width / sourceWidth, height / sourceHeight);
+  const targetWidth = sourceWidth * scale, targetHeight = sourceHeight * scale;
+  context.drawImage(image, x + (width - targetWidth) / 2, y + (height - targetHeight) / 2, targetWidth, targetHeight);
+}
+
+function palette(template: SharePosterTemplate) {
+  if (template === 'night') return { bg: '#091113', panel: '#101c1f', ink: '#f5f0e5', quiet: '#9eaaa5', accent: '#e8a45b', line: '#69c5b7' };
+  if (template === 'journal') return { bg: '#eee1c9', panel: '#f8f0df', ink: '#372c24', quiet: '#75685c', accent: '#b44f35', line: '#347867' };
+  return { bg: '#f4f0e8', panel: '#fbfaf6', ink: '#1e2926', quiet: '#68726e', accent: '#d86742', line: '#26786d' };
+}
+
+function drawPhotoArea(context: CanvasRenderingContext2D, model: SharePosterModel, images: readonly PosterImage[], x: number, y: number, width: number, height: number, progress?: number) {
+  const colors = palette(model.spec.template);
+  context.save(); roundedRect(context, x, y, width, height, 28); context.clip(); context.fillStyle = colors.panel; context.fillRect(x, y, width, height);
+  const usable = images.filter((image): image is HTMLCanvasElement => image !== null);
+  if (usable.length) {
+    const gap = usable.length > 1 ? 10 : 0;
+    const activeIndex = progress === undefined ? 0 : Math.min(usable.length - 1, Math.floor(clamp(progress, 0, 0.999) * usable.length));
+    const rows = Math.ceil(usable.length / 4), cellHeight = (height - gap * (rows - 1)) / rows;
+    usable.forEach((image, index) => {
+      const row = Math.floor(index / 4), column = index % 4;
+      const columns = Math.min(4, usable.length - row * 4), cellWidth = (width - gap * (columns - 1)) / columns;
+      const cellX = x + column * (cellWidth + gap), cellY = y + row * (cellHeight + gap);
+      context.save(); context.beginPath(); context.rect(cellX, cellY, cellWidth, cellHeight); context.clip();
+      cover(context, image, cellX, cellY, cellWidth, cellHeight); context.restore();
+      if (progress !== undefined && index === activeIndex) {
+        context.strokeStyle = colors.accent; context.lineWidth = 7;
+        context.strokeRect(cellX + 4, cellY + 4, cellWidth - 8, cellHeight - 8);
+      }
+    });
+    const gradient = context.createLinearGradient(0, y, 0, y + height);
+    gradient.addColorStop(0.45, 'rgba(0,0,0,0)'); gradient.addColorStop(1, 'rgba(0,0,0,.42)');
+    context.fillStyle = gradient; context.fillRect(x, y, width, height);
+  } else {
+    context.strokeStyle = colors.quiet; context.globalAlpha = 0.22; context.lineWidth = 2;
+    for (let offset = -height; offset < width; offset += 28) { context.beginPath(); context.moveTo(x + offset, y); context.lineTo(x + offset + height, y + height); context.stroke(); }
+  }
+  context.restore();
+}
+
+function drawPosterPhotoBubble(context: CanvasRenderingContext2D, model: SharePosterModel,
+  point: { x: number; y: number } | undefined, image: PosterImage, bounds: PosterMapRect, protectedTop: number) {
+  if (!model.spec.showPhotoBubble || !point || !image) return;
+  const size = model.spec.bubbleStyle.size === 'small' ? 72 : model.spec.bubbleStyle.size === 'large' ? 116 : 92;
+  const x = clamp(point.x - size / 2, bounds.x + 10, bounds.x + bounds.width - size - 10);
+  const y = clamp(point.y - size - 24, bounds.y + 10, Math.max(bounds.y + 10, protectedTop - size - 10));
+  const radius = model.spec.bubbleStyle.shape === 'circle' ? size / 2
+    : model.spec.bubbleStyle.shape === 'rounded' ? Math.min(22, size * 0.22) : 2;
+  context.save();
+  context.shadowColor = 'rgba(0,0,0,.34)'; context.shadowBlur = 14; context.shadowOffsetY = 5;
+  roundedRect(context, x - 5, y - 5, size + 10, size + 10, radius + 5);
+  context.fillStyle = palette(model.spec.template).panel; context.fill();
+  context.shadowColor = 'transparent'; context.shadowBlur = 0; context.shadowOffsetY = 0;
+  roundedRect(context, x, y, size, size, radius); context.clip();
+  cover(context, image, x, y, size, size);
+  context.restore();
+}
+
+function drawPosterLines(context: CanvasRenderingContext2D, points: readonly PosterPoint[],
+  projected: readonly { x: number; y: number }[], color: string) {
+  context.save();
+  context.strokeStyle = color; context.lineCap = 'round'; context.lineJoin = 'round';
+  const isTransfer = (index: number) => points[index].startsSegment || points[index].edgeKind === 'transfer';
+  for (const dashed of [false, true]) {
+    context.globalAlpha = dashed ? 0.72 : 0.94;
+    context.lineWidth = dashed ? 3.5 : 6;
+    context.setLineDash(dashed ? [8, 11] : []);
+    context.beginPath();
+    let active = false;
+    for (let index = 1; index < projected.length; index++) {
+      if (isTransfer(index) !== dashed) { active = false; continue; }
+      if (!active) context.moveTo(projected[index - 1].x, projected[index - 1].y);
+      context.lineTo(projected[index].x, projected[index].y);
+      active = true;
+    }
+    context.stroke();
+  }
+  context.restore();
+}
+
+function drawTransferEmojis(context: CanvasRenderingContext2D, points: readonly PosterPoint[],
+  projected: readonly { x: number; y: number }[], rect: PosterMapRect, bottom: number) {
+  context.save(); context.font = '32px system-ui, sans-serif'; context.textAlign = 'center'; context.textBaseline = 'middle';
+  const placed: { x: number; y: number }[] = [];
+  for (let index = points.length - 1; index >= 0; index--) {
+    const point = projected[index], emoji = points[index].emoji;
+    if (!emoji || !point || point.x < rect.x + 12 || point.x > rect.x + rect.width - 12
+      || point.y < rect.y + 32 || point.y > bottom || placed.some(other => Math.hypot(point.x - other.x, point.y - other.y) < 34)) continue;
+    context.fillText(emoji, point.x, point.y - 18); placed.push(point);
+  }
+  context.restore();
+}
+
+type PosterCity = readonly [string, string, string, number, number, number];
+let posterCitiesPromise: Promise<readonly PosterCity[]> | null = null;
+function posterCities(model: SharePosterModel) {
+  if (!model.spec.includeRoute || !model.spec.includeCityNames) return Promise.resolve([] as readonly PosterCity[]);
+  posterCitiesPromise ??= import('./cities.json').then(module => module.default as unknown as readonly PosterCity[]).catch(() => []);
+  return posterCitiesPromise;
+}
+const cityLabelCache = new Map<string, readonly { name: string; x: number; y: number }[]>();
+
+function cameraKey(camera: PosterCamera, width: number, height: number) {
+  return `${camera.lat.toFixed(4)},${camera.lng.toFixed(4)},${camera.scale.toFixed(3)},${width},${height}`;
+}
+
+function visibleBounds(camera: PosterCamera, width: number, height: number) {
+  const nw = unprojectPosterPoint(camera, 0, 0, width, height), se = unprojectPosterPoint(camera, width, height, width, height);
+  return { north: Math.max(nw.lat, se.lat), south: Math.min(nw.lat, se.lat), west: Math.min(nw.lng, se.lng), east: Math.max(nw.lng, se.lng) };
+}
+
+function drawGraticule(context: CanvasRenderingContext2D, camera: PosterCamera, x: number, y: number, width: number, height: number, color: string) {
+  const bounds = visibleBounds(camera, width, height), span = Math.max(bounds.north - bounds.south, bounds.east - bounds.west);
+  const step = span > 180 ? 30 : span > 80 ? 15 : span > 30 ? 5 : span > 10 ? 2 : span > 3 ? 1 : 0.25;
+  context.save(); context.strokeStyle = color; context.globalAlpha = 0.16; context.lineWidth = 1;
+  for (let lat = Math.ceil(bounds.south / step) * step; lat <= bounds.north; lat += step) {
+    context.beginPath();
+    for (let index = 0; index <= 32; index++) {
+      const point = projectPosterPoint(camera, { lat, lng: bounds.west + (bounds.east - bounds.west) * index / 32 }, width, height, false);
+      if (!index) context.moveTo(x + point.x, y + point.y); else context.lineTo(x + point.x, y + point.y);
+    }
+    context.stroke();
+  }
+  for (let lng = Math.ceil(bounds.west / step) * step; lng <= bounds.east; lng += step) {
+    const top = projectPosterPoint(camera, { lat: bounds.north, lng }, width, height, false), bottom = projectPosterPoint(camera, { lat: bounds.south, lng }, width, height, false);
+    context.beginPath(); context.moveTo(x + top.x, y + top.y); context.lineTo(x + bottom.x, y + bottom.y); context.stroke();
+  }
+  context.restore();
+}
+
+type LandRing = { coordinates: number[][]; minLat: number; maxLat: number; minLng: number; maxLng: number };
+const landRingsCache = new WeakMap<object, readonly LandRing[]>();
+function landRings(geography: Geography) {
+  let cached = landRingsCache.get(geography);
+  if (cached) return cached;
+  const rings: LandRing[] = [];
+  for (const feature of geography.features ?? []) {
+    const geometry = feature.geometry, polygons = geometry?.type === 'Polygon' ? [geometry.coordinates as Polygon] : geometry?.type === 'MultiPolygon' ? geometry.coordinates as Polygon[] : [];
+    for (const polygon of polygons) for (const coordinates of polygon) {
+      if (!coordinates.length) continue;
+      let minLat = Infinity, maxLat = -Infinity, minLng = Infinity, maxLng = -Infinity;
+      for (const coordinate of coordinates) { minLng = Math.min(minLng, coordinate[0]); maxLng = Math.max(maxLng, coordinate[0]); minLat = Math.min(minLat, coordinate[1]); maxLat = Math.max(maxLat, coordinate[1]); }
+      rings.push({ coordinates, minLat, maxLat, minLng, maxLng });
+    }
+  }
+  landRingsCache.set(geography, rings); return rings;
+}
+
+function drawGeography(context: CanvasRenderingContext2D, model: SharePosterModel, geography: Geography | null, camera: PosterCamera, x: number, y: number, width: number, height: number, land: string, border: string) {
+  if (!geography?.features?.length || typeof Path2D === 'undefined') return;
+  const cacheKey = `land:${cameraKey(camera, width, height)}`;
+  let paths = modelGeographyPaths.get(model); if (!paths) { paths = new Map(); modelGeographyPaths.set(model, paths); }
+  let path = paths.get(cacheKey);
+  if (!path) {
+    path = new Path2D();
+    const bounds = visibleBounds(camera, width, height);
+    for (const ring of landRings(geography)) {
+        const shift = 360 * Math.round((camera.lng - (ring.minLng + ring.maxLng) / 2) / 360);
+        if (ring.maxLat < bounds.south || ring.minLat > bounds.north || ring.maxLng + shift < bounds.west || ring.minLng + shift > bounds.east) continue;
+        ring.coordinates.forEach((coordinate, index) => {
+          const point = projectPosterPoint(camera, { lng: coordinate[0] + shift, lat: coordinate[1] }, width, height, false);
+          if (!index) path!.moveTo(x + point.x, y + point.y); else path!.lineTo(x + point.x, y + point.y);
+        });
+        path.closePath();
+    }
+    paths.set(cacheKey, path);
+    while (paths.size > 10) paths.delete(paths.keys().next().value!);
+  }
+  context.save(); context.fillStyle = land; context.strokeStyle = border; context.lineWidth = 1.3; context.fill(path, 'evenodd'); context.stroke(path); context.restore();
+}
+
+type WaterPart = { kind: 'river' | 'lake'; rank: number; coordinates: number[][]; minLat: number; maxLat: number; minLng: number; maxLng: number };
+const waterPartsCache = new WeakMap<object, readonly WaterPart[]>();
+const waterPathCache = new Map<string, { rivers: Path2D; lakes: Path2D }>();
+
+function waterParts(water: WaterGeography) {
+  let cached = waterPartsCache.get(water);
+  if (cached) return cached;
+  const parts: WaterPart[] = [];
+  for (const feature of water.features ?? []) {
+    const type = feature.geometry?.type, coordinates = feature.geometry?.coordinates;
+    const groups: number[][][] = type === 'LineString' ? [coordinates as number[][]] : type === 'MultiLineString' ? coordinates as number[][][]
+      : type === 'Polygon' ? coordinates as number[][][] : type === 'MultiPolygon' ? (coordinates as number[][][][]).flat() : [];
+    for (const group of groups) {
+      if (!group.length) continue;
+      let minLat = Infinity, maxLat = -Infinity, minLng = Infinity, maxLng = -Infinity;
+      for (const coordinate of group) { minLng = Math.min(minLng, coordinate[0]); maxLng = Math.max(maxLng, coordinate[0]); minLat = Math.min(minLat, coordinate[1]); maxLat = Math.max(maxLat, coordinate[1]); }
+      parts.push({ kind: feature.properties?.kind === 'lake' ? 'lake' : 'river', rank: feature.properties?.rank ?? 0, coordinates: group, minLat, maxLat, minLng, maxLng });
+    }
+  }
+  waterPartsCache.set(water, parts); return parts;
+}
+
+function drawWater(context: CanvasRenderingContext2D, water: WaterGeography | null, camera: PosterCamera, x: number, y: number, width: number, height: number, fill: string, line: string) {
+  if (!water?.features?.length || typeof Path2D === 'undefined') return;
+  const bounds = visibleBounds(camera, width, height);
+  const span = Math.max(bounds.north - bounds.south, bounds.east - bounds.west), maxRank = span > 100 ? 3 : span > 35 ? 5 : span > 10 ? 7 : 9;
+  const key = `${cameraKey(camera, width, height)}:${maxRank}`;
+  let paths = waterPathCache.get(key);
+  if (!paths) {
+    paths = { rivers: new Path2D(), lakes: new Path2D() };
+    for (const part of waterParts(water)) {
+      if (part.rank > maxRank) continue;
+      const shift = 360 * Math.round((camera.lng - (part.minLng + part.maxLng) / 2) / 360);
+      if (part.maxLat < bounds.south || part.minLat > bounds.north || part.maxLng + shift < bounds.west || part.minLng + shift > bounds.east) continue;
+      const path = part.kind === 'lake' ? paths.lakes : paths.rivers;
+      part.coordinates.forEach((coordinate, index) => { const point = projectPosterPoint(camera, { lat: coordinate[1], lng: coordinate[0] + shift }, width, height, false); if (!index) path.moveTo(x + point.x, y + point.y); else path.lineTo(x + point.x, y + point.y); });
+      if (part.kind === 'lake') path.closePath();
+    }
+    waterPathCache.set(key, paths); while (waterPathCache.size > 12) waterPathCache.delete(waterPathCache.keys().next().value!);
+  }
+  context.save(); context.strokeStyle = line; context.fillStyle = fill; context.lineWidth = 1.1; context.globalAlpha = 0.7;
+  context.fill(paths.lakes, 'evenodd'); context.stroke(paths.rivers);
+  context.restore();
+}
+
+function drawCityLabels(context: CanvasRenderingContext2D, cities: readonly PosterCity[], camera: PosterCamera, x: number, y: number, width: number, height: number, ink: string, panel: string) {
+  const key = cameraKey(camera, width, height);
+  let labels = cityLabelCache.get(key);
+  if (!labels) {
+    const candidates: { name: string; x: number; y: number; population: number }[] = [];
+    for (const [name, , , lat, lng, population] of cities) {
+      const point = projectPosterPoint(camera, { lat, lng }, width, height, true);
+      if (point.x >= 20 && point.x <= width - 20 && point.y >= 20 && point.y <= height - 20) candidates.push({ name, x: point.x, y: point.y, population });
+    }
+    candidates.sort((a, b) => b.population - a.population);
+    const accepted: typeof candidates = [];
+    for (const item of candidates) {
+      if (accepted.every(other => Math.abs(item.x - other.x) > 92 || Math.abs(item.y - other.y) > 36)) accepted.push(item);
+      if (accepted.length >= 12) break;
+    }
+    labels = accepted; cityLabelCache.set(key, labels);
+    while (cityLabelCache.size > 16) cityLabelCache.delete(cityLabelCache.keys().next().value!);
+  }
+  context.save(); context.font = '600 17px system-ui, sans-serif'; context.textBaseline = 'middle';
+  for (const label of labels) {
+    context.fillStyle = panel; context.globalAlpha = 0.9; context.shadowColor = 'rgba(0,0,0,.24)'; context.shadowBlur = 5;
+    roundedRect(context, x + label.x + 7, y + label.y - 12, context.measureText(label.name).width + 12, 24, 6); context.fill();
+    context.shadowColor = 'transparent'; context.shadowBlur = 0;
+    context.globalAlpha = 1; context.fillStyle = ink; context.beginPath(); context.arc(x + label.x, y + label.y, 3, 0, Math.PI * 2); context.fill(); context.fillText(label.name, x + label.x + 13, y + label.y);
+  }
+  context.restore();
+}
+
+const POSTER_HEAT_COLORS = (() => {
+  const stops = [0.08, 0.25, 0.65, 1.05, 1.8, 2.85, 4.1, 5.4, 7];
+  const colors = [
+    [0x84, 0x70, 0xce, 0x00], [0x84, 0x70, 0xce, 0x42], [0x84, 0x70, 0xce, 0x88],
+    [0x84, 0x70, 0xce, 0xa8], [0x69, 0x8f, 0xde, 0xba], [0x59, 0xc8, 0xbc, 0xc4],
+    [0xeb, 0xd3, 0x7b, 0xcf], [0xe9, 0x84, 0xad, 0xd8], [0xdf, 0x70, 0xa6, 0xe0],
+  ];
+  const palette = new Uint8ClampedArray(257 * 4);
+  let stop = 1;
+  for (let i = 0; i <= 256; i++) {
+    const value = i * 7 / 256;
+    while (stop < stops.length - 1 && value > stops[stop]) stop++;
+    const f = Math.max(0, Math.min(1, (value - stops[stop - 1]) / (stops[stop] - stops[stop - 1])));
+    for (let c = 0; c < 4; c++) {
+      palette[i * 4 + c] = Math.round(colors[stop - 1][c] + (colors[stop][c] - colors[stop - 1][c]) * f);
+    }
+  }
+  return palette;
+})();
+
+function drawPosterHeat(context: CanvasRenderingContext2D, projected: readonly { x: number; y: number }[], x: number, y: number, width: number, height: number, alpha: number) {
+  if (!projected.length || typeof document === 'undefined') return;
+  const gridW = Math.max(48, Math.min(240, Math.round(width / 4)));
+  const gridH = Math.max(48, Math.min(240, Math.round(height / 4)));
+  const field = new Float32Array(gridW * gridH);
+  const scaleX = gridW / width, scaleY = gridH / height;
+  const radius = Math.max(7, Math.min(20, Math.round(Math.min(gridW, gridH) * 0.075)));
+  const r2 = radius * radius;
+  for (const pt of projected) {
+    const cx = (pt.x - x) * scaleX, cy = (pt.y - y) * scaleY;
+    const minX = Math.max(0, Math.floor(cx - radius)), maxX = Math.min(gridW - 1, Math.ceil(cx + radius));
+    const minY = Math.max(0, Math.floor(cy - radius)), maxY = Math.min(gridH - 1, Math.ceil(cy + radius));
+    for (let gy = minY; gy <= maxY; gy++) {
+      const dy = gy - cy;
+      for (let gx = minX; gx <= maxX; gx++) {
+        const dx = gx - cx;
+        const d2 = dx * dx + dy * dy;
+        if (d2 < r2) field[gy * gridW + gx] += Math.exp(-2.8 * d2 / r2) * 1.45;
+      }
+    }
+  }
+  const offscreen = document.createElement('canvas');
+  offscreen.width = gridW;
+  offscreen.height = gridH;
+  const offCtx = offscreen.getContext('2d');
+  if (!offCtx) return;
+  const img = offCtx.createImageData(gridW, gridH);
+  for (let i = 0; i < field.length; i++) {
+    const idx = Math.min(256, Math.round(field[i] * 256 / 7)) * 4;
+    img.data[i * 4] = POSTER_HEAT_COLORS[idx];
+    img.data[i * 4 + 1] = POSTER_HEAT_COLORS[idx + 1];
+    img.data[i * 4 + 2] = POSTER_HEAT_COLORS[idx + 2];
+    img.data[i * 4 + 3] = POSTER_HEAT_COLORS[idx + 3];
+  }
+  offCtx.putImageData(img, 0, 0);
+  context.save();
+  context.globalAlpha = alpha;
+  context.imageSmoothingEnabled = true;
+  context.drawImage(offscreen, x, y, width, height);
+  context.restore();
+}
+
+export type PosterMapRect = { x: number; y: number; width: number; height: number };
+
+/** Map rectangle in the fixed 1080 x 1620 poster design coordinate system. */
+export function posterMapLayout(model: SharePosterModel): PosterMapRect | null {
+  if (!model.spec.includeRoute) return null;
+  const width = DEFAULT_WIDTH, height = DEFAULT_HEIGHT, margin = width * 0.075;
+  const contentTop = margin + 175, contentBottom = height - margin - 128, contentHeight = contentBottom - contentTop;
+  const hasPhotos = model.spec.includePhotos && model.coverPhotos.length > 0;
+  const isRecap = model.spec.type === 'city' || model.spec.type === 'year';
+  const extraRows = Math.max(0, Math.ceil(model.coverPhotos.length / 4) - 1);
+  const reservedBelow = (hasPhotos ? (isRecap ? 255 : 345) + 65 * extraRows : 0) + (isRecap ? 170 : 0) + (hasPhotos || isRecap ? 20 : 0);
+  const mapHeight = Math.min(contentHeight * (hasPhotos ? 0.72 : 0.93), contentHeight - reservedBelow);
+  return { x: margin, y: contentTop, width: width - margin * 2, height: mapHeight };
+}
+
+export function sharePosterCamera(model: SharePosterModel, rect: Pick<PosterMapRect, 'width' | 'height'>, progress?: number): PosterCamera {
+  return posterCameraForView(model.points, rect.width, rect.height, {
+    mode: model.spec.cameraMode,
+    initialView: model.spec.initialView,
+    initialBounds: model.spec.initialBounds ?? undefined,
+    center: model.spec.mapCenter ?? undefined,
+    zoom: model.spec.mapZoomScale,
+    precise: model.spec.includePreciseLocation,
+    progress,
+  });
+}
+
+function posterTimelinePoints(model: SharePosterModel) {
+  const output: PosterPoint[] = [];
+  let transferSinceLast = false;
+  for (const point of model.points) {
+    transferSinceLast ||= point.edgeKind === 'transfer' || point.startsSegment;
+    if (!point.photoId) continue;
+    output.push({ ...point, startsSegment: output.length > 0 && transferSinceLast });
+    transferSinceLast = false;
+  }
+  return output.length ? output : [...model.points];
+}
+
+function timelineForModel(model: SharePosterModel, rect: Pick<PosterMapRect, 'width' | 'height'>, requestedSeconds: number) {
+  return buildPosterTimeline(posterTimelinePoints(model), rect.width, rect.height, {
+    mode: model.spec.cameraMode, initialView: model.spec.initialView,
+    initialBounds: model.spec.initialBounds ?? undefined, center: model.spec.mapCenter ?? undefined,
+    zoom: model.spec.mapZoomScale, precise: model.spec.includePreciseLocation,
+  }, requestedSeconds);
+}
+
+/** Recommended visible playback time for the selected route, capped for bounded exports. */
+export function recommendedPosterDuration(model: SharePosterModel, requestedSeconds = 7) {
+  const rect = posterMapLayout(model) ?? { width: DEFAULT_WIDTH, height: DEFAULT_HEIGHT };
+  return Math.min(180, timelineForModel(model, rect, requestedSeconds).durationSeconds);
+}
+
+function geometryPositionForTimeline(model: SharePosterModel, position: number) {
+  const timeline = posterTimelinePoints(model);
+  if (timeline.length < 2 || model.points.length < 2) return 0;
+  const index = Math.min(timeline.length - 1, Math.max(0, Math.floor(position))), part = clamp(position - index, 0, 1);
+  const fromSource = timeline[index].sourceIndex, toSource = timeline[Math.min(timeline.length - 1, index + 1)].sourceIndex;
+  const positions = model.points.flatMap((point, pointIndex) => point.photoId ? [pointIndex] : []);
+  const from = positions[index] ?? 0, to = positions[Math.min(positions.length - 1, index + 1)] ?? from;
+  // Source indices are retained for sampled albums; the geometry positions remain authoritative.
+  void fromSource; void toSource;
+  return from + (to - from) * part;
+}
+
+/** Camera-progress samples captured before an animation starts. */
+export function planPosterMapKeyframes(cameraMode: PosterCameraMode, durationSeconds: number, maxFrames = 24,
+  importantProgress: readonly number[] = []) {
+  if (cameraMode === 'fixed') return [0];
+  const count = Math.round(clamp(Math.ceil(clamp(durationSeconds, 1, 60) / 0.6) + 1, 2, Math.max(2, maxFrames)));
+  const values = new Set(Array.from({ length: count }, (_, index) => index / (count - 1)));
+  importantProgress.forEach(value => values.add(clamp(value, 0, 1)));
+  const sorted = [...values].sort((a, b) => a - b);
+  if (sorted.length <= maxFrames) return sorted;
+  const mandatory = [...new Set([0, ...importantProgress.map(value => clamp(value, 0, 1)), 1])].sort((a, b) => a - b);
+  if (mandatory.length >= maxFrames) return evenlySample(mandatory, maxFrames);
+  const optional = sorted.filter(value => !mandatory.includes(value));
+  return [...mandatory, ...evenlySample(optional, maxFrames - mandatory.length)].sort((a, b) => a - b);
+}
+
+/** Converts native screenshot pixels into the fixed poster design rectangle. */
+export function projectNativePosterPoints(frame: Pick<PosterMapFrame, 'width' | 'height' | 'points'>, rect: PosterMapRect) {
+  const width = Math.max(1, frame.width), height = Math.max(1, frame.height);
+  return frame.points.map(point => ({ x: rect.x + point.x / width * rect.width, y: rect.y + point.y / height * rect.height }));
+}
+
+const mercatorY = (lat: number) => 180 / Math.PI * Math.log(Math.tan(Math.PI / 4 + clamp(lat, -85.05112878, 85.05112878) * Math.PI / 360));
+
+/** Reproject adjacent north-up SDK maps onto one continuous camera during zoom and pan. */
+export function nativePosterTransition(first: PosterMapFrame, next: PosterMapFrame, rect: PosterMapRect, part: number) {
+  if (!first.center || !next.center || !first.scale || !next.scale || part <= 0 || part >= 1) return undefined;
+  const firstScale = first.scale * rect.width / first.width;
+  const nextScale = next.scale * rect.width / next.width;
+  const centerLng = first.center.lng + normalizeLongitude(next.center.lng - first.center.lng) * part;
+  const centerY = mercatorY(first.center.lat) + (mercatorY(next.center.lat) - mercatorY(first.center.lat)) * part;
+  const scale = Math.exp(Math.log(firstScale) * (1 - part) + Math.log(nextScale) * part);
+  const transforms = [first, next].map(frame => {
+    const ratio = scale / (frame.scale! * rect.width / frame.width);
+    const width = rect.width * ratio, height = rect.height * ratio;
+    const x = rect.x + (rect.width - width) / 2 + normalizeLongitude(frame.center!.lng - centerLng) * scale;
+    const y = rect.y + (rect.height - height) / 2 - (mercatorY(frame.center!.lat) - centerY) * scale;
+    return { frame, x, y, width, height };
+  });
+  const covers = (item: typeof transforms[number]) => item.x <= rect.x + 1 && item.y <= rect.y + 1
+    && item.x + item.width >= rect.x + rect.width - 1 && item.y + item.height >= rect.y + rect.height - 1;
+  // At least one sufficiently wide image must cover the viewport. Large
+  // pans can briefly uncover a tile; use the complete SDK frame then.
+  return transforms.some(covers) ? { layers: transforms, covering: transforms.find(covers)! } : undefined;
+}
+
+function drawNativeCamera(context: CanvasRenderingContext2D, frame: PosterMapFrame, rect: PosterMapRect, logoHeight: number,
+  blend?: SharePosterRenderOptions['nativeFrameBlend']) {
+  const { x, y, width, height } = rect, mix = blend ? clamp(blend.mix, 0, 1) : 0;
+  const firstProjected = projectNativePosterPoints(frame, rect);
+  if (!blend || mix <= 0) { context.drawImage(frame.image, x, y, width, height); return firstProjected; }
+  const secondProjected = projectNativePosterPoints(blend.next, rect);
+  if (mix >= 1) { context.drawImage(blend.next.image, x, y, width, height); return secondProjected; }
+  const transition = nativePosterTransition(frame, blend.next, rect, mix);
+  if (!transition) {
+    context.drawImage(frame.image, x, y, width, height);
+    context.globalAlpha = mix; context.drawImage(blend.next.image, x, y, width, height); context.globalAlpha = 1;
+    return firstProjected.map((point, index) => ({
+      x: point.x + ((secondProjected[index]?.x ?? point.x) - point.x) * mix,
+      y: point.y + ((secondProjected[index]?.y ?? point.y) - point.y) * mix,
+    }));
+  }
+  // Use the covering image at full opacity, then blend the other at the
+  // same scale and center. Protect original SDK branding in the bottom band.
+  const drawLayer = (layer: typeof transition.layers[number], alpha: number) => {
+    const source = layer.frame;
+    const sourceLogo = Math.ceil(logoHeight / height * source.height);
+    const usable = Math.max(1, source.height - sourceLogo);
+    context.globalAlpha = alpha;
+    context.drawImage(source.image, 0, 0, source.width, usable, layer.x, layer.y, layer.width, layer.height * usable / source.height);
+    context.globalAlpha = 1;
+  };
+  const primary = transition.covering;
+  const secondary = transition.layers.find(item => item !== primary)!;
+  // Draw the complete frame first so even the narrow region behind a moved
+  // logo has a valid base, then apply the registered imagery above it.
+  const original = mix < 0.5 ? frame : blend.next;
+  context.drawImage(original.image, x, y, width, height);
+  context.save(); context.beginPath(); context.rect(x, y, width, height - logoHeight); context.clip();
+  drawLayer(primary, 1);
+  drawLayer(secondary, primary.frame === frame ? mix : 1 - mix);
+  context.restore();
+  if (logoHeight > 0) {
+    const band = Math.max(1, Math.ceil(logoHeight * original.height / height));
+    context.drawImage(original.image, 0, original.height - band, original.width, band,
+      x, y + height - logoHeight, width, logoHeight);
+  }
+  return primary.frame.points.map(point => ({
+    x: primary.x + point.x / primary.frame.width * primary.width,
+    y: primary.y + point.y / primary.frame.height * primary.height,
+  }));
+}
+
+function nativeCaptureRequest(model: SharePosterModel, rect: PosterMapRect, progress: number | undefined,
+  maxPixelWidth?: number, camera?: PosterCamera): PosterMapFrameRequest {
+  const outputScale = model.spec.width * model.spec.pixelRatio / DEFAULT_WIDTH;
+  const desiredPixelWidth = Math.max(1, Math.round(rect.width * outputScale));
+  const nativeWidthLimit = Math.min(1400, 1200 * rect.width / rect.height, Math.sqrt(1_800_000 * rect.width / rect.height));
+  const pixelWidth = Math.max(1, Math.round(Math.min(desiredPixelWidth, maxPixelWidth ?? nativeWidthLimit, nativeWidthLimit)));
+  const pixelHeight = Math.max(1, Math.round(pixelWidth * rect.height / rect.width));
+  return {
+    camera: camera ?? sharePosterCamera(model, rect, progress),
+    width: rect.width,
+    height: rect.height,
+    pixelWidth,
+    pixelHeight,
+    cityNames: model.spec.includeCityNames,
+    points: model.points.map(point => ({ lat: point.lat, lng: point.lng })),
+  };
+}
+
+function drawNativeRoute(context: CanvasRenderingContext2D, model: SharePosterModel, rect: PosterMapRect,
+  progress: number | undefined, frame: PosterMapFrame, bubbleImage: PosterImage, routePositionOverride?: number,
+  blend?: SharePosterRenderOptions['nativeFrameBlend']) {
+  const { x, y, width, height } = rect, colors = palette(model.spec.template), points = model.points;
+  const mix = blend ? clamp(blend.mix, 0, 1) : 0;
+  const logoRatio = Math.max(frame.logo.height / Math.max(1, frame.height),
+    blend ? blend.next.logo.height / Math.max(1, blend.next.height) : 0);
+  const logoHeight = clamp(logoRatio * height, 0, height * 0.25);
+  const protectedTop = y + height - logoHeight;
+  context.save(); context.beginPath(); context.rect(x, y, width, height); context.clip();
+  const projected = drawNativeCamera(context, frame, rect, logoHeight, blend);
+  if (!points.length) { context.restore(); return; }
+  const amount = clamp(progress ?? 1, 0, 1), routePosition = routePositionOverride ?? posterRoutePosition(points, amount);
+  const routeIndex = Math.min(points.length - 1, Math.floor(routePosition)), routePart = routePosition - routeIndex;
+  const visiblePoints = points.slice(0, routeIndex + 1);
+  const visibleProjected = projected.slice(0, routeIndex + 1);
+  if (routePart > 0 && routeIndex + 1 < points.length && projected[routeIndex] && projected[routeIndex + 1]) {
+    const eased = routePart * routePart * (3 - 2 * routePart), from = projected[routeIndex], to = projected[routeIndex + 1];
+    visiblePoints.push(points[routeIndex + 1]);
+    visibleProjected.push({ x: from.x + (to.x - from.x) * eased, y: from.y + (to.y - from.y) * eased });
+  }
+  const overlayProjected = visibleProjected;
+  context.save(); context.beginPath(); context.rect(x, y, width, Math.max(0, protectedTop - y)); context.clip();
+  const showHeat = model.spec.mapLayerMode === 'heat' || model.spec.mapLayerMode === 'both';
+  const showRouteMode = model.spec.mapLayerMode === 'route' || model.spec.mapLayerMode === 'both';
+  if (showHeat) drawPosterHeat(context, overlayProjected.slice(0, routeIndex + 1).filter((_, index) => Boolean(visiblePoints[index].photoId)),
+    x, y, width, Math.max(1, protectedTop - y), showRouteMode ? 0.62 : 0.9);
+  if (showRouteMode && model.spec.showTrailLine) drawPosterLines(context, visiblePoints, overlayProjected, colors.line);
+  overlayProjected.forEach((point, index) => {
+    const last = index === overlayProjected.length - 1;
+    if (!last && !visiblePoints[index].photoId) return;
+    if (showHeat && !last && (!showRouteMode || (index && !visiblePoints[index].startsSegment))) return;
+    context.fillStyle = last ? colors.accent : colors.line; context.beginPath(); context.arc(point.x, point.y, last ? 10 : 6, 0, Math.PI * 2); context.fill();
+  });
+  if (showRouteMode && model.spec.showTrailLine) drawTransferEmojis(context, visiblePoints, overlayProjected, rect, protectedTop);
+  drawPosterPhotoBubble(context, model, overlayProjected.at(-1), bubbleImage, rect, protectedTop);
+  context.restore();
+  context.restore();
+  // Approval metadata sits in the reserved gap below the map, never over SDK pixels.
+  const approval = blend && mix >= 0.5 ? blend.next.approval : frame.approval;
+  if (approval) {
+    context.fillStyle = colors.quiet; context.font = '500 12px system-ui, sans-serif'; context.textAlign = 'right';
+    context.fillText(ellipsize(context, approval, width), x + width, y + height + 14); context.textAlign = 'left';
+  }
+}
+
+function drawRoute(context: CanvasRenderingContext2D, model: SharePosterModel, x: number, y: number, width: number, height: number,
+  progress: number | undefined, geography: Geography | null, water: WaterGeography | null, cities: readonly PosterCity[], bubbleImage: PosterImage,
+  cameraOverride?: PosterCamera, routePositionOverride?: number) {
+  const colors = palette(model.spec.template), points = model.spec.includeRoute ? model.points : [];
+  const camera = cameraOverride ?? sharePosterCamera(model, { width, height }, progress);
+  const ocean = model.spec.template === 'night' ? '#122a31' : model.spec.template === 'journal' ? '#c9d8d2' : '#d8e7e4';
+  const land = model.spec.template === 'night' ? '#263a35' : model.spec.template === 'journal' ? '#e8d9b9' : '#e8e4d5';
+  const border = model.spec.template === 'night' ? '#708c82' : '#8e9a89';
+  const waterLine = model.spec.template === 'night' ? '#4e94aa' : '#73a6ac';
+  context.save(); roundedRect(context, x, y, width, height, 28); context.clip(); context.fillStyle = ocean; context.fillRect(x, y, width, height);
+  drawGeography(context, model, geography, camera, x, y, width, height, land, border);
+  drawGraticule(context, camera, x, y, width, height, colors.quiet);
+  drawWater(context, water, camera, x, y, width, height, ocean, waterLine);
+  context.globalAlpha = 1;
+  if (!points.length) {
+    context.fillStyle = colors.quiet; context.font = '500 26px system-ui, sans-serif'; context.textAlign = 'center';
+    context.fillText(model.spec.includeRoute ? '这些照片还没有位置记录' : '路线已隐藏', x + width / 2, y + height / 2);
+    context.restore(); return;
+  }
+  const amount = clamp(progress ?? 1, 0, 1), routePosition = routePositionOverride ?? posterRoutePosition(points, amount);
+  const routeIndex = Math.min(points.length - 1, Math.floor(routePosition)), routePart = routePosition - routeIndex;
+  const visiblePoints = points.slice(0, routeIndex + 1);
+  if (routePart > 0 && routeIndex + 1 < points.length) {
+    const eased = routePart * routePart * (3 - 2 * routePart), from = points[routeIndex], to = points[routeIndex + 1];
+    visiblePoints.push({ ...to, lat: from.lat + (to.lat - from.lat) * eased, lng: from.lng + (to.lng - from.lng) * eased });
+  }
+  const visibleProjected = visiblePoints.map(point => projectPosterPoint(camera, point, width, height, false)).map(point => ({ x: point.x + x, y: point.y + y }));
+  const visitedProjected = visibleProjected.slice(0, routeIndex + 1).filter((_, index) => Boolean(visiblePoints[index].photoId));
+  const visible = visibleProjected.length;
+  const showHeat = model.spec.mapLayerMode === 'heat' || model.spec.mapLayerMode === 'both';
+  const showRouteMode = model.spec.mapLayerMode === 'route' || model.spec.mapLayerMode === 'both';
+  if (showHeat) {
+    drawPosterHeat(context, visitedProjected, x, y, width, height, showRouteMode ? 0.62 : 0.9);
+  }
+  if (showRouteMode && model.spec.showTrailLine) drawPosterLines(context, visiblePoints, visibleProjected, colors.line);
+  visibleProjected.forEach((point, index) => {
+    if (index !== visible - 1 && !visiblePoints[index].photoId) return;
+    const showMarker = !showHeat || index === visible - 1 || (showRouteMode && (!index || visiblePoints[index].startsSegment));
+    if (!showMarker) return;
+    context.fillStyle = index === visible - 1 ? colors.accent : colors.line;
+    context.beginPath(); context.arc(point.x, point.y, index === visible - 1 ? 10 : 6, 0, Math.PI * 2); context.fill();
+  });
+  if (showRouteMode && model.spec.showTrailLine) drawTransferEmojis(context, visiblePoints, visibleProjected, { x, y, width, height }, y + height - 38);
+  drawPosterPhotoBubble(context, model, visibleProjected.at(-1), bubbleImage, { x, y, width, height }, y + height - 54);
+  if (model.spec.includeCityNames) drawCityLabels(context, cities, camera, x, y, width, height, colors.ink, colors.panel);
+  context.fillStyle = colors.quiet; context.font = '500 22px system-ui, sans-serif'; context.textAlign = 'right';
+  const footerNote = model.spec.mapLayerMode === 'heat' ? '拍摄地点热力'
+    : model.spec.mapLayerMode === 'both' ? '拍摄足迹与热力' : model.spec.showTrailLine ? '拍摄足迹 · 按时间排列' : '拍摄地点';
+  context.fillText(footerNote, x + width - 28, y + height - 24); context.textAlign = 'left';
+  context.font = '500 16px system-ui, sans-serif'; context.globalAlpha = 0.78;
+  context.fillText('Natural Earth · 拍摄地点', x + 24, y + height - 24);
+  context.restore();
+}
+
+function fitFont(context: CanvasRenderingContext2D, text: string, width: number, start: number, min: number) {
+  let size = start;
+  while (size > min) { context.font = `700 ${size}px ui-serif, "Songti SC", serif`; if (context.measureText(text).width <= width) break; size -= 2; }
+  return size;
+}
+
+function ellipsize(context: CanvasRenderingContext2D, text: string, width: number) {
+  if (context.measureText(text).width <= width) return text;
+  let end = text.length;
+  while (end > 1 && context.measureText(`${text.slice(0, end)}…`).width > width) end--;
+  return `${text.slice(0, end)}…`;
+}
+
+function drawSummaryPanel(context: CanvasRenderingContext2D, model: SharePosterModel, x: number, y: number, width: number, height: number) {
+  const colors = palette(model.spec.template);
+  roundedRect(context, x, y, width, height, 28); context.fillStyle = colors.panel; context.fill();
+  const stats = [{ value: String(model.photoCount), label: '张照片' }, { value: String(model.monthCount), label: '个拍摄月' }];
+  if (model.cityCounts.length) stats.push({ value: String(model.cityCounts.length), label: '座城市' });
+  const cell = width / stats.length;
+  stats.forEach((stat, index) => {
+    context.fillStyle = colors.ink; context.font = '700 54px ui-serif, "Songti SC", serif'; context.textAlign = 'center'; context.fillText(stat.value, x + cell * (index + 0.5), y + height * 0.48);
+    context.fillStyle = colors.quiet; context.font = '500 18px system-ui, sans-serif'; context.fillText(stat.label, x + cell * (index + 0.5), y + height * 0.66);
+  });
+  context.textAlign = 'left';
+}
+
+function drawRecapBand(context: CanvasRenderingContext2D, model: SharePosterModel, x: number, y: number, width: number, height: number) {
+  const colors = palette(model.spec.template);
+  roundedRect(context, x, y, width, height, 24); context.fillStyle = colors.panel; context.fill();
+  const stats = [{ value: String(model.photoCount), label: '张照片' }, { value: String(model.monthCount), label: '个拍摄月' }];
+  if (model.cityCounts.length) stats.push({ value: String(model.cityCounts.length), label: '座城市' });
+  const statsWidth = model.spec.type === 'year' ? width * 0.53 : width;
+  const cell = statsWidth / stats.length;
+  stats.forEach((stat, index) => {
+    const center = x + cell * (index + 0.5);
+    context.fillStyle = colors.ink; context.font = '700 54px ui-serif, "Songti SC", serif'; context.textAlign = 'center'; context.fillText(stat.value, center, y + 72);
+    context.fillStyle = colors.quiet; context.font = '600 25px system-ui, sans-serif'; context.fillText(stat.label, center, y + 108);
+  });
+  if (model.spec.type === 'year') {
+    const chartX = x + width * 0.57, chartWidth = width * 0.38, chartTop = y + 31, chartHeight = 82;
+    const maximum = Math.max(1, ...model.monthCounts), barWidth = chartWidth / 12;
+    model.monthCounts.forEach((count, index) => {
+      const barHeight = count / maximum * chartHeight;
+      context.fillStyle = count ? colors.accent : colors.quiet; context.globalAlpha = count ? 0.9 : 0.18;
+      context.fillRect(chartX + index * barWidth + 3, chartTop + chartHeight - barHeight, Math.max(3, barWidth - 7), Math.max(2, barHeight));
+    });
+    context.globalAlpha = 1; context.fillStyle = colors.quiet; context.font = '500 20px system-ui, sans-serif'; context.textAlign = 'left';
+    context.fillText('1月', chartX, chartTop + chartHeight + 27); context.textAlign = 'right'; context.fillText('12月', chartX + chartWidth, chartTop + chartHeight + 27);
+  }
+  const cities = model.cityCounts.slice(0, 3).map(city => `${city.label} ${city.count}`).join('  ·  ');
+  context.fillStyle = colors.quiet; context.font = '500 23px system-ui, sans-serif'; context.textAlign = 'left';
+  context.fillText(ellipsize(context, cities || `${model.yearLabel} · ${model.dateLabel}`, width - 48), x + 24, y + height - 23);
+}
+
+export async function renderSharePoster(canvas: HTMLCanvasElement, model: SharePosterModel, options: SharePosterRenderOptions = {}) {
+  aborted(options.signal);
+  const { width: outputWidth, height: outputHeight, pixelRatio } = model.spec;
+  const width = DEFAULT_WIDTH, height = DEFAULT_HEIGHT;
+  const backingWidth = Math.round(outputWidth * pixelRatio), backingHeight = Math.round(outputHeight * pixelRatio);
+  if (canvas.width !== backingWidth) canvas.width = backingWidth;
+  if (canvas.height !== backingHeight) canvas.height = backingHeight;
+  const context = canvas.getContext('2d', { alpha: false });
+  if (!context) throw new Error('Canvas 2D is unavailable');
+  context.setTransform(pixelRatio * outputWidth / width, 0, 0, pixelRatio * outputHeight / height, 0, 0);
+  const colors = palette(model.spec.template), margin = width * 0.075;
+  context.fillStyle = colors.bg; context.fillRect(0, 0, width, height);
+  if (model.spec.template === 'journal') { context.globalAlpha = 0.035; context.fillStyle = '#4b3426'; for (let yy = 0; yy < height; yy += 7) context.fillRect(0, yy, width, 1); context.globalAlpha = 1; }
+  context.fillStyle = colors.accent; context.font = '700 24px system-ui, sans-serif'; context.letterSpacing = '3px';
+  context.fillText((model.spec.tag || model.spec.type).toUpperCase(), margin, margin);
+  context.letterSpacing = '0px'; context.fillStyle = colors.ink;
+  fitFont(context, model.spec.title, width - margin * 2, 72, 38); context.fillText(ellipsize(context, model.spec.title, width - margin * 2), margin, margin + 86);
+  context.fillStyle = colors.quiet; context.font = '500 28px system-ui, sans-serif';
+  context.fillText(ellipsize(context, model.spec.subtitle || model.dateLabel, width - margin * 2), margin, margin + 132);
+  const contentTop = margin + 175, contentBottom = height - margin - 128;
+  const mapRect = posterMapLayout(model);
+  const timelineRoutePosition = options.timelineFrame ? geometryPositionForTimeline(model, options.timelineFrame.routePosition) : undefined;
+  const usesNativeMap = Boolean(mapRect && model.points.length && (options.nativeFrame || options.captureMap));
+  let ownedFrame: PosterMapFrame | undefined;
+  const capturedFrame = mapRect && model.points.length
+    ? options.nativeFrame ?? (options.captureMap ? (ownedFrame = await options.captureMap.capture(
+      nativeCaptureRequest(model, mapRect, options.progress, undefined, options.timelineFrame?.camera), options.signal)) : undefined)
+    : undefined;
+  try {
+    const [images, follow, geography, water, cities] = await abortable(Promise.all([
+      model.spec.photoDisplay === 'follow' && options.progress !== undefined && model.trailPhotos.length
+        ? Promise.resolve([] as PosterImage[]) : loadPosterImages(model, options.signal, options.preview === true),
+      model.spec.includePhotos && (model.spec.showPhotoBubble || (model.spec.photoDisplay === 'follow' && options.progress !== undefined))
+        ? loadFollowImages(model, options.progress, options.preview === true, options.signal, timelineRoutePosition)
+        : Promise.resolve({ active: null as PosterImage, activeSlot: 0, strip: [] as PosterImage[] }),
+      usesNativeMap ? Promise.resolve(null) : posterGeography(model, options),
+      usesNativeMap ? Promise.resolve(null) : posterWaterGeography(model, options),
+      usesNativeMap ? Promise.resolve([] as readonly PosterCity[]) : posterCities(model),
+    ]), options.signal); aborted(options.signal);
+    const stripImages = model.spec.photoDisplay === 'follow' && options.progress !== undefined && model.trailPhotos.length ? follow.strip : images;
+    const hasPhotos = model.spec.includePhotos && stripImages.some(Boolean);
+    const isRecap = model.spec.type === 'city' || model.spec.type === 'year', recapHeight = isRecap ? 150 : 0;
+    let cursor = contentTop;
+    if (mapRect) {
+      if (capturedFrame) drawNativeRoute(context, model, mapRect, options.progress, capturedFrame, follow.active,
+        timelineRoutePosition, options.nativeFrameBlend);
+      else drawRoute(context, model, mapRect.x, mapRect.y, mapRect.width, mapRect.height, options.progress, geography, water, cities,
+        follow.active, options.timelineFrame?.camera, timelineRoutePosition);
+      cursor = mapRect.y + mapRect.height + 20;
+    }
+    if (isRecap) { drawRecapBand(context, model, margin, cursor, width - margin * 2, recapHeight); cursor += recapHeight + 20; }
+    if (hasPhotos && cursor < contentBottom) drawPhotoArea(context, model, stripImages, margin, cursor, width - margin * 2, contentBottom - cursor,
+      model.spec.photoDisplay === 'follow' ? (follow.activeSlot + 0.1) / Math.max(1, stripImages.length) : undefined);
+    else if (!mapRect && !isRecap) drawSummaryPanel(context, model, margin, cursor, width - margin * 2, contentBottom - cursor);
+    const footerY = height - margin - 70;
+    if (mapRect && model.spec.mapLayerMode !== 'heat' && model.spec.showTrailLine && model.points.some(point => point.edgeKind === 'road')) {
+      context.fillStyle = colors.quiet; context.font = '500 16px system-ui, sans-serif';
+      context.fillText('道路数据 © OpenStreetMap contributors', margin, footerY - 26);
+    }
+    context.fillStyle = colors.ink; context.font = '700 30px system-ui, sans-serif'; context.fillText(`${model.photoCount} 张照片`, margin, footerY);
+    context.fillStyle = colors.quiet; context.font = '500 22px system-ui, sans-serif'; context.fillText(model.yearLabel, margin, footerY + 32);
+    const keywords = model.spec.keywords.length ? model.spec.keywords.map(word => `#${word}`).join('  ') : model.cityCounts.length ? model.cityCounts.slice(0, 3).map(city => city.label).join(' · ') : `${model.yearLabel} · ${model.monthCount} 个拍摄月`;
+    context.textAlign = 'right'; context.font = '500 23px system-ui, sans-serif'; context.fillText(ellipsize(context, keywords, width * 0.48), width - margin, footerY + 18); context.textAlign = 'left';
+    return canvas;
+  } finally { ownedFrame?.close(); }
+}
+
+function makeCanvas(width: number, height: number, factory?: SharePosterAnimationOptions['canvasFactory']) {
+  if (factory) return factory(width, height);
+  if (typeof document === 'undefined') throw new Error('A browser canvas is required');
+  return document.createElement('canvas');
+}
+
+function canvasBlob(canvas: HTMLCanvasElement, type: string, quality?: number) {
+  return new Promise<Blob>((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('Poster encoding failed')), type, quality));
+}
+
+export async function exportSharePoster(photos: readonly Photo[], spec: SharePosterSpec, options: SharePosterExportOptions = {}): Promise<SharePosterExport> {
+  const model = buildSharePosterModel(photos, spec), canvas = makeCanvas(model.spec.width, model.spec.height);
+  try {
+    await renderSharePoster(canvas, model, options);
+    const format = options.format ?? 'png', mimeType = format === 'jpeg' ? 'image/jpeg' : 'image/png';
+    const blob = await canvasBlob(canvas, mimeType, clamp(options.quality ?? 0.92, 0.5, 1));
+    return { blob, width: canvas.width, height: canvas.height, mimeType, extension: format === 'jpeg' ? 'jpg' : 'png' };
+  } finally { releaseSharePoster(model); }
+}
+
+function gifPalette() {
+  const bytes = new Uint8Array(256 * 3);
+  for (let index = 0; index < 256; index++) {
+    bytes[index * 3] = Math.round(((index >> 5) & 7) * 255 / 7);
+    bytes[index * 3 + 1] = Math.round(((index >> 2) & 7) * 255 / 7);
+    bytes[index * 3 + 2] = Math.round((index & 3) * 255 / 3);
+  }
+  return bytes;
+}
+
+function quantize332(data: Uint8ClampedArray) {
+  const output = new Uint8Array(data.length / 4);
+  for (let source = 0, target = 0; source < data.length; source += 4, target++) output[target] = (data[source] & 0xe0) | ((data[source + 1] & 0xe0) >> 3) | (data[source + 2] >> 6);
+  return output;
+}
+
+function lzwEncode(indices: Uint8Array) {
+  const clear = 256, end = 257, bytes = new Uint8Array(indices.length * 2 + 8);
+  let length = 0, bitBuffer = 0, bitCount = 0, codeSize = 9, nextCode = 258;
+  let dictionary = new Map<number, number>();
+  const write = (code: number) => { bitBuffer |= code << bitCount; bitCount += codeSize; while (bitCount >= 8) { bytes[length++] = bitBuffer & 255; bitBuffer >>>= 8; bitCount -= 8; } };
+  const reset = () => { dictionary = new Map(); codeSize = 9; nextCode = 258; };
+  write(clear);
+  if (indices.length) {
+    let prefix = indices[0];
+    for (let index = 1; index < indices.length; index++) {
+      const value = indices[index], key = prefix * 256 + value, found = dictionary.get(key);
+      if (found !== undefined) { prefix = found; continue; }
+      write(prefix);
+      if (nextCode < 4096) {
+        dictionary.set(key, nextCode++);
+        // The decoder learns a dictionary entry one emitted code later than
+        // the encoder. Delay the width increase by one code to stay in lockstep.
+        if (nextCode > (1 << codeSize) && codeSize < 12) codeSize++;
+      } else { write(clear); reset(); }
+      prefix = value;
+    }
+    write(prefix);
+  }
+  write(end); if (bitCount) bytes[length++] = bitBuffer & 255;
+  return bytes.subarray(0, length);
+}
+
+const word = (value: number) => [value & 255, value >> 8 & 255];
+
+function gifHeader(width: number, height: number) {
+  return new Uint8Array([71, 73, 70, 56, 57, 97, ...word(width), ...word(height), 0xf7, 0, 0, ...gifPalette(),
+    0x21, 0xff, 0x0b, ...new TextEncoder().encode('NETSCAPE2.0'), 3, 1, 0, 0, 0]);
+}
+
+function gifFrame(width: number, height: number, rgba: Uint8ClampedArray, delayCentiseconds: number) {
+  if (rgba.length !== width * height * 4) throw new Error('GIF frame dimensions do not match');
+  const encoded = lzwEncode(quantize332(rgba));
+  const header = new Uint8Array([0x21, 0xf9, 4, 4, ...word(Math.round(clamp(delayCentiseconds, 2, 1000))), 0, 0,
+    0x2c, 0, 0, 0, 0, ...word(width), ...word(height), 0, 8]);
+  const frame = new Uint8Array(header.length + encoded.length + Math.ceil(encoded.length / 255) + 1);
+  frame.set(header);
+  let cursor = header.length;
+  for (let offset = 0; offset < encoded.length; offset += 255) {
+    const size = Math.min(255, encoded.length - offset);
+    frame[cursor++] = size;
+    frame.set(encoded.subarray(offset, offset + size), cursor);
+    cursor += size;
+  }
+  return frame;
+}
+
+/** Encodes full RGBA frames as a looping, offline GIF89a animation. */
+export function encodeAnimatedGif(width: number, height: number, rgbaFrames: readonly Uint8ClampedArray[], delayCentiseconds: number) {
+  width = Math.round(clamp(width, 1, 4096)); height = Math.round(clamp(height, 1, 4096));
+  if (!rgbaFrames.length) throw new Error('At least one GIF frame is required');
+  const chunks = [gifHeader(width, height), ...rgbaFrames.map(rgba => gifFrame(width, height, rgba, delayCentiseconds)), new Uint8Array([0x3b])];
+  const output = new Uint8Array(chunks.reduce((size, chunk) => size + chunk.length, 0));
+  let cursor = 0;
+  for (const chunk of chunks) { output.set(chunk, cursor); cursor += chunk.length; }
+  return output;
+}
+
+type PosterTimeline = ReturnType<typeof buildPosterTimeline>;
+type PreparedMapFrames = { frames: PosterMapFrame[]; progresses: number[]; owned: boolean; timeline: PosterTimeline };
+
+async function prepareAnimationMapFrames(model: SharePosterModel, options: SharePosterAnimationOptions, durationSeconds: number): Promise<PreparedMapFrames> {
+  const rect = posterMapLayout(model);
+  const timeline = timelineForModel(model, rect ?? { width: DEFAULT_WIDTH, height: DEFAULT_HEIGHT }, durationSeconds);
+  if (options.nativeFrame) return { frames: [options.nativeFrame], progresses: [0], owned: false, timeline };
+  if (!options.captureMap || !rect || !model.points.length) return { frames: [], progresses: [], owned: false, timeline };
+  const important = timeline.keyframes.map(frame => frame.progress);
+  const progressValues = model.points.length <= 1 ? [0]
+    : planPosterMapKeyframes(model.spec.cameraMode, Math.min(60, timeline.durationSeconds), 36, important);
+  const candidates = progressValues.map(progress => nativeCaptureRequest(model, rect, progress,
+    model.spec.cameraMode === 'fixed' ? undefined : 760, timeline.sample(progress).camera));
+  const firstCamera = cameraKey(candidates[0].camera, candidates[0].width, candidates[0].height);
+  const requests = candidates.every(request => cameraKey(request.camera, request.width, request.height) === firstCamera) ? candidates.slice(0, 1) : candidates;
+  const frames: PosterMapFrame[] = [];
+  try {
+    for (let index = 0; index < requests.length; index++) {
+      aborted(options.signal);
+      frames.push(await options.captureMap.capture(requests[index], options.signal));
+      options.onMapProgress?.(index + 1, requests.length);
+    }
+    return { frames, progresses: requests.map(request => candidates.indexOf(request)).map(index => progressValues[index]), owned: true, timeline };
+  } catch (error) {
+    frames.forEach(frame => frame.close());
+    throw error;
+  }
+}
+
+function preparedFrameAt(frames: readonly PosterMapFrame[], progresses: readonly number[], progress: number) {
+  if (!frames.length) return { frame: undefined, blend: undefined };
+  const bounded = clamp(progress, 0, 1);
+  let index = 0;
+  while (index + 1 < progresses.length && bounded > progresses[index + 1]) index++;
+  const frame = frames[index], next = frames[index + 1], span = (progresses[index + 1] ?? 1) - (progresses[index] ?? 0);
+  return { frame, blend: next ? { next, mix: span > 0 ? (bounded - progresses[index]) / span : 0 } : undefined };
+}
+
+export async function createSharePosterAnimation(photos: readonly Photo[], spec: SharePosterSpec, options: SharePosterAnimationOptions = {}): Promise<SharePosterExport> {
+  const fps = clamp(options.framesPerSecond ?? 8, 2, 15);
+  let durationSeconds = clamp(options.durationSeconds ?? (options.frameCount ?? 18) / fps, 1, 180);
+  const maxWidth = clamp(options.maxWidth ?? 540, 320, 540);
+  const base = normalizedSpec(spec), scale = Math.min(1, maxWidth / base.width);
+  const model = buildSharePosterModel(photos, { ...spec, width: Math.round(base.width * scale), height: Math.round(base.height * scale), pixelRatio: 1 });
+  durationSeconds = recommendedPosterDuration(model, durationSeconds);
+  const frames = Math.round(clamp(options.durationSeconds === undefined ? options.frameCount ?? 18 : durationSeconds * fps, 2, 96));
+  const canvas = makeCanvas(model.spec.width, model.spec.height, options.canvasFactory);
+  const chunks: BlobPart[] = [gifHeader(model.spec.width, model.spec.height)];
+  let size = (chunks[0] as Uint8Array).byteLength + 1;
+  let prepared: PreparedMapFrames;
+  try { prepared = await prepareAnimationMapFrames(model, options, durationSeconds); }
+  catch (error) { releaseSharePoster(model); throw error; }
+  try {
+    for (let index = 0; index < frames; index++) {
+      aborted(options.signal);
+      const progress = index / (frames - 1);
+      const map = preparedFrameAt(prepared.frames, prepared.progresses, progress);
+      await renderSharePoster(canvas, model, { ...options, preview: true, progress, nativeFrame: map.frame,
+        nativeFrameBlend: map.blend, timelineFrame: prepared.timeline.sample(progress) });
+      const context = canvas.getContext('2d'); if (!context) throw new Error('Canvas 2D is unavailable');
+      const frame = gifFrame(canvas.width, canvas.height, context.getImageData(0, 0, canvas.width, canvas.height).data, durationSeconds * 100 / frames);
+      size += frame.byteLength;
+      if (size > 32 * 1024 * 1024) throw new Error('生成的文件过大，请尝试静态图片。');
+      chunks.push(frame);
+      options.onProgress?.(index + 1, frames);
+      await new Promise<void>(resolve => setTimeout(resolve, 0));
+    }
+    aborted(options.signal);
+    chunks.push(new Uint8Array([0x3b]));
+    return { blob: new Blob(chunks, { type: 'image/gif' }), width: canvas.width, height: canvas.height, mimeType: 'image/gif', extension: 'gif' };
+  } finally {
+    if (prepared.owned) prepared.frames.forEach(frame => frame.close());
+    releaseSharePoster(model);
+  }
+}
+
+export function canExportSharePosterWebM() {
+  return typeof MediaRecorder !== 'undefined' && typeof HTMLCanvasElement !== 'undefined'
+    && typeof HTMLCanvasElement.prototype.captureStream === 'function'
+    && ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'].some(type => MediaRecorder.isTypeSupported(type));
+}
+
+const VIDEO_RECORDING_FORMATS = [
+  { recorderMime: 'video/mp4', mimeType: 'video/mp4', extension: 'mp4' as const },
+  { recorderMime: 'video/mp4;codecs=avc1.4D4029', mimeType: 'video/mp4', extension: 'mp4' as const },
+  { recorderMime: 'video/mp4;codecs=avc1.640029', mimeType: 'video/mp4', extension: 'mp4' as const },
+  { recorderMime: 'video/webm;codecs=vp9', mimeType: 'video/webm', extension: 'webm' as const },
+  { recorderMime: 'video/webm;codecs=vp8', mimeType: 'video/webm', extension: 'webm' as const },
+  { recorderMime: 'video/webm', mimeType: 'video/webm', extension: 'webm' as const },
+  { recorderMime: 'video/mp4;codecs=avc1.42001E', mimeType: 'video/mp4', extension: 'mp4' as const },
+];
+
+export function canExportSharePosterVideo() {
+  return typeof MediaRecorder !== 'undefined' && typeof HTMLCanvasElement !== 'undefined'
+    && typeof HTMLCanvasElement.prototype.captureStream === 'function'
+    && VIDEO_RECORDING_FORMATS.some(format => MediaRecorder.isTypeSupported(format.recorderMime));
+}
+
+/** Records the same route-frame renderer as WebM when the WebView exposes MediaRecorder. */
+export async function createSharePosterVideo(photos: readonly Photo[], spec: SharePosterSpec, options: SharePosterAnimationOptions = {}): Promise<SharePosterExport> {
+  if (!canExportSharePosterVideo()) throw new DOMException('Video export is unavailable; use animated GIF instead', 'NotSupportedError');
+  const fps = clamp(options.framesPerSecond ?? (options.durationSeconds === undefined ? 15 : 24), 2, 30);
+  let durationSeconds = clamp(options.durationSeconds ?? (options.frameCount ?? 30) / fps, 1, 180);
+  const maxWidth = clamp(options.maxWidth ?? 1080, 320, 1440);
+  const base = normalizedSpec(spec), scale = maxWidth / base.width;
+  const model = buildSharePosterModel(photos, { ...spec, width: Math.round(base.width * scale), height: Math.round(base.height * scale), pixelRatio: 1 });
+  durationSeconds = recommendedPosterDuration(model, durationSeconds);
+  const frames = Math.round(clamp(options.durationSeconds === undefined ? options.frameCount ?? 30 : durationSeconds * fps, 2, 2880));
+  const maximumBits = Math.floor(120 * 1024 * 1024 * 8 / durationSeconds);
+  const bitsPerSecond = Math.round(clamp(Math.min(options.videoBitsPerSecond ?? 6_000_000, maximumBits), 500_000, 16_000_000));
+  const canvas = makeCanvas(model.spec.width, model.spec.height, options.canvasFactory);
+  let prepared: PreparedMapFrames;
+  try { prepared = await prepareAnimationMapFrames(model, options, durationSeconds); }
+  catch (error) { releaseSharePoster(model); throw error; }
+  // Rendering fixes the backing dimensions before captureStream is created.
+  try {
+    const map = preparedFrameAt(prepared.frames, prepared.progresses, 0);
+    await renderSharePoster(canvas, model, { ...options, progress: 0, nativeFrame: map.frame,
+      nativeFrameBlend: map.blend, timelineFrame: prepared.timeline.sample(0) }); aborted(options.signal);
+  }
+  catch (error) { if (prepared.owned) prepared.frames.forEach(frame => frame.close()); releaseSharePoster(model); throw error; }
+  const stream = canvas.captureStream(0), track = stream.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack;
+  if (!track) { stream.getTracks().forEach(item => item.stop()); if (prepared.owned) prepared.frames.forEach(frame => frame.close()); releaseSharePoster(model); throw new Error('Canvas video track is unavailable'); }
+  let recorder: MediaRecorder | undefined;
+  let format: (typeof VIDEO_RECORDING_FORMATS)[number] | undefined;
+  let complete: Promise<Blob> | undefined;
+  let recordingError: Error | null = null;
+  let recordingSetupError: unknown;
+  for (const candidate of VIDEO_RECORDING_FORMATS) {
+    if (!MediaRecorder.isTypeSupported(candidate.recorderMime)) continue;
+    let candidateRecorder: MediaRecorder | undefined;
+    try {
+      const created = new MediaRecorder(stream, { mimeType: candidate.recorderMime, videoBitsPerSecond: bitsPerSecond });
+      candidateRecorder = created;
+      const candidateChunks: Blob[] = [];
+      const candidateComplete = new Promise<Blob>(resolve => {
+        created.ondataavailable = event => { if (event.data.size) candidateChunks.push(event.data); };
+        created.onerror = () => { recordingError = new Error('Poster video recording failed'); if (created.state !== 'inactive') created.stop(); };
+        created.onstop = () => resolve(new Blob(candidateChunks, { type: candidate.mimeType }));
+      });
+      // Some WebViews report a MIME as supported but reject it only at start().
+      created.start();
+      recorder = created;
+      format = candidate;
+      complete = candidateComplete;
+      break;
+    } catch (error) {
+      if (candidateRecorder?.state !== 'inactive') candidateRecorder?.stop();
+      recordingSetupError = error;
+    }
+  }
+  if (!recorder || !format || !complete) {
+    stream.getTracks().forEach(item => item.stop()); if (prepared.owned) prepared.frames.forEach(frame => frame.close()); releaseSharePoster(model);
+    throw recordingSetupError ?? new DOMException('Video export is unavailable; use animated GIF instead', 'NotSupportedError');
+  }
+  const cancel = () => { if (recorder.state !== 'inactive') recorder.stop(); };
+  options.signal?.addEventListener('abort', cancel, { once: true });
+  try {
+    const now = () => typeof performance !== 'undefined' ? performance.now() : Date.now();
+    // When the safety frame cap applies, preserve the requested wall-clock duration
+    // by lowering the effective frame rate instead of making the journey run faster.
+    const frameDuration = durationSeconds * 1000 / frames;
+    let nextFrameAt = now() + frameDuration;
+    const waitForFrame = () => new Promise<void>(resolve => setTimeout(resolve, Math.max(0, nextFrameAt - now())));
+    track.requestFrame(); options.onProgress?.(1, frames);
+    await waitForFrame();
+    for (let index = 1; index < frames; index++) {
+      aborted(options.signal);
+      if (recordingError) throw recordingError;
+      const progress = index / (frames - 1);
+      const map = preparedFrameAt(prepared.frames, prepared.progresses, progress);
+      await renderSharePoster(canvas, model, { ...options, progress, nativeFrame: map.frame,
+        nativeFrameBlend: map.blend, timelineFrame: prepared.timeline.sample(progress) });
+      track.requestFrame(); options.onProgress?.(index + 1, frames);
+      nextFrameAt += frameDuration;
+      await waitForFrame();
+    }
+    if (recorder.state !== 'inactive') recorder.stop();
+    const blob = await complete; aborted(options.signal);
+    if (recordingError) throw recordingError;
+    if (blob.size > 128 * 1024 * 1024) throw new Error('生成的视频超过 128MB，请降低时长或画质。');
+    return { blob, width: canvas.width, height: canvas.height, mimeType: format.mimeType, extension: format.extension };
+  } finally {
+    if (recorder.state !== 'inactive') recorder.stop();
+    options.signal?.removeEventListener('abort', cancel);
+    stream.getTracks().forEach(item => item.stop());
+    if (prepared.owned) prepared.frames.forEach(frame => frame.close());
+    releaseSharePoster(model);
+  }
+}

@@ -1,0 +1,1509 @@
+package cn.shiguang.album;
+
+import android.Manifest;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.AppOpsManager;
+import android.appwidget.AppWidgetManager;
+import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.content.res.Configuration;
+import android.database.ContentObserver;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.drawable.Drawable;
+import android.location.Location;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.provider.MediaStore;
+import android.provider.Settings;
+import android.view.View;
+import android.view.WindowInsets;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.File;
+import java.lang.ref.WeakReference;
+import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import android.util.Base64;
+
+public final class MainActivity extends Activity {
+    private static final String LOCAL = "https://appassets.androidplatform.net";
+    private static final int REQUEST_PHOTOS = 41;
+    private static final int REQUEST_TRAIL_AVATAR = 42;
+    private static final int REQUEST_DEVICE_LOCATION = 43;
+    private static final int REQUEST_TRASH_PHOTO = 44;
+    private static final int REQUEST_ROAD_FILES = 45;
+    private static final int REQUEST_BIRTHDAY_CALENDAR = 46;
+    private static final String IMAGES = Build.VERSION.SDK_INT >= 33
+            ? Manifest.permission.READ_MEDIA_IMAGES : Manifest.permission.READ_EXTERNAL_STORAGE;
+    private static final String SELECTED = Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED;
+    private static final String GPS = Manifest.permission.ACCESS_MEDIA_LOCATION;
+    private static final Pattern MAP_ERROR = Pattern.compile(
+            "\\b(?:INVALID_USER_KEY|INVALID_USER_DOMAIN|INVALID_USER_IP|INVALID_USER_SCODE|"
+            + "INVALID_USER_SIGNATURE|USERKEY_PLAT_NOMATCH|SERVICE_NOT_AVAILABLE|"
+            + "DAILY_QUERY_OVER_LIMIT|ACCESS_TOO_FREQUENT|IP_QUERY_OVER_LIMIT|"
+            + "CUQPS_HAS_EXCEEDED_THE_LIMIT|QPS_HAS_EXCEEDED_THE_LIMIT|"
+            + "INSUFFICIENT_PRIVILEGES|USER_DAILY_QUERY_OVER_LIMIT|"
+            + "1000[1-9]|1001[026-9]|1002[0-9]|1004[4-8]|10049)\\b");
+    private static final String MAIN_CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+            + "img-src 'self' data: blob:; media-src blob:; connect-src 'self'; frame-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+    private static final ExecutorService AVATAR_WORKER = Executors.newSingleThreadExecutor();
+    private static final ExecutorService ADDRESS_WORKER = Executors.newSingleThreadExecutor();
+    private static final Handler UI = new Handler(Looper.getMainLooper());
+    private static final String PRIVACY_PREFERENCES = "privacy-preferences";
+    private static final String ADDRESS_CONSENT = "address-query-consent";
+    // An import may finish after Android has recreated the Activity.
+    private static WeakReference<MainActivity> avatarUi = new WeakReference<>(null);
+    private static String pendingAvatarChange;
+    private WebView browser;
+    private FrameLayout content;
+    private volatile boolean darkMode;
+    private NativeMap nativeMap;
+    private PhotoLocationCache locationCache;
+    private TrailAvatar trailAvatar;
+    private boolean avatarUiReady;
+    private boolean choosingAvatar;
+    private final Map<String, MapFailure> mapFailures = new LinkedHashMap<>();
+    private final long startedAt = SystemClock.elapsedRealtime();
+    private volatile Session session;
+    private boolean requesting;
+    private boolean backgrounded;
+    private boolean libraryChanged;
+    private boolean requestingDeviceLocation;
+    private DeviceLocation deviceLocation;
+    private PhotoTrash photoTrash;
+    private PhotoAddressLookup photoAddressLookup;
+    private volatile PhotoWeatherStore weather;
+    private AlertDialog weatherConsentDialog;
+    private OfflineRoadNetwork roadNetwork;
+    private String roadNetworkError;
+    private boolean choosingRoadFiles;
+    private Session roadImportSession;
+    private volatile boolean cacheResetting;
+    private AlertDialog cacheResetDialog;
+    private AlertDialog addressConsentDialog;
+    private PosterExportBridge posterExport;
+    private boolean activityResumed;
+    private int pendingWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID;
+    private AppOpsManager widgetAppOps;
+    private final AppOpsManager.OnOpChangedListener widgetPermissionListener = (op, packageName) -> {
+        if (getPackageName().equals(packageName)) {
+            PhotoWidgetProvider.refreshAfterPermissionChange(MainActivity.this);
+            PhotoWeatherStore current = weather;
+            if (current != null) current.permissionsChanged();
+        }
+    };
+    private static final class MapFailure {
+        final long firstAt;
+        long lastAt;
+        int count;
+
+        MapFailure(long elapsed) {
+            firstAt = elapsed;
+            lastAt = elapsed;
+            count = 1;
+        }
+    }
+    private final ContentObserver changes = new ContentObserver(new Handler(Looper.getMainLooper())) {
+        @Override public void onChange(boolean selfChange) {
+            libraryChanged = true;
+        }
+    };
+
+    private void watchImages() {
+        getContentResolver().unregisterContentObserver(changes);
+        libraryChanged = false;
+        if ((session.permissions & 3) == 2) {
+            try {
+                getContentResolver().registerContentObserver(
+                        MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true, changes);
+            } catch (SecurityException ignored) {
+                // If the system will not report changes, rebuild on the next return.
+                libraryChanged = true;
+            }
+        }
+    }
+
+    // A new capability and catalogue on every permission change. The local
+    // WebView only loads packaged content; native export uses a narrow bridge.
+    private final class Session {
+        final String path = "/phone/" + UUID.randomUUID() + "/";
+        final DeviceLibrary library = new DeviceLibrary(MainActivity.this, locationCache);
+        final int permissions = permissionState();
+    }
+
+    private boolean granted(String permission) {
+        return checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private int permissionState() {
+        int access = granted(IMAGES) ? 2 : Build.VERSION.SDK_INT >= 34 && granted(SELECTED) ? 1 : 0;
+        return access == 0 ? 0 : access | (granted(GPS) ? 4 : 0);
+    }
+
+    @Override protected void onCreate(Bundle savedState) {
+        super.onCreate(savedState);
+        rememberWidgetOpen(getIntent());
+        choosingAvatar = savedState != null && savedState.getBoolean("choosingTrailAvatar");
+        trailAvatar = new TrailAvatar(getApplicationContext());
+        locationCache = new PhotoLocationCache(getApplicationContext());
+        session = new Session();
+        weather = PhotoWeatherStore.get(getApplicationContext());
+        if (session.permissions != 6) PhotoWidgetProvider.clearPlaceOptions(this);
+        widgetAppOps = getSystemService(AppOpsManager.class);
+        if (widgetAppOps != null) {
+            for (String permission : new String[]{IMAGES, GPS, SELECTED}) {
+                String op = AppOpsManager.permissionToOp(permission);
+                if (op == null) continue;
+                try { widgetAppOps.startWatchingMode(op, getPackageName(), widgetPermissionListener); }
+                catch (RuntimeException ignored) { /* Periodic launcher updates still recheck authorization. */ }
+            }
+        }
+        deviceLocation = new DeviceLocation(this);
+        photoAddressLookup = new PhotoAddressLookup(getApplicationContext());
+        if ((session.permissions & 4) == 0) photoAddressLookup.clear();
+        weather.resume();
+        photoTrash = new PhotoTrash(this, new PhotoTrash.Callback() {
+            @Override public void removed(DeviceLibrary.TrashTarget target) {
+                Session active = session;
+                if (active != null) {
+                    try {
+                        active.library.removed(target);
+                    } catch (SecurityException staleSession) {
+                        // The system dialog may have recreated the Activity. The saved target
+                        // remains identity-bound, but the new catalogue has no delivered set.
+                        active.library.clear();
+                    }
+                }
+                libraryChanged = false;
+                nativeEvent("album-photo-trash", trashResult(target.id, "removed", null));
+                PhotoWidgetProvider.refreshAll(MainActivity.this);
+            }
+
+            @Override public void cancelled(String id) {
+                nativeEvent("album-photo-trash", trashResult(id, "cancelled", null));
+            }
+
+            @Override public void error(String id, String message) {
+                nativeEvent("album-photo-trash", trashResult(id, "error", message));
+            }
+        });
+        if (savedState != null) {
+            requestingDeviceLocation = savedState.getBoolean("requestingDeviceLocation");
+            choosingRoadFiles = savedState.getBoolean("choosingRoadFiles");
+            photoTrash.restore(savedState);
+        }
+        watchImages();
+        content = new FrameLayout(this);
+        browser = new WebView(this);
+        posterExport = new PosterExportBridge(this, new PosterExportBridge.Host() {
+            @Override public void event(String json) {
+                nativeEvent("album-export-result", json);
+            }
+
+            @Override public void share(String id, File file, String mime, String name,
+                    long generation) {
+                sharePoster(id, file, mime, name, generation);
+            }
+        });
+        content.addView(browser);
+        String defaultKey = "";
+        try {
+            String bundled = new String(asset("android-map-key.txt"), StandardCharsets.UTF_8).trim();
+            if (bundled.matches("(?i)[a-f0-9]{32}")) defaultKey = bundled;
+        } catch (IOException ignored) { }
+        nativeMap = new NativeMap(this, content, this, defaultKey);
+        if (Build.VERSION.SDK_INT >= 30) {
+            getWindow().setDecorFitsSystemWindows(false);
+            content.setOnApplyWindowInsetsListener((v, insets) -> {
+                android.graphics.Insets bars = insets.getInsets(
+                        WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+                return WindowInsets.CONSUMED;
+            });
+        }
+        setContentView(content);
+        applySystemTheme(getResources().getConfiguration());
+        WebSettings settings = browser.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(false);
+        settings.setGeolocationEnabled(false);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
+        browser.addJavascriptInterface(posterExport, PosterExportBridge.JS_NAME);
+        browser.setWebViewClient(new LocalClient());
+        if (Build.VERSION.SDK_INT >= 33) {
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::back);
+        }
+        browser.loadUrl(LOCAL + "/");
+    }
+
+    @Override public void onConfigurationChanged(Configuration configuration) {
+        super.onConfigurationChanged(configuration);
+        if (isDark(configuration) != darkMode) applySystemTheme(configuration);
+    }
+
+    private static boolean isDark(Configuration configuration) {
+        return (configuration.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    private void applySystemTheme(Configuration configuration) {
+        darkMode = isDark(configuration);
+        int background = darkMode ? 0xff131818 : 0xfff7f7f2;
+        content.setBackgroundColor(background);
+        browser.setBackgroundColor(background);
+        if (Build.VERSION.SDK_INT >= 30) {
+            android.view.WindowInsetsController bars = getWindow().getInsetsController();
+            int light = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                    | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            if (bars != null) bars.setSystemBarsAppearance(darkMode ? 0 : light, light);
+        } else {
+            getWindow().setStatusBarColor(background);
+            getWindow().setNavigationBarColor(background);
+            View decor = getWindow().getDecorView();
+            int light = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            int flags = decor.getSystemUiVisibility() & ~light;
+            decor.setSystemUiVisibility(darkMode ? flags : flags | light);
+        }
+        nativeMap.setDarkMode(darkMode);
+        pushSystemTheme();
+    }
+
+    private String systemTheme() { return darkMode ? "dark" : "light"; }
+
+    private void pushSystemTheme() {
+        nativeEvent("album-system-theme", JSONObject.quote(systemTheme()));
+    }
+
+    private void requestPhotos() {
+        if (requesting) return;
+        requesting = true;
+        requestPermissions(Build.VERSION.SDK_INT >= 34 ? new String[]{IMAGES, SELECTED, GPS}
+                : new String[]{IMAGES, GPS}, REQUEST_PHOTOS);
+    }
+
+    private void locateDevice() {
+        if (requestingDeviceLocation || deviceLocation.active()) {
+            nativeEvent("album-device-position-error", JSONObject.quote("正在获取设备位置"));
+            return;
+        }
+        if (!granted(Manifest.permission.ACCESS_COARSE_LOCATION)
+                && !granted(Manifest.permission.ACCESS_FINE_LOCATION)) {
+            requestingDeviceLocation = true;
+            requestPermissions(new String[] { Manifest.permission.ACCESS_COARSE_LOCATION,
+                    Manifest.permission.ACCESS_FINE_LOCATION }, REQUEST_DEVICE_LOCATION);
+            return;
+        }
+        startDeviceLocation();
+    }
+
+    private void startDeviceLocation() {
+        deviceLocation.start(new DeviceLocation.Callback() {
+            @Override public void success(Location location) {
+                try {
+                    JSONObject position = new JSONObject()
+                            .put("lat", location.getLatitude())
+                            .put("lng", location.getLongitude())
+                            .put("accuracy", location.hasAccuracy()
+                                    ? Math.max(0.0f, location.getAccuracy()) : 0.0f);
+                    nativeEvent("album-device-position", position.toString());
+                } catch (Exception invalid) {
+                    nativeEvent("album-device-position-error", JSONObject.quote("无法读取设备位置"));
+                }
+            }
+
+            @Override public void error(String message) {
+                nativeEvent("album-device-position-error", JSONObject.quote(message));
+            }
+        });
+    }
+
+    private static String trashResult(String id, String status, String message) {
+        try {
+            JSONObject result = new JSONObject().put("id", id).put("status", status);
+            if (message != null) result.put("message", message);
+            return result.toString();
+        } catch (Exception impossible) {
+            return "{\"id\":\"\",\"status\":\"error\"}";
+        }
+    }
+
+    private static boolean sameTarget(DeviceLibrary.TrashTarget left, DeviceLibrary.TrashTarget right) {
+        return left.id.equals(right.id) && left.volume.equals(right.volume)
+                && left.mediaVersion.equals(right.mediaVersion)
+                && left.changeToken.equals(right.changeToken);
+    }
+
+    private boolean addressRequestActive(Session expected, DeviceLibrary.TrashTarget target) {
+        if (expected != session || expected.permissions != permissionState()
+                || !((LOCAL + "/").equals(browser.getUrl()))) return false;
+        try {
+            return sameTarget(target, expected.library.trashTarget(target.id));
+        } catch (Exception stale) {
+            return false;
+        }
+    }
+
+    private void addressEvent(String id, String address, String error) {
+        try {
+            JSONObject detail = new JSONObject().put("id", id);
+            if (address != null) detail.put("address", address);
+            if (error != null) detail.put("error", error);
+            nativeEvent("album-photo-address", detail.toString());
+        } catch (Exception impossible) {
+            nativeEvent("album-photo-address", "{\"error\":\"地址查询失败\"}");
+        }
+    }
+
+    private boolean hasAddressConsent() {
+        return getSharedPreferences(PRIVACY_PREFERENCES, MODE_PRIVATE)
+                .getBoolean(ADDRESS_CONSENT, false);
+    }
+
+    private void setAddressConsent(boolean enabled) {
+        SharedPreferences preferences = getSharedPreferences(PRIVACY_PREFERENCES, MODE_PRIVATE);
+        preferences.edit().putBoolean(ADDRESS_CONSENT, enabled).apply();
+        nativeEvent("album-address-preference", "{\"enabled\":" + enabled + "}");
+    }
+
+    private void startAddressLookup(final Session expected, final DeviceLibrary.TrashTarget identity,
+            final double latitude, final double longitude) {
+        photoAddressLookup.lookup(latitude, longitude,
+                () -> addressRequestActive(expected, identity), (label, error) -> {
+                    if (!addressRequestActive(expected, identity)) {
+                        if (expected == session) {
+                            addressEvent(identity.id, null, "照片已发生变化，请重试");
+                        }
+                        return;
+                    }
+                    addressEvent(identity.id, label, error);
+                });
+    }
+
+    private void resolvePhotoAddress(final Session expected, final String id) {
+        final DeviceLibrary.TrashTarget identity;
+        try {
+            identity = expected.library.trashTarget(id);
+        } catch (Exception unavailable) {
+            addressEvent(id, null, "照片不可用，请刷新后重试");
+            return;
+        }
+        ADDRESS_WORKER.execute(() -> {
+            try {
+                JSONObject position = expected.library.addressPosition(id);
+                if (!"gps".equals(position.optString("status"))) {
+                    runOnUiThread(() -> {
+                        if (addressRequestActive(expected, identity)) {
+                            addressEvent(id, null, "这张照片没有可解析的拍摄位置");
+                        }
+                    });
+                    return;
+                }
+                double latitude = position.getDouble("lat");
+                double longitude = position.getDouble("lng");
+                runOnUiThread(() -> prepareAddressLookup(expected, identity, latitude, longitude));
+            } catch (Exception unavailable) {
+                runOnUiThread(() -> {
+                    if (expected == session) addressEvent(id, null, "无法读取照片拍摄位置");
+                });
+            }
+        });
+    }
+
+    private void prepareAddressLookup(final Session expected, final DeviceLibrary.TrashTarget identity,
+            final double latitude, final double longitude) {
+        if (!addressRequestActive(expected, identity)) {
+            if (expected == session) addressEvent(identity.id, null, "照片已发生变化，请重试");
+            return;
+        }
+        String cached = photoAddressLookup.cached(latitude, longitude);
+        if (cached != null) {
+            addressEvent(identity.id, cached, null);
+            return;
+        }
+        if (hasAddressConsent()) {
+            startAddressLookup(expected, identity, latitude, longitude);
+            return;
+        }
+        if (addressConsentDialog != null) {
+            addressEvent(identity.id, null, "请先完成地址查询确认");
+            return;
+        }
+        addressConsentDialog = new AlertDialog.Builder(this)
+                .setTitle("查询照片地址？")
+                .setMessage("将照片经纬度交给 Android 系统地址服务，查询过程可能联网，服务提供方取决于设备设置。同意后，本机后续由你主动发起的地址查询不再重复确认；可随时在设置中取消。地址标签在本机的有效期为7天。")
+                .setNegativeButton("取消", (dialog, which) ->
+                        addressEvent(identity.id, null, "已取消地址查询"))
+                .setOnCancelListener(dialog ->
+                        addressEvent(identity.id, null, "已取消地址查询"))
+                .setPositiveButton("同意并查询", (dialog, which) -> {
+                    if (!addressRequestActive(expected, identity)) {
+                        addressEvent(identity.id, null, "照片已发生变化，请重试");
+                        return;
+                    }
+                    setAddressConsent(true);
+                    startAddressLookup(expected, identity, latitude, longitude);
+                })
+                .create();
+        addressConsentDialog.setOnDismissListener(dialog -> addressConsentDialog = null);
+        addressConsentDialog.show();
+    }
+
+    private void configureAddressConsent() {
+        if (addressConsentDialog != null) return;
+        AlertDialog.Builder builder = new AlertDialog.Builder(this)
+                .setTitle("地址查询授权");
+        if (!hasAddressConsent()) {
+            addressConsentDialog = builder
+                    .setMessage("当前未授权。下次你主动查询未缓存的照片地址时，会先说明可能联网并请你确认。已有地址缓存不会被删除。")
+                    .setPositiveButton("知道了", null)
+                    .create();
+        } else {
+            addressConsentDialog = builder
+                    .setMessage("取消后不会删除照片或已有地址缓存；正在进行的地址查询会停止。下次主动查询未缓存地址时，将再次请你确认。")
+                    .setNegativeButton("保留授权", null)
+                    .setPositiveButton("取消授权", (dialog, which) -> {
+                        setAddressConsent(false);
+                        photoAddressLookup.cancelPending("地址查询授权已取消");
+                    })
+                    .create();
+        }
+        addressConsentDialog.setOnDismissListener(dialog -> addressConsentDialog = null);
+        addressConsentDialog.show();
+    }
+
+    private void contextPreference(boolean refreshBirthdays, String error) {
+        try {
+            JSONObject detail = new JSONObject().put("weatherEnabled", weather.enabled())
+                    .put("birthdayEnabled", BirthdayCalendar.enabled(this))
+                    .put("refreshBirthdays", refreshBirthdays);
+            if (error != null) detail.put("error", error);
+            nativeEvent("album-context-preference", detail.toString());
+        } catch (Exception ignored) { /* Fixed local preference values. */ }
+    }
+
+    private void toggleWeather() {
+        if (weatherConsentDialog != null) return;
+        if (weather.enabled()) {
+            weather.setEnabled(false);
+            contextPreference(false, null);
+            return;
+        }
+        weatherConsentDialog = new AlertDialog.Builder(this)
+                .setTitle("启用历史天气")
+                .setMessage("拾光会使用照片的拍摄日期和约 0.1° 精度的地理区域坐标向 Open-Meteo 查询逐小时天气。天气记录保存在本机，支持离线查看和后台补全。你可以随时关闭查询。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("同意并启用", (dialog, which) -> {
+                    weather.setEnabled(true);
+                    weather.resume();
+                    contextPreference(false, null);
+                }).create();
+        weatherConsentDialog.setOnDismissListener(dialog -> weatherConsentDialog = null);
+        weatherConsentDialog.show();
+    }
+
+    private void toggleBirthdays() {
+        if (BirthdayCalendar.enabled(this)) {
+            BirthdayCalendar.setEnabled(this, false);
+            contextPreference(true, null);
+        } else if (granted(Manifest.permission.READ_CALENDAR)) {
+            BirthdayCalendar.setEnabled(this, true);
+            contextPreference(true, null);
+        } else {
+            requestPermissions(new String[]{Manifest.permission.READ_CALENDAR}, REQUEST_BIRTHDAY_CALENDAR);
+        }
+    }
+
+    private void trashPhoto(Session expected, DeviceLibrary.TrashTarget target) {
+        if (expected != session || expected.permissions != permissionState()
+                || !((LOCAL + "/").equals(browser.getUrl()))) {
+            nativeEvent("album-photo-trash", trashResult(target.id, "error", "照片权限或相册已发生变化，请刷新后重试"));
+            return;
+        }
+        photoTrash.begin(this, target, REQUEST_TRASH_PHOTO);
+    }
+
+    private void chooseTrailAvatar(boolean gif) {
+        if (choosingAvatar) return;
+        choosingAvatar = true;
+        if (!gif && Build.VERSION.SDK_INT >= 33) {
+            Intent picker = new Intent(MediaStore.ACTION_PICK_IMAGES).setType("image/*");
+            try {
+                startActivityForResult(picker, REQUEST_TRAIL_AVATAR);
+                return;
+            } catch (ActivityNotFoundException ignored) { }
+        }
+        Intent documents = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .setType(gif ? "image/gif" : "image/*").addCategory(Intent.CATEGORY_OPENABLE);
+        try {
+            startActivityForResult(documents, REQUEST_TRAIL_AVATAR);
+        } catch (ActivityNotFoundException ignored) {
+            choosingAvatar = false;
+            nativeEvent("album-trail-avatar-error", JSONObject.quote("系统图片选择器不可用"));
+        }
+    }
+
+    private void chooseRoadFiles() {
+        if (choosingRoadFiles) return;
+        choosingRoadFiles = true;
+        roadImportSession = session;
+        Intent documents = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .setType("*/*")
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        try {
+            startActivityForResult(documents, REQUEST_ROAD_FILES);
+        } catch (ActivityNotFoundException unavailable) {
+            choosingRoadFiles = false;
+            roadImportSession = null;
+            nativeEvent("album-road-error", JSONObject.quote("系统文件选择器不可用"));
+        }
+    }
+
+    private synchronized OfflineRoadNetwork roadNetworkLocked(boolean create) {
+        if (roadNetwork != null || !create) return roadNetwork;
+        try {
+            roadNetwork = new OfflineRoadNetwork(getApplicationContext());
+            roadNetworkError = null;
+        } catch (RuntimeException | LinkageError failure) {
+            roadNetworkError = "离线路由组件不可用";
+        }
+        return roadNetwork;
+    }
+
+    private synchronized String roadNetworkMessage() {
+        return roadNetworkError == null ? "离线路由组件不可用" : roadNetworkError;
+    }
+
+    private void removeTrailAvatar() {
+        TrailAvatar store = trailAvatar;
+        AVATAR_WORKER.execute(() -> {
+            store.remove();
+            avatarChanged("album-trail-avatar-removed");
+        });
+    }
+
+    private static void avatarChanged(String event) {
+        UI.post(() -> {
+            pendingAvatarChange = event;
+            MainActivity activity = avatarUi.get();
+            if (activity != null) activity.deliverAvatarChange();
+        });
+    }
+
+    private void deliverAvatarChange() {
+        if (!avatarUiReady || session == null || pendingAvatarChange == null) return;
+        String event = pendingAvatarChange;
+        pendingAvatarChange = null;
+        nativeMap.refreshTrailAvatar();
+        nativeEvent(event, "true");
+    }
+
+    private static void avatarError(String message) {
+        UI.post(() -> {
+            MainActivity activity = avatarUi.get();
+            if (activity != null) activity.nativeEvent("album-trail-avatar-error", JSONObject.quote(message));
+        });
+    }
+
+    @Override protected void onSaveInstanceState(Bundle state) {
+        state.putBoolean("choosingTrailAvatar", choosingAvatar);
+        state.putBoolean("requestingDeviceLocation", requestingDeviceLocation);
+        state.putBoolean("choosingRoadFiles", choosingRoadFiles);
+        photoTrash.save(state);
+        super.onSaveInstanceState(state);
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request == REQUEST_TRASH_PHOTO) {
+            photoTrash.onActivityResult(result);
+            return;
+        }
+        if (request == REQUEST_ROAD_FILES) {
+            choosingRoadFiles = false;
+            Session importSession = roadImportSession;
+            roadImportSession = null;
+            if (result != RESULT_OK || data == null) return;
+            java.util.List<Uri> selected = new java.util.ArrayList<>();
+            ClipData clip = data.getClipData();
+            if (clip != null) {
+                for (int i = 0; i < clip.getItemCount() && selected.size() < 64; i++) {
+                    Uri uri = clip.getItemAt(i).getUri();
+                    if (uri != null) selected.add(uri);
+                }
+            } else if (data.getData() != null) {
+                selected.add(data.getData());
+            }
+            synchronized (this) {
+                if (importSession == null || importSession != session || cacheResetting) return;
+                OfflineRoadNetwork roads = roadNetworkLocked(true);
+                if (roads != null) roads.importFiles(selected);
+                else nativeEvent("album-road-error", JSONObject.quote(roadNetworkMessage()));
+            }
+            return;
+        }
+        if (request != REQUEST_TRAIL_AVATAR) return;
+        choosingAvatar = false;
+        if (result != RESULT_OK || data == null || data.getData() == null) return;
+        Uri picked = data.getData();
+        TrailAvatar store = trailAvatar;
+        AVATAR_WORKER.execute(() -> {
+            try {
+                store.save(picked);
+                avatarChanged("album-trail-avatar-saved");
+            } catch (TrailAvatar.GifTooLarge failure) {
+                avatarError("GIF 须在 8 MB 以内，最长边不超过 1280 像素");
+            } catch (IOException | RuntimeException failure) {
+                avatarError("无法读取这张图片，请换一张试试");
+            }
+        });
+    }
+
+    Drawable trailAvatarDrawable() throws IOException { return trailAvatar.drawable(); }
+
+    @Override public void onRequestPermissionsResult(int code, String[] names, int[] results) {
+        super.onRequestPermissionsResult(code, names, results);
+        if (code == REQUEST_BIRTHDAY_CALENDAR) {
+            boolean allowed = granted(Manifest.permission.READ_CALENDAR);
+            BirthdayCalendar.setEnabled(this, allowed);
+            contextPreference(true, allowed ? null : "未获得日历读取权限，可在系统应用权限设置中授权后重试");
+            return;
+        }
+        if (code == REQUEST_DEVICE_LOCATION) {
+            requestingDeviceLocation = false;
+            if (granted(Manifest.permission.ACCESS_COARSE_LOCATION)
+                    || granted(Manifest.permission.ACCESS_FINE_LOCATION)) startDeviceLocation();
+            else nativeEvent("album-device-position-error", JSONObject.quote("未获得设备定位权限"));
+            return;
+        }
+        if (code != REQUEST_PHOTOS) return;
+        requesting = false;
+        backgrounded = false;
+        renew();
+    }
+
+    private synchronized void renew() {
+        if (cacheResetting) {
+            Session active = session;
+            if (active != null) active.library.retire();
+            return;
+        }
+        Session old = session;
+        posterExport.setTrusted(false);
+        posterExport.setTrusted(true);
+        Session fresh = new Session();
+        session = fresh;
+        photoAddressLookup.cancel();
+        if (roadNetwork != null) roadNetwork.resetRoutes();
+        if ((old.permissions & 4) != 0 && (fresh.permissions & 4) == 0) {
+            photoAddressLookup.clear();
+        }
+        if (old.permissions != fresh.permissions || (fresh.permissions & 3) == 1) weather.permissionsChanged();
+        weather.resume();
+        old.library.retire();
+        nativeMap.close();
+        watchImages();
+        // Only the packaged main document receives this session's URL prefix.
+        browser.evaluateJavascript("window.dispatchEvent(new CustomEvent('album-access',{detail:'"
+                + fresh.path + "'}))", null);
+        if (old.permissions != fresh.permissions || (fresh.permissions & 3) == 1) {
+            PhotoWidgetProvider.refreshAfterPermissionChange(this);
+        } else {
+            PhotoWidgetProvider.refreshAll(this);
+        }
+    }
+
+    private void rememberWidgetOpen(Intent intent) {
+        if (intent == null) return;
+        int widgetId = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID);
+        if (!PhotoWidgetProvider.ownsWidget(this, widgetId)) return;
+        synchronized (this) { pendingWidgetId = widgetId; }
+        intent.removeExtra(PhotoWidgetProvider.EXTRA_PERIOD);
+        intent.removeExtra(PhotoWidgetProvider.EXTRA_WIDGET_MODE);
+        intent.removeExtra(PhotoWidgetProvider.EXTRA_ALBUM_ID);
+        intent.removeExtra(PhotoWidgetProvider.EXTRA_PLACE_NAME);
+        intent.removeExtra(PhotoWidgetProvider.EXTRA_PLACE_BOUNDS);
+        intent.removeExtra(AppWidgetManager.EXTRA_APPWIDGET_ID);
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        rememberWidgetOpen(intent);
+        synchronized (this) {
+            if (pendingWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID) nativeEvent("album-widget-available", "true");
+        }
+    }
+
+    @Override protected void onStop() {
+        activityResumed = false;
+        weather.foregroundStopped();
+        if (!requesting && !requestingDeviceLocation && !choosingAvatar && !choosingRoadFiles && !photoTrash.active()) {
+            backgrounded = true;
+        }
+        super.onStop();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        activityResumed = true;
+        avatarUi = new WeakReference<>(this);
+        deliverAvatarChange();
+        if (!requesting && session != null && (session.permissions != permissionState()
+                || (backgrounded && ((session.permissions & 3) == 1 || libraryChanged)))) renew();
+        backgrounded = false;
+        photoTrash.resume(this, REQUEST_TRASH_PHOTO);
+        nativeMap.setResumed(true);
+        PhotoWidgetProvider.refreshAll(this);
+        weather.resume();
+        contextPreference(true, null);
+    }
+
+    @Override protected void onPause() {
+        activityResumed = false;
+        boolean locating = deviceLocation.active();
+        deviceLocation.cancel();
+        if (locating) nativeEvent("album-device-position-error", JSONObject.quote("定位已暂停"));
+        nativeMap.setResumed(false);
+        super.onPause();
+    }
+
+    @Override public void onBackPressed() { back(); }
+
+    private void back() {
+        browser.evaluateJavascript("window.albumBack ? window.albumBack() : false", value -> {
+            if (!"true".equals(value)) finish();
+        });
+    }
+
+    @Override protected synchronized void onDestroy() {
+        if (widgetAppOps != null) widgetAppOps.stopWatchingMode(widgetPermissionListener);
+        Session old = session;
+        session = null;
+        if (cacheResetDialog != null) {
+            cacheResetDialog.setOnCancelListener(null);
+            cacheResetDialog.dismiss();
+            cacheResetDialog = null;
+        }
+        if (addressConsentDialog != null) {
+            addressConsentDialog.setOnCancelListener(null);
+            addressConsentDialog.setOnDismissListener(null);
+            addressConsentDialog.dismiss();
+            addressConsentDialog = null;
+        }
+        if (weatherConsentDialog != null) {
+            weatherConsentDialog.setOnDismissListener(null);
+            weatherConsentDialog.dismiss();
+            weatherConsentDialog = null;
+        }
+        if (avatarUi.get() == this) avatarUi.clear();
+        getContentResolver().unregisterContentObserver(changes);
+        if (old != null) old.library.retire();
+        deviceLocation.cancel();
+        locationCache.shutdown();
+        photoAddressLookup.close();
+        if (roadNetwork != null) {
+            roadNetwork.close();
+            roadNetwork = null;
+        }
+        nativeMap.destroy();
+        posterExport.close();
+        browser.removeJavascriptInterface(PosterExportBridge.JS_NAME);
+        browser.destroy();
+        super.onDestroy();
+    }
+
+    private final class LocalClient extends WebViewClient {
+        @Override public void onPageStarted(WebView view, String url, Bitmap favicon) {
+            posterExport.setTrusted(false);
+        }
+
+        @Override public void onPageFinished(WebView view, String url) {
+            if (LOCAL.concat("/").equals(url)) {
+                posterExport.setTrusted(true);
+                pushSystemTheme();
+            }
+        }
+
+        @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+            if (!request.isForMainFrame()) return false;
+            Session current = session;
+            if (current != null && !cacheResetting && request.hasGesture() && (LOCAL + "/").equals(view.getUrl())) {
+                String url = request.getUrl().toString();
+                if (url.equals(LOCAL + current.path + "request")) requestPhotos();
+                if (url.equals(LOCAL + current.path + "refresh")) renew();
+                if (url.equals(LOCAL + current.path + "locate-device")) locateDevice();
+                String addressPrefix = LOCAL + current.path + "resolve-photo-address/";
+                if (url.startsWith(addressPrefix)) {
+                    resolvePhotoAddress(current, url.substring(addressPrefix.length()));
+                }
+                if (url.equals(LOCAL + current.path + "clear-photo-addresses")) {
+                    photoAddressLookup.clear();
+                    nativeEvent("album-photo-address-cleared", "true");
+                }
+                if (url.equals(LOCAL + current.path + "address-settings")) {
+                    configureAddressConsent();
+                }
+                if (url.equals(LOCAL + current.path + "weather-toggle")) toggleWeather();
+                if (url.equals(LOCAL + current.path + "birthday-toggle")) toggleBirthdays();
+                if (url.equals(LOCAL + current.path + "weather-source")) {
+                    try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://open-meteo.com/en/license"))); }
+                    catch (ActivityNotFoundException unavailable) { contextPreference(false, "无法打开天气数据许可页面"); }
+                }
+                if (url.equals(LOCAL + current.path + "weather-clear")) {
+                    weather.setEnabled(false);
+                    weather.clear();
+                    contextPreference(false, null);
+                    nativeEvent("album-weather-cleared", "true");
+                }
+                if (url.equals(LOCAL + current.path + "clear-location-cache")) {
+                    confirmLocationCacheReset(current, false);
+                }
+                if (url.equals(LOCAL + current.path + "rebuild-location-cache")) {
+                    confirmLocationCacheReset(current, true);
+                }
+                String trashPrefix = LOCAL + current.path + "trash-photo/";
+                if (url.startsWith(trashPrefix)) {
+                    String id = url.substring(trashPrefix.length());
+                    try {
+                        trashPhoto(current, current.library.trashTarget(id));
+                    } catch (Exception failure) {
+                        nativeEvent("album-photo-trash", trashResult(id, "error", "照片不可删除，请刷新后重试"));
+                    }
+                }
+                if (url.equals(LOCAL + current.path + "map-settings")) nativeMap.configure();
+                if (url.equals(LOCAL + current.path + "road-import")) chooseRoadFiles();
+                String roadDeletePrefix = LOCAL + current.path + "road-delete/";
+                if (url.startsWith(roadDeletePrefix)) {
+                    synchronized (MainActivity.this) {
+                        if (current == session && !cacheResetting) {
+                            OfflineRoadNetwork roads = roadNetworkLocked(true);
+                            try { if (roads != null) roads.delete(url.substring(roadDeletePrefix.length())); }
+                            catch (IllegalArgumentException ignored) { }
+                        }
+                    }
+                }
+                if (url.equals(LOCAL + current.path + "road-clear-cache")) {
+                    synchronized (MainActivity.this) {
+                        if (current == session && !cacheResetting) {
+                            OfflineRoadNetwork roads = roadNetworkLocked(true);
+                            if (roads != null) roads.clearCache();
+                        }
+                    }
+                }
+                if (url.equals(LOCAL + current.path + "pick-trail-avatar")) chooseTrailAvatar(false);
+                if (url.equals(LOCAL + current.path + "pick-trail-gif")) chooseTrailAvatar(true);
+                if (url.equals(LOCAL + current.path + "remove-trail-avatar")) removeTrailAvatar();
+                if (url.equals(LOCAL + current.path + "widget-pin")) {
+                    boolean requested = PhotoWidgetProvider.requestPin(MainActivity.this);
+                    if (!requested) nativeEvent("album-widget-status", JSONObject.quote("长按手机桌面空白处，在小组件中找到拾光。"));
+                }
+                String exportPrefix = LOCAL + current.path + "authorize-export/";
+                if (url.startsWith(exportPrefix)) {
+                    JSONObject authorization = posterExport.authorize(url.substring(exportPrefix.length()));
+                    if (authorization != null) {
+                        nativeEvent("album-export-authorized", authorization.toString());
+                    }
+                }
+                if (url.equals(LOCAL + current.path + "settings")) {
+                    startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.parse("package:" + getPackageName())));
+                }
+            }
+            return true;
+        }
+
+        @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+            Uri uri = request.getUrl();
+            String url = uri.toString();
+            Session active = session;
+            if (active == null || !"GET".equals(request.getMethod())) return failure(403);
+            try {
+                if (request.isForMainFrame()) {
+                    if (!url.equals(LOCAL + "/")) return failure(403);
+                    String html = new String(asset("index.html"), StandardCharsets.UTF_8);
+                    return response("text/html", bytes(html.replace("__DEVICE_PATH__", active.path)
+                            .replace("__COLOR_SCHEME__", systemTheme())), MAIN_CSP);
+                }
+                if (url.startsWith(LOCAL + active.path)) {
+                    String route = url.substring((LOCAL + active.path).length());
+                    if (cacheResetting) return failure(403);
+                    WebResourceResponse result = media(active, route);
+                    return !cacheResetting && active == session && active.permissions == permissionState() ? result : failure(403);
+                }
+                if (url.equals(LOCAL + "/world-countries.geojson")) {
+                    return response("application/geo+json", asset("world-countries.geojson"), null);
+                }
+                if (url.equals(LOCAL + "/poster-water.geojson")) {
+                    return response("application/geo+json", asset("poster-water.geojson"), null);
+                }
+                if (url.equals(LOCAL + "/" + TrailAvatar.BABY_GIF)) {
+                    return response("image/gif", asset(TrailAvatar.BABY_GIF), null);
+                }
+                if (url.startsWith(LOCAL + "/demo-photos/")) {
+                    String path = url.substring(LOCAL.length() + 1);
+                    if (!path.matches("demo-photos/[a-z-]+\\.webp")) return failure(404);
+                    return response("image/webp", asset(path), null);
+                }
+                if (url.startsWith(LOCAL + "/assets/")) {
+                    String path = url.substring(LOCAL.length() + 1);
+                    if (!path.matches("assets/[A-Za-z0-9_.-]+\\.(js|css)")) return failure(404);
+                    return response(path.endsWith(".js") ? "text/javascript" : "text/css", asset(path), null);
+                }
+                return failure(403);
+            } catch (SecurityException e) { return failure(403); }
+            catch (Exception e) { return failure(500); }
+        }
+    }
+
+    void nativeEvent(String name, String detailJson) {
+        runOnUiThread(() -> {
+            if (session != null && (LOCAL + "/").equals(browser.getUrl())) {
+                browser.evaluateJavascript("window.dispatchEvent(new CustomEvent(" + JSONObject.quote(name)
+                        + ",{detail:" + detailJson + "}))", null);
+            }
+        });
+    }
+
+    private void sharePoster(String id, File file, String mime, String name, long generation) {
+        runOnUiThread(() -> {
+            if (session == null || isFinishing() || isDestroyed()) {
+                file.delete();
+                return;
+            }
+            if (!posterExport.isCurrentGeneration(generation)) {
+                file.delete();
+                nativeEvent("album-export-result", PosterExportBridge.result(id, "share", "error",
+                        "页面状态已变化，请重新点击分享", null));
+                return;
+            }
+            if (!activityResumed || !hasWindowFocus()) {
+                file.delete();
+                nativeEvent("album-export-result", PosterExportBridge.result(id, "share", "error",
+                        "应用已离开前台，请返回后重新点击分享", null));
+                return;
+            }
+            Uri uri = null;
+            try {
+                uri = PosterExportProvider.register(this, getPackageName() + ".exports",
+                        file, mime, name);
+                Intent send = new Intent(Intent.ACTION_SEND).setType(mime)
+                        .putExtra(Intent.EXTRA_STREAM, uri)
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                send.setClipData(ClipData.newRawUri(name, uri));
+                Intent chooser = Intent.createChooser(send, "分享拾光海报");
+                chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                startActivity(chooser);
+                nativeEvent("album-export-result", PosterExportBridge.result(id, "share", "success",
+                        "已打开系统分享面板", null));
+            } catch (IOException failure) {
+                file.delete();
+                nativeEvent("album-export-result", PosterExportBridge.result(id, "share", "error",
+                        "无法准备分享文件，请重试", null));
+            } catch (ActivityNotFoundException | SecurityException failure) {
+                file.delete();
+                if (uri != null) PosterExportProvider.discard(this, uri);
+                nativeEvent("album-export-result", PosterExportBridge.result(id, "share", "error",
+                        "系统中没有可用的分享应用", null));
+            } catch (RuntimeException failure) {
+                file.delete();
+                if (uri != null) PosterExportProvider.discard(this, uri);
+                nativeEvent("album-export-result", PosterExportBridge.result(id, "share", "error",
+                        "无法打开系统分享面板", null));
+            }
+        });
+    }
+
+    private void confirmLocationCacheReset(Session expected, boolean rebuild) {
+        if (expected != session || cacheResetting || cacheResetDialog != null || isFinishing() || isDestroyed()) return;
+        if (photoTrash.active()) {
+            cacheStatusEvent("error", "请先完成系统照片删除确认");
+            return;
+        }
+        String action = rebuild ? "清理并重建" : "清理";
+        cacheResetDialog = new AlertDialog.Builder(this)
+                .setTitle(action + "位置索引？")
+                .setMessage("只会清理拾光保存在本机的位置索引，不会删除原图、地图 Key 或足迹头像。"
+                        + (rebuild ? "完成后会重新读取相册位置。" : "需要时可稍后重新建立。"))
+                .setNegativeButton("取消", (dialog, which) -> {
+                    cacheResetDialog = null;
+                    cacheStatusEvent("cancelled", null);
+                })
+                .setPositiveButton(action, (dialog, which) -> {
+                    cacheResetDialog = null;
+                    beginLocationCacheReset(expected, rebuild);
+                })
+                .create();
+        cacheResetDialog.setOnCancelListener(dialog -> {
+            cacheResetDialog = null;
+            cacheStatusEvent("cancelled", null);
+        });
+        cacheResetDialog.show();
+    }
+
+    private synchronized void beginLocationCacheReset(Session expected, boolean rebuild) {
+        if (expected != session || cacheResetting) {
+            cacheStatusEvent("cancelled", null);
+            return;
+        }
+        synchronized (this) {
+            cacheResetting = true;
+            PhotoWidgetProvider.clearPlaceOptions(this);
+        }
+        PhotoWidgetProvider.invalidateSnapshots(this);
+        cacheStatusEvent("working", rebuild ? "正在清理并重建位置索引" : "正在清理位置索引");
+        expected.library.retire();
+        photoAddressLookup.cancel();
+        if (roadNetwork != null) roadNetwork.resetRoutes();
+        nativeMap.close();
+        locationCache.clearAsync(success -> UI.post(
+                () -> finishLocationCacheReset(expected, rebuild, success)));
+    }
+
+    private synchronized void finishLocationCacheReset(Session expected, boolean rebuild, boolean success) {
+        if (expected != session || session == null) return;
+        Session fresh = new Session();
+        session = fresh;
+        if ((expected.permissions & 4) != 0 && (fresh.permissions & 4) == 0) photoAddressLookup.clear();
+        cacheResetting = false;
+        libraryChanged = false;
+        watchImages();
+        if (success) {
+            PhotoWidgetProvider.refreshAll(this);
+            try {
+                nativeEvent("album-cache-reset", new JSONObject()
+                        .put("path", fresh.path).put("rebuild", rebuild).toString());
+            } catch (Exception encodingFailure) {
+                browser.evaluateJavascript("window.dispatchEvent(new CustomEvent('album-access',{detail:'"
+                        + fresh.path + "'}))", null);
+                cacheStatusEvent("error", "位置索引已清理，但页面状态恢复失败");
+            }
+        } else {
+            browser.evaluateJavascript("window.dispatchEvent(new CustomEvent('album-access',{detail:'"
+                    + fresh.path + "'}))", null);
+            cacheStatusEvent("error", "位置索引清理失败，已恢复相册访问");
+        }
+    }
+
+    private void cacheStatusEvent(String status, String message) {
+        try {
+            JSONObject detail = new JSONObject().put("status", status);
+            if (message != null) detail.put("message", message);
+            nativeEvent("album-cache-status", detail.toString());
+        } catch (Exception ignored) {
+            // All values are fixed local strings and cannot fail JSON encoding in practice.
+        }
+    }
+
+    void recordMapException(Throwable error) {
+        if (error == null) return;
+        String message = error.getMessage();
+        Matcher match = MAP_ERROR.matcher(message == null ? "" : message);
+        recordMapFailure("原生 SDK · " + error.getClass().getSimpleName() + (match.find() ? " · " + match.group() : ""));
+    }
+
+    Bitmap mapThumbnail(String id, String sample) throws Exception {
+        byte[] image;
+        if (id.matches("demo-[0-9]{2}") && sample.matches("(kyoto-(temple|street)|fuji-(lake|town)|tokyo-(night|street))")) {
+            image = asset("demo-photos/" + sample + ".webp");
+        } else {
+            Session active = session;
+            if (active == null || (active.permissions & 3) == 0 || active.permissions != permissionState()
+                    || !DeviceLibrary.isPhotoId(id)) return null;
+            image = active.library.image(id, false);
+            if (active != session || active.permissions != permissionState()) return null;
+        }
+        BitmapFactory.Options options = new BitmapFactory.Options();
+        options.inSampleSize = 2;
+        return BitmapFactory.decodeByteArray(image, 0, image.length, options);
+    }
+
+    private void mapCommand(Session active, String encoded) throws Exception {
+        if (encoded.length() > 32000) throw new IllegalArgumentException("Invalid map command");
+        JSONObject command = new JSONObject(new String(Base64.decode(encoded, Base64.URL_SAFE), StandardCharsets.UTF_8));
+        runOnUiThread(() -> {
+            if (cacheResetting || active != session || !((LOCAL + "/").equals(browser.getUrl()))) return;
+            long instance = command.optLong("instance");
+            long sequence = command.optLong("sequence");
+            switch (command.optString("type")) {
+                case "show":
+                    int left = Math.max(0, command.optInt("left"));
+                    int top = Math.max(0, command.optInt("top"));
+                    int width = Math.min(browser.getWidth() - left, command.optInt("width"));
+                    int height = Math.min(browser.getHeight() - top, command.optInt("height"));
+                    if (width > 0 && height > 0) nativeMap.show(left, top, width, height, instance, sequence);
+                    break;
+                case "photos": nativeMap.update(command); break;
+                case "heat": nativeMap.updateHeat(command); break;
+                case "place-search": nativeMap.searchPlace(command); break;
+                case "place-search-cancel": nativeMap.cancelPlaceSearch(instance, sequence); break;
+                case "place-target": nativeMap.showPlace(command); break;
+                case "trail": nativeMap.updateTrail(command); break;
+                case "trail-context": nativeMap.updateTrailContext(command); break;
+                case "bubble-style": nativeMap.updateBubbleStyle(command); break;
+                case "locate": nativeMap.locate(instance); break;
+                case "device-position": nativeMap.showDevicePosition(command); break;
+                case "hide": nativeMap.hide(instance, sequence); break;
+                case "close": nativeMap.close(instance, sequence); break;
+                default: break;
+            }
+        });
+    }
+
+    void recordMapFailure(String message) {
+        synchronized (mapFailures) {
+            long elapsed = SystemClock.elapsedRealtime() - startedAt;
+            MapFailure failure = mapFailures.remove(message);
+            if (failure == null) failure = new MapFailure(elapsed);
+            else {
+                failure.lastAt = elapsed;
+                failure.count++;
+            }
+            mapFailures.put(message, failure);
+            if (mapFailures.size() > 40) mapFailures.remove(mapFailures.keySet().iterator().next());
+        }
+    }
+
+    private JSONArray mapLog() {
+        JSONArray log = new JSONArray();
+        long baseTime = System.currentTimeMillis() - (SystemClock.elapsedRealtime() - startedAt);
+        android.content.pm.PackageInfo webViewPackage = WebView.getCurrentWebViewPackage();
+        String webViewVersion = webViewPackage == null ? null : webViewPackage.versionName;
+        String androidVersion = "Android API " + Build.VERSION.SDK_INT;
+        if (webViewVersion != null && webViewVersion.matches("[0-9.]{1,32}")) {
+            androidVersion += " · WebView " + webViewVersion;
+        }
+        log.put(new JSONArray().put(baseTime).put(androidVersion));
+        synchronized (mapFailures) {
+            for (Map.Entry<String, MapFailure> entry : mapFailures.entrySet()) {
+                MapFailure failure = entry.getValue();
+                String message = entry.getKey();
+                if (failure.count > 1) {
+                    message += " · 共 " + failure.count + " 次，跨 " + (failure.lastAt - failure.firstAt) + " ms";
+                }
+                log.put(new JSONArray().put(baseTime + failure.lastAt).put(message));
+            }
+        }
+        return log;
+    }
+
+    private synchronized WebResourceResponse roadMedia(Session active, String route) throws Exception {
+        if (active != session || cacheResetting || active.permissions != permissionState()) return failure(403);
+        OfflineRoadNetwork roads = roadNetworkLocked(true);
+        if (roads == null) {
+            if (route.equals("road-status")) {
+                return json(new JSONObject().put("tiles", new JSONArray())
+                        .put("cache", new JSONObject().put("count", 0).put("bytes", 0))
+                        .put("jobs", new JSONArray()).put("revision", "unavailable")
+                        .put("available", false).put("message", roadNetworkMessage()).toString());
+            }
+            long id = 0L;
+            if (route.startsWith("road-route-status/")) {
+                try { id = positiveLong(route.substring("road-route-status/".length())); }
+                catch (IllegalArgumentException invalid) { return failure(400); }
+            } else if (route.startsWith("road-route/")) {
+                try {
+                    String encoded = route.substring("road-route/".length());
+                    JSONObject payload = new JSONObject(new String(
+                            Base64.decode(encoded, Base64.URL_SAFE | Base64.NO_WRAP), StandardCharsets.UTF_8));
+                    id = positiveLong(Long.toString(payload.optLong("id")));
+                } catch (Exception invalid) { return failure(400); }
+            }
+            if (route.startsWith("road-route")) {
+                return json(new JSONObject().put("id", id).put("status", "unavailable")
+                        .put("message", roadNetworkMessage()).toString());
+            }
+            return failure(503);
+        }
+        if (route.equals("road-status")) return json(roads.status().toString());
+        if (route.startsWith("road-download/")) {
+            String tile = route.substring("road-download/".length());
+            try { roads.download(tile); }
+            catch (IllegalArgumentException invalid) { return failure(400); }
+            return json("{}");
+        }
+        if (route.startsWith("road-cancel/")) {
+            String tile = route.substring("road-cancel/".length());
+            try { roads.cancelDownload(tile); }
+            catch (IllegalArgumentException invalid) { return failure(400); }
+            return json("{}");
+        }
+        if (route.startsWith("road-delete/")) {
+            String tile = route.substring("road-delete/".length());
+            try { return json(new JSONObject().put("deleted", roads.delete(tile)).toString()); }
+            catch (IllegalArgumentException invalid) { return failure(400); }
+        }
+        if (route.equals("road-clear-cache")) {
+            roads.clearCache();
+            return json("{}");
+        }
+        if (route.startsWith("road-route-cancel/")) {
+            try { roads.cancelRoute(positiveLong(route.substring("road-route-cancel/".length()))); }
+            catch (IllegalArgumentException invalid) { return failure(400); }
+            return json("{}");
+        }
+        if (route.startsWith("road-route-status/")) {
+            try { return json(roads.routeStatus(positiveLong(
+                    route.substring("road-route-status/".length()))).toString()); }
+            catch (IllegalArgumentException invalid) { return failure(400); }
+        }
+        if (route.startsWith("road-route/")) {
+            String encoded = route.substring("road-route/".length());
+            if (encoded.isEmpty() || encoded.length() > 4096 || !encoded.matches("[A-Za-z0-9_-]+={0,2}")) {
+                return failure(400);
+            }
+            try {
+                byte[] decoded = Base64.decode(encoded, Base64.URL_SAFE | Base64.NO_WRAP);
+                return json(roads.submitRoute(new JSONObject(
+                        new String(decoded, StandardCharsets.UTF_8))).toString());
+            } catch (IllegalArgumentException | org.json.JSONException invalid) {
+                return failure(400);
+            }
+        }
+        return failure(404);
+    }
+
+    private WebResourceResponse media(Session active, String route) throws Exception {
+        if (route.startsWith("road-")) return roadMedia(active, route);
+        if (route.equals("weather-status")) return json(weather.status().toString());
+        if (route.startsWith("weather-request/")) {
+            if (!weather.enabled() || (active.permissions & 4) == 0 || active.permissions != permissionState()) return failure(403);
+            String encoded = route.substring("weather-request/".length());
+            if (encoded.length() > 16000 || !encoded.matches("[A-Za-z0-9_-]+={0,2}")) return failure(400);
+            JSONObject payload = new JSONObject(new String(Base64.decode(encoded, Base64.URL_SAFE | Base64.NO_WRAP), StandardCharsets.UTF_8));
+            JSONArray items = payload.getJSONArray("items");
+            if (items.length() > 32) return failure(400);
+            java.util.List<PhotoWeatherStore.Request> requests = active.library.weatherRequests(items);
+            if (active != session || active.permissions != permissionState() || !weather.enabled()) return failure(403);
+            return json(weather.request(requests, payload.optBoolean("urgent")).toString());
+        }
+        if (route.startsWith("birthday-year/")) {
+            if (!BirthdayCalendar.enabled(this) || active.permissions == 0 || active.permissions != permissionState()) return failure(403);
+            String year = route.substring("birthday-year/".length());
+            if (!year.matches("[0-9]{4}")) return failure(400);
+            return json(BirthdayCalendar.year(this, Integer.parseInt(year)).toString());
+        }
+        if (route.equals("widget-open")) {
+            synchronized (this) {
+                if (active != session || cacheResetting || active.permissions != permissionState() || active.permissions == 0) return failure(403);
+                if (pendingWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) return json("null");
+                JSONObject request = PhotoWidgetProvider.loadConfigPayload(this, pendingWidgetId);
+                pendingWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID;
+                return json(request == null ? "null" : request.toString());
+            }
+        }
+        if (route.equals("widget-refresh")) {
+            PhotoWidgetProvider.refreshAll(this);
+            return json("{}");
+        }
+        if (route.startsWith("widget-places/")) {
+            String encoded = route.substring("widget-places/".length());
+            if (encoded.length() > 32000) return failure(400);
+            JSONArray places = new JSONArray(new String(Base64.decode(encoded, Base64.URL_SAFE), StandardCharsets.UTF_8));
+            boolean changed;
+            synchronized (this) {
+                if (active != session || cacheResetting || active.permissions != 6 || permissionState() != 6) return failure(403);
+                changed = PhotoWidgetProvider.savePlaceOptions(this, places);
+            }
+            if (changed) PhotoWidgetProvider.refreshAll(this);
+            return json("{}");
+        }
+        if (route.equals("trail-avatar-status")) {
+            runOnUiThread(() -> {
+                if (active != session) return;
+                avatarUiReady = true;
+                deliverAvatarChange();
+            });
+            return json(trailAvatar.exists() ? "true" : "false");
+        }
+        if (route.equals("trail-avatar") || route.matches("trail-avatar\\?v=[0-9]+")) {
+            if (!trailAvatar.exists()) return failure(404);
+            byte[] image = trailAvatar.bytes();
+            return response(TrailAvatar.isGif(image) ? "image/gif" : "image/jpeg", image, null);
+        }
+        int access = permissionState();
+        if (route.startsWith("poster-map-cancel/")) {
+            if (access == 0 || active != session || active.permissions != access) return failure(403);
+            String[] cancel = route.substring("poster-map-cancel/".length()).split("/", -1);
+            if (cancel.length < 1 || cancel.length > 2) return failure(400);
+            long generation;
+            Long id;
+            try {
+                generation = positiveLong(cancel[0]);
+                id = cancel.length == 2 ? positiveLong(cancel[1]) : null;
+            } catch (IllegalArgumentException invalid) {
+                return failure(400);
+            }
+            nativeMap.cancelPosterMap(generation, id);
+            return json("{}");
+        }
+        if (route.startsWith("poster-map-image/")) {
+            if (access == 0 || active != session || active.permissions != access) return failure(403);
+            String[] image = route.substring("poster-map-image/".length()).split("/", -1);
+            if (image.length != 2) return failure(400);
+            long imageGeneration;
+            long imageId;
+            try {
+                imageGeneration = positiveLong(image[0]);
+                imageId = positiveLong(image[1]);
+            } catch (IllegalArgumentException invalid) {
+                return failure(400);
+            }
+            byte[] data = nativeMap.takePosterMapImage(imageGeneration, imageId);
+            if (data == null) return failure(404);
+            if (active != session || active.permissions != permissionState()) return failure(403);
+            return response("image/jpeg", data, null);
+        }
+        if (route.startsWith("poster-map-status/")) {
+            if (access == 0 || active != session || active.permissions != access) return failure(403);
+            String[] status = route.substring("poster-map-status/".length()).split("/", -1);
+            if (status.length != 2) return failure(400);
+            long statusGeneration;
+            long statusId;
+            try {
+                statusGeneration = positiveLong(status[0]);
+                statusId = positiveLong(status[1]);
+            } catch (IllegalArgumentException invalid) {
+                return failure(400);
+            }
+            try {
+                PosterMapCapture.Result result = nativeMap.posterMapStatus(statusGeneration, statusId);
+                if (result == null) return json("{\"pending\":true}");
+                String imagePath = active.path + "poster-map-image/" + result.generation + "/" + result.id;
+                return json(result.metadata(imagePath).toString());
+            } catch (PosterMapCapture.Failure failed) {
+                return failure(failed.status);
+            }
+        }
+        if (route.startsWith("poster-map/")) {
+            if (access == 0 || active != session || active.permissions != access) return failure(403);
+            String encoded = route.substring("poster-map/".length());
+            if (encoded.isEmpty() || encoded.length() > 64000 || !encoded.matches("[A-Za-z0-9_-]+={0,2}")) {
+                return failure(400);
+            }
+            PosterMapCapture.Request posterRequest;
+            try {
+                posterRequest = PosterMapCapture.Request.parse(new JSONObject(new String(
+                        Base64.decode(encoded, Base64.URL_SAFE), StandardCharsets.UTF_8)));
+            } catch (PosterMapCapture.Failure invalid) {
+                return failure(invalid.status);
+            } catch (Exception invalid) {
+                return failure(400);
+            }
+            nativeMap.capturePosterMap(posterRequest, () -> active == session && !cacheResetting
+                    && active.permissions == permissionState() && (LOCAL + "/").equals(browser.getUrl()));
+            return json("{\"pending\":true}");
+        }
+        if (route.startsWith("map-command/")) {
+            mapCommand(active, route.substring("map-command/".length()));
+            return json("{}");
+        }
+        if (route.equals("map-log")) return json(mapLog().toString());
+        if (route.equals("cache-status")) {
+            PhotoLocationCache.Status status = locationCache.status();
+            return json(new JSONObject()
+                    .put("locations", status.locations)
+                    .put("located", status.located)
+                    .put("addresses", photoAddressLookup.count())
+                    .put("bytes", status.bytes).toString());
+        }
+        if (route.equals("map-preference/online") || route.equals("map-preference/offline")) {
+            boolean enabled = route.endsWith("/online");
+            runOnUiThread(() -> { if (active == session) nativeMap.preferOnline(enabled); });
+            return json("{}");
+        }
+        if (route.equals("access")) return json("{\"allowed\":" + (access != 0)
+                + ",\"partial\":" + ((access & 3) == 1) + ",\"location\":" + ((access & 4) != 0)
+                + ",\"mapConfigured\":" + nativeMap.hasKey() + ",\"mapEnabled\":" + nativeMap.onlinePreferred()
+                + ",\"addressConsent\":" + hasAddressConsent() + ",\"weatherEnabled\":" + weather.enabled()
+                + ",\"birthdayEnabled\":" + BirthdayCalendar.enabled(this) + "}");
+        if (access == 0 || active.permissions != access) return failure(403);
+        if (route.equals("albums")) return json(active.library.albums().toString());
+        String[] parts = route.split("/", -1);
+        if (parts.length == 2 && ("thumb".equals(parts[0]) || "preview".equals(parts[0]))) {
+            return response("image/jpeg", active.library.image(parts[1], "preview".equals(parts[0])), null);
+        }
+        if (parts.length == 3 && "preview".equals(parts[0]) && parts[2].matches("[0-9]{3,4}")) {
+            return response("image/jpeg", active.library.image(parts[1], true, Integer.parseInt(parts[2])), null);
+        }
+        if (parts.length == 2 && "index".equals(parts[0])) {
+            return json(active.library.index(parts[1]).toString());
+        }
+        if (parts.length == 4 && "locations".equals(parts[0])) {
+            return json(active.library.locations(parts[1], Integer.parseInt(parts[2]),
+                    Integer.parseInt(parts[3])).toString());
+        }
+        if (parts.length == 2 && "photo-address".equals(parts[0])) {
+            JSONObject position = active.library.addressPosition(parts[1]);
+            String address = "gps".equals(position.optString("status"))
+                    ? photoAddressLookup.cached(position.getDouble("lat"), position.getDouble("lng")) : null;
+            return json(new JSONObject().put("address", address == null ? JSONObject.NULL : address)
+                    .put("enabled", PhotoAddressLookup.available()).toString());
+        }
+        return failure(404);
+    }
+
+    private byte[] asset(String path) throws IOException {
+        try (InputStream input = getAssets().open(path);
+             ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[16384];
+            int size;
+            while ((size = input.read(buffer)) != -1) output.write(buffer, 0, size);
+            return output.toByteArray();
+        }
+    }
+
+    private static long positiveLong(String value) {
+        if (value == null || !value.matches("[1-9][0-9]{0,18}")) throw new IllegalArgumentException();
+        long parsed = Long.parseLong(value);
+        if (parsed <= 0) throw new IllegalArgumentException();
+        return parsed;
+    }
+
+    private static byte[] bytes(String text) { return text.getBytes(StandardCharsets.UTF_8); }
+    private static WebResourceResponse json(String text) { return response("application/json", bytes(text), null); }
+    private static WebResourceResponse failure(int status) {
+        return new WebResourceResponse("text/plain", "UTF-8", status, "Unavailable",
+                java.util.Collections.singletonMap("Cache-Control", "no-store"), new ByteArrayInputStream(new byte[0]));
+    }
+
+    private static WebResourceResponse response(String type, byte[] data, String csp) {
+        Map<String, String> headers = new HashMap<>();
+        headers.put("Cache-Control", "no-store");
+        headers.put("Referrer-Policy", "same-origin");
+        headers.put("X-Content-Type-Options", "nosniff");
+        if (csp != null) headers.put("Content-Security-Policy", csp);
+        if (!type.equals("text/html")) headers.put("Cross-Origin-Resource-Policy", "same-origin");
+        return new WebResourceResponse(type, type.startsWith("image/") ? null : "UTF-8",
+                200, "OK", headers, new ByteArrayInputStream(data));
+    }
+}

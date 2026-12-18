@@ -1,0 +1,62 @@
+import type { Photo } from '../../src/data';
+
+export type Access = { allowed: boolean; partial: boolean; location: boolean; mapConfigured?: boolean; mapEnabled?: boolean; addressConsent?: boolean; weatherEnabled?: boolean; birthdayEnabled?: boolean };
+export type Album = { id: string; name: string; count: number; coverId?: string };
+type Position = { id: string; status: 'gps' | 'no-gps' | 'denied' | 'error'; lat?: number; lng?: number };
+type Entry = { id: string; takenAt: number; captured: boolean; assetKey?: string; status?: Position['status']; lat?: number; lng?: number };
+type Index = { items: Entry[]; total: number };
+
+export async function read<T>(path: string, signal: AbortSignal): Promise<T> {
+  const response = await fetch(path, { signal, cache: 'no-store' });
+  if (!response.ok) throw new Error('读取相册失败');
+  return response.json();
+}
+
+function asPhoto(path: string, item: Entry, location: boolean): Photo {
+  const date = new Date(item.takenAt);
+  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
+  const photo: Photo = {
+    id: item.id, albumId: 'local', source: 'local',
+    title: item.captured ? '拍摄于 ' + local.toISOString().slice(0, 10) : '本地照片',
+    thumbnail: path + 'thumb/' + item.id, src: path + 'preview/' + item.id,
+    takenAt: local.toISOString(), timeSource: item.captured ? 'media' : 'file',
+    capturedAtMs: item.captured ? item.takenAt : undefined,
+    assetKey: item.assetKey,
+    metadataPending: location, location: location ? '正在读取位置' : '未授权照片位置',
+  };
+  return location && item.status ? geotag(photo, item as Position) : photo;
+}
+
+function geotag(photo: Photo, point?: Position): Photo {
+  const { lat, lng } = point ?? {};
+  if (point?.status === 'gps' && lat !== undefined && lng !== undefined
+      && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) {
+    return { ...photo, lat, lng, metadataPending: false, location: lat.toFixed(4) + '°, ' + lng.toFixed(4) + '°' };
+  }
+  return { ...photo, metadataPending: false, location: point?.status === 'no-gps' ? '照片没有定位'
+    : point?.status === 'denied' ? '系统未允许读取原图位置' : '原图位置读取失败' };
+}
+
+// The complete lightweight index makes every timeline position immediately
+// addressable. Images and EXIF location data remain lazy native requests.
+export async function readIndex(
+  path: string, album: string, location: boolean, signal: AbortSignal,
+): Promise<Photo[]> {
+  signal.throwIfAborted();
+  const index = await read<Index>(path + 'index/' + album, signal);
+  signal.throwIfAborted();
+  return index.items.map(item => asPhoto(path, item, location));
+}
+
+export async function readPositions(
+  path: string, album: string, offset: number, batch: Photo[], signal: AbortSignal,
+): Promise<Photo[]> {
+  if (!Number.isSafeInteger(offset) || offset < 0) throw new RangeError('照片位置索引无效');
+  if (batch.length < 1 || batch.length > 8) throw new RangeError('每次只能读取 1 到 8 张照片的位置');
+  signal.throwIfAborted();
+  const url = path + 'locations/' + album + '/' + offset + '/' + batch.length;
+  const positions = await read<Position[]>(url, signal);
+  signal.throwIfAborted();
+  const byId = new Map(positions.map(point => [point.id, point]));
+  return batch.map(photo => geotag(photo, byId.get(photo.id)));
+}

@@ -1,0 +1,87 @@
+.date-range-dialog { width:100%; height:100%; max-width:none; max-height:none; margin:0; padding:0; border:0; background:transparent; color:var(--app-text); font-family:system-ui,-apple-system,"Noto Sans SC",sans-serif; }
+.date-range-dialog::backdrop { background:#151b1780; backdrop-filter:blur(3px); }
+.date-range-panel { --dr-primary:var(--app-accent); --dr-on-primary:var(--app-button-fg); --dr-primary-container:var(--app-selected); --dr-on-primary-container:var(--app-text); --dr-surface:var(--app-surface); --dr-surface-high:var(--app-soft-surface); --dr-surface-highest:var(--app-control-fill); --dr-outline-soft:var(--app-line); --dr-text:var(--app-text); --dr-muted:var(--app-muted); position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); width:min(430px,calc(100% - 24px)); max-height:calc(100dvh - 24px); overflow:auto; overscroll-behavior:contain; box-sizing:border-box; padding:24px; border:1px solid var(--app-line); border-radius:28px; background:var(--dr-surface); color:var(--dr-text); box-shadow:0 16px 46px rgb(var(--app-shadow) / .26); }
+.date-range-panel header { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; }
+.date-range-panel h2 { margin:0; font-size:24px; font-weight:500; line-height:1.25; letter-spacing:-.02em; }
+.date-range-close,.date-range-nav>button { display:grid; flex:none; place-items:center; width:40px; height:40px; padding:0; border:0; border-radius:999px; background:transparent; color:var(--dr-muted); }
+.date-range-close { margin:-7px -7px 0 0; }
+.date-range-close:hover,.date-range-nav>button:not(:disabled):hover { background:var(--dr-surface-high); }
+.date-range-close:active,.date-range-nav>button:not(:disabled):active { background:var(--dr-surface-highest); }
+.date-range-close svg,.date-range-nav svg { width:20px; height:20px; }
+.date-range-fields { display:grid; grid-template-columns:1fr 16px 1fr; align-items:center; margin-top:20px; }
+.date-range-fields>i { height:1px; background:var(--dr-outline-soft); }
+.date-range-fields button { min-width:0; padding:11px 12px 10px; border:1px solid var(--dr-outline-soft); border-radius:12px; background:transparent; color:var(--dr-text); text-align:left; transition:background .16s,border-color .16s; }
+.date-range-fields button:first-child { border-radius:12px 4px 4px 12px; }
+.date-range-fields button:last-child { border-radius:4px 12px 12px 4px; }
+.date-range-fields button.is-active { border-color:var(--dr-primary); background:var(--dr-primary-container); color:var(--dr-on-primary-container); box-shadow:inset 0 0 0 1px var(--dr-primary); }
+.date-range-fields span { display:block; margin-bottom:3px; color:var(--dr-muted); font-size:11px; }
+.date-range-fields strong { display:block; overflow:hidden; font-size:13px; font-weight:600; text-overflow:ellipsis; white-space:nowrap; }
+.date-range-status { min-height:18px; margin:6px 4px 0; color:var(--dr-muted); font-size:11px; }
+.date-range-status.is-error { color:#ba1a1a; font-weight:550; }
+.date-range-nav { display:flex; align-items:center; justify-content:space-between; gap:6px; margin:7px 0 2px; }
+.date-range-nav>button:disabled { opacity:.28; }
+.date-range-jump { display:flex; justify-content:center; gap:3px; min-width:0; }
+.date-range-jump button { min-height:40px; padding:0 12px; border:0; border-radius:999px; background:transparent; color:var(--dr-text); font-size:15px; font-weight:650; }
+.date-range-jump button:hover,.date-range-jump button.is-open { background:var(--dr-surface-high); }
+.date-range-calendar-area { min-height:300px; }
+.date-range-calendar { width:100%; table-layout:fixed; border-collapse:separate; border-spacing:0 3px; font-variant-numeric:tabular-nums; }
+.date-range-calendar th { height:28px; color:var(--dr-muted); font-size:12px; font-weight:500; }
+.date-range-calendar abbr { text-decoration:none; }
+.date-range-calendar td { position:relative; height:42px; padding:0; text-align:center; }
+.date-range-calendar td.is-in-range { background:var(--dr-primary-container); }
+.date-range-calendar td.is-in-range:first-child { border-radius:12px 0 0 12px; }
+.date-range-calendar td.is-in-range:last-child { border-radius:0 12px 12px 0; }
+.date-range-calendar td button { position:relative; z-index:1; display:grid; place-items:center; width:42px; height:42px; margin:auto; padding:0; border:0; border-radius:999px; background:transparent; color:var(--dr-text); font-size:14px; }
+.date-range-calendar td button:hover:not(:disabled) { background:var(--dr-surface-highest); }
+.date-range-calendar td.is-endpoint button { background:var(--dr-primary); color:var(--dr-on-primary); font-weight:650; }
+.date-range-calendar td.is-outside button { color:#909992; }
+.date-range-calendar td button:disabled { opacity:.2; }
+.date-range-calendar td i { position:absolute; left:50%; bottom:4px; width:4px; height:4px; transform:translateX(-50%); border-radius:50%; background:var(--dr-primary); }
+.date-range-calendar td.is-endpoint i { background:var(--dr-on-primary); }
+.date-range-grid { display:grid; gap:8px; height:292px; padding:4px; overflow:auto; align-content:start; }
+.date-range-grid button { min-height:48px; border:0; border-radius:14px; background:var(--dr-surface-high); color:var(--dr-text); font-size:14px; font-weight:550; }
+.date-range-grid button:hover:not(:disabled) { background:var(--dr-surface-highest); }
+.date-range-grid button.is-selected { background:var(--dr-primary); color:var(--dr-on-primary); }
+.date-range-grid button:disabled { opacity:.3; }
+.date-range-year-grid { grid-template-columns:repeat(3,1fr); }
+.date-range-month-grid { grid-template-columns:repeat(3,1fr); align-content:center; }
+.date-range-legend { display:flex; align-items:center; justify-content:center; gap:6px; margin:4px 0 0; color:var(--dr-muted); font-size:11px; }
+.date-range-legend i { width:5px; height:5px; border-radius:50%; background:var(--dr-primary); }
+.date-range-empty { display:flex; min-height:330px; flex-direction:column; align-items:center; justify-content:center; color:var(--dr-muted); text-align:center; }
+.date-range-empty svg { width:42px; height:42px; margin-bottom:14px; opacity:.65; }
+.date-range-empty strong { color:var(--dr-text); font-size:16px; font-weight:600; }
+.date-range-empty span { margin-top:5px; font-size:13px; }
+.date-range-panel footer { display:grid; grid-template-columns:auto 1fr auto auto; align-items:center; gap:8px; margin-top:14px; padding-top:14px; border-top:1px solid var(--dr-outline-soft); }
+.date-range-panel footer button { min-height:40px; padding:0 15px; border:0; border-radius:999px; font-size:14px; font-weight:650; }
+.date-range-all { background:transparent; color:var(--dr-primary); }
+.date-range-all:hover { background:var(--dr-surface-high); }
+.date-range-cancel { background:var(--dr-surface-high); color:var(--dr-text); }
+.date-range-apply { min-width:72px; background:var(--dr-primary); color:var(--dr-on-primary); }
+.date-range-apply:disabled { opacity:.38; }
+@media (prefers-color-scheme:dark) {
+  :root:not([data-color-scheme='light']) .date-range-panel { box-shadow:0 16px 54px #0009; }
+  .date-range-dialog::backdrop { background:#000a; }
+  .date-range-calendar td.is-outside button { color:#727b74; }
+  .date-range-status.is-error { color:#ffb4ab; }
+}
+:root[data-color-scheme='dark'] .date-range-panel { box-shadow:0 16px 54px #0009; }
+:root[data-color-scheme='dark'] .date-range-status.is-error { color:#ffb4ab; }
+@media (max-width:520px) {
+  .date-range-panel { top:auto; bottom:max(8px,env(safe-area-inset-bottom,0px)); transform:translateX(-50%); width:calc(100% - 16px); max-height:calc(100dvh - 16px); padding:20px 16px 15px; border-radius:28px; }
+  .date-range-calendar td,.date-range-calendar td button { height:40px; }
+  .date-range-calendar td button { width:min(40px,100%); }
+  .date-range-calendar-area { min-height:286px; }
+  .date-range-grid { height:278px; }
+}
+@media (orientation:landscape) and (max-height:560px) {
+  .date-range-panel { display:grid; grid-template-columns:minmax(0,.92fr) minmax(0,1.08fr); grid-template-rows:auto auto auto 1fr auto; gap:0 16px; width:min(800px,calc(100% - 20px)); max-height:calc(100dvh - 14px); padding:16px 16px 12px; border-radius:24px; }
+  .date-range-panel header,.date-range-fields,.date-range-status,.date-range-nav { grid-column:1; }
+  .date-range-fields { margin-top:10px; }
+  .date-range-calendar-area { grid-column:2; grid-row:1/5; min-height:0; align-self:center; }
+  .date-range-calendar td,.date-range-calendar td button { height:36px; }
+  .date-range-calendar td button { width:min(36px,100%); }
+  .date-range-grid { height:250px; }
+  .date-range-legend { grid-column:1; margin:auto 0 4px; }
+  .date-range-panel footer { grid-column:1/-1; margin-top:5px; padding-top:8px; }
+}
+@media (prefers-reduced-motion:reduce) { .date-range-fields button { transition:none; } }

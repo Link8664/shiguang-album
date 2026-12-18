@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="widget_text_primary">#ECF0EA</color>
+    <color name="widget_text_muted">#ADB9B2</color>
+    <color name="widget_icon_tint">#A9D8BD</color>
+    <color name="widget_config_bg">#101512</color>
+    <color name="widget_config_card">#1D2520</color>
+    <color name="widget_accent">#315D47</color>
+    <color name="widget_picker_panel">#18201B</color>
+    <color name="widget_picker_border">#435148</color>
+    <color name="widget_picker_selected">#294536</color>
+    <color name="widget_picker_action">#9CD9B9</color>
+</resources>
