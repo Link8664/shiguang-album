@@ -18,24 +18,32 @@ final class MapWeather {
         final String temperature;
         final String kind;
         final String thermal;
+        final boolean overlay;
+        final float opacity;
 
-        Reading(String label, String temperature, String kind, String thermal) {
+        Reading(String label, String temperature, String kind, String thermal, boolean overlay, float opacity) {
             this.label = label;
             this.temperature = temperature;
             this.kind = kind;
             this.thermal = thermal;
+            this.overlay = overlay;
+            this.opacity = opacity;
         }
     }
 
     private static final Shader WARM_GLOW = glow(0x4affd998);
     private static final Shader COOL_GLOW = glow(0x4ca8cde2);
     private static final Shader FOG_GLOW = glow(0x62e5f5f3);
+    private static final Shader CLOUD_SHADE = glow(0x52304464);
+    private static final Shader OVERLAY_LIGHT = glow(0xaef7fdfb);
+    private static final Shader OVERLAY_DARK = glow(0xb0092038);
     private static final Shader FLAKE = glow(0xe6f8fcff);
     private static final Shader RAIN_LIGHT = rain(0x9b709aaf);
     private static final Shader RAIN_DARK = rain(0x99d2eafb);
     private static final Shader RAIN_WASH = new LinearGradient(0, 0, 0, 1, 0x36507899, 0x0047789c, Shader.TileMode.CLAMP);
     private static final Shader STORM_WASH = new LinearGradient(0, 0, 0, 1, 0x46506487, 0x00506487, Shader.TileMode.CLAMP);
     private static final Typeface MEDIUM = Typeface.create("sans-serif-medium", Typeface.NORMAL);
+    private static final Typeface LIGHT = Typeface.create("sans-serif-light", Typeface.NORMAL);
 
     private final TextPaint paint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private final RectF card = new RectF();
@@ -44,6 +52,8 @@ final class MapWeather {
     private final Typeface holidayTypeface;
     private final Shader glassLight;
     private final Shader glassDark;
+    private final Shader figureLight;
+    private final Shader figureDark;
 
     MapWeather(Context context, float density) {
         this.density = density;
@@ -58,6 +68,8 @@ final class MapWeather {
                 0xe6f9fdfc, 0xb0dcecf2, Shader.TileMode.CLAMP);
         glassDark = new LinearGradient(0, 9 * density, 0, 45 * density,
                 0xcd456577, 0xb019303e, Shader.TileMode.CLAMP);
+        figureLight = new LinearGradient(0, 12 * density, 0, 79 * density, 0xff37657a, 0xff102b37, Shader.TileMode.CLAMP);
+        figureDark = new LinearGradient(0, 12 * density, 0, 79 * density, 0xff9dbbd2, 0xfff1f8ff, Shader.TileMode.CLAMP);
     }
 
     private static Shader glow(int color) {
@@ -71,8 +83,9 @@ final class MapWeather {
 
     void drawAtmosphere(Canvas canvas, int width, int height, Reading weather, boolean dark, float seconds) {
         paint.setStyle(Paint.Style.FILL);
-        paint.setAlpha(255);
-        float drift = (float) Math.sin(seconds * .42);
+        int alpha = Math.min(255, Math.round(316 * weather.opacity));
+        paint.setAlpha(alpha);
+        float drift = (float) Math.sin(seconds * .34);
         if ("hot".equals(weather.thermal)) drawGlow(canvas, WARM_GLOW, width * .24f, 0, width * .67f, height * .6f);
         if ("cold".equals(weather.thermal)) drawGlow(canvas, COOL_GLOW, width * .76f, 0, width * .67f, height * .6f);
 
@@ -81,28 +94,33 @@ final class MapWeather {
                 drawGlow(canvas, WARM_GLOW, width * (.86f + drift * .045f), height * .08f, width * .57f, height * .60f);
                 break;
             case "cloud":
-                drawGlow(canvas, COOL_GLOW, width * (.26f + drift * .06f), height * .14f, width * .65f, height * .54f);
+                drawGlow(canvas, dark ? CLOUD_SHADE : COOL_GLOW, width * (.26f + drift * .12f), height * .14f, width * .76f, height * .30f);
+                drawGlow(canvas, COOL_GLOW, width * (.82f - drift * .075f), height * .32f, width * .62f, height * .24f);
                 break;
             case "fog":
                 drawGlow(canvas, FOG_GLOW, width * (.20f + drift * .13f), height * .33f, width * .74f, height * .30f);
                 drawGlow(canvas, FOG_GLOW, width * (.88f - drift * .10f), height * .66f, width * .73f, height * .30f);
                 break;
             case "rain": case "storm":
+                boolean storm = "storm".equals(weather.kind);
                 int saved = canvas.save();
                 canvas.scale(width, height);
-                paint.setShader("storm".equals(weather.kind) ? STORM_WASH : RAIN_WASH);
+                paint.setShader(storm ? STORM_WASH : RAIN_WASH);
                 canvas.drawRect(0, 0, 1, 1, paint);
                 canvas.restoreToCount(saved);
-                drawPrecipitation(canvas, width, height, false, dark, seconds);
+                drawGlow(canvas, dark || storm ? CLOUD_SHADE : COOL_GLOW,
+                        width * (.62f - drift * .10f), height * .34f, width * .77f, height * .26f);
+                drawRain(canvas, width, height, storm, dark, seconds, alpha);
                 break;
             case "snow":
                 drawGlow(canvas, COOL_GLOW, width * .65f, height * .03f, width * .70f, height * .64f);
-                drawPrecipitation(canvas, width, height, true, dark, seconds);
+                drawSnow(canvas, width, height, seconds);
                 break;
             default:
                 break;
         }
         paint.setShader(null);
+        paint.setAlpha(255);
     }
 
     private void drawGlow(Canvas canvas, Shader shader, float x, float y, float width, float height) {
@@ -114,45 +132,119 @@ final class MapWeather {
         canvas.restoreToCount(saved);
     }
 
-    private void drawPrecipitation(Canvas canvas, int width, int height, boolean snow, boolean dark, float seconds) {
-        paint.setShader(snow ? FLAKE : dark ? RAIN_DARK : RAIN_LIGHT);
-        paint.setStrokeCap(Paint.Cap.ROUND);
-        for (int i = 0; i < 22; i++) {
+    private void drawSnow(Canvas canvas, int width, int height, float seconds) {
+        paint.setShader(FLAKE);
+        for (int i = 0; i < 24; i++) {
             float depth = .65f + (i % 4) * .22f;
             float startY = (i * 47 % 101) / 101f;
-            float falling = (startY + seconds * (snow ? .12f : .57f) * depth) % 1f;
+            float falling = (startY + seconds * .12f * depth) % 1f;
             float y = falling * (height + 38 * density) - 28 * density;
             float x = (i * 37 % 101) / 101f * (width + 20 * density) - 10 * density;
-            x += snow ? (float) Math.sin(seconds * .75f + i) * 6 * density : -falling * 24 * density;
-            float scale = (snow ? 3 : 15) * density * depth;
+            x += (float) Math.sin(seconds * .75f + i) * 7 * density;
+            float scale = 3 * density * depth;
             int saved = canvas.save();
             canvas.translate(x, y);
             canvas.scale(scale, scale);
-            if (snow) canvas.drawCircle(0, 0, .9f, paint);
-            else {
-                paint.setStrokeWidth(.075f);
-                canvas.drawLine(0, 0, -.28f, 1, paint);
-            }
+            canvas.drawCircle(0, 0, .9f, paint);
             canvas.restoreToCount(saved);
         }
+    }
+
+    private void drawRain(Canvas canvas, int width, int height, boolean storm, boolean dark, float seconds, int alpha) {
+        float reach = width * (storm ? .22f : .14f);
+        int count = storm ? 34 : 26;
+        Shader streak = dark ? RAIN_DARK : RAIN_LIGHT;
+        paint.setStrokeCap(Paint.Cap.ROUND);
+        for (int i = 0; i < count; i++) {
+            float depth = .65f + i % 5 * .17f;
+            float phase = ((i * 47 % 101) / 101f + seconds * (storm ? .84f : .62f) * depth) % 1f;
+            float landingX = width * ((i * 37 + 9) % 101) / 101f;
+            float landingY = height * (.54f + (i * 13 % 43) * .01f);
+            if (phase < .77f) {
+                float fall = phase / .77f;
+                float length = (storm ? 19 : 14) * density * depth;
+                float x = landingX + (1 - fall) * reach;
+                float y = -length + (landingY + length) * fall;
+                paint.setAlpha(alpha);
+                paint.setShader(streak);
+                int saved = canvas.save();
+                canvas.translate(x, y - length);
+                canvas.scale(length, length);
+                paint.setStrokeWidth(.068f);
+                canvas.drawLine(storm ? .34f : .22f, 0, 0, 1, paint);
+                canvas.restoreToCount(saved);
+            } else if (seconds > 0 && i % 2 == 0) {
+                drawRainImpact(canvas, landingX, landingY, (phase - .77f) / .23f, depth, dark, alpha);
+            }
+        }
+    }
+
+    private void drawRainImpact(Canvas canvas, float x, float y, float time, float depth, boolean dark, int alpha) {
+        float fade = 1 - time;
+        float size = depth * density;
+        float radius = (2 + 6 * time) * size;
+        paint.setShader(null);
+        paint.setColor(dark ? 0xffe0f1ff : 0xff5a8198);
+        paint.setAlpha(Math.round(alpha * fade * .46f));
+        paint.setStrokeWidth(.6f * density);
+        paint.setStyle(Paint.Style.STROKE);
+        canvas.drawOval(x - radius, y - radius * .26f, x + radius, y + radius * .26f, paint);
+        paint.setStyle(Paint.Style.FILL);
+        float hop = 22 * size * time * fade;
+        float spread = (2 + 7 * time) * size;
+        canvas.drawCircle(x - spread, y - hop, .85f * size, paint);
+        canvas.drawCircle(x + spread * .72f, y - hop * .79f, .65f * size, paint);
     }
 
     void drawReadout(Canvas canvas, int width, int height, String holiday, Reading weather, boolean dark) {
         boolean hasWeather = weather != null && height >= 49 * density
                 && (!weather.label.isEmpty() || !weather.temperature.isEmpty());
-        if (hasWeather) drawGlass(canvas, width, weather, dark);
+        boolean overlay = hasWeather && weather.overlay && height >= 122 * density;
+        if (overlay) drawOverlay(canvas, width, weather, dark);
+        else if (hasWeather) drawGlass(canvas, width, weather, dark);
         if (holiday.isEmpty()) return;
 
-        float baseline = (hasWeather ? 75 : 35) * density;
+        float baseline = (overlay ? 123 : hasWeather ? 75 : 35) * density;
         if (baseline + 4 * density >= height) return;
         paint.setTypeface(holidayTypeface);
-        paint.setTextSize(23 * density);
-        paint.setTextAlign(Paint.Align.CENTER);
+        paint.setTextSize((overlay ? 20 : 23) * density);
+        paint.setTextAlign(overlay ? Paint.Align.LEFT : Paint.Align.CENTER);
         paint.setColor(dark ? 0xd8f1f6eb : 0xd5254943);
         paint.setShadowLayer(5 * density, 0, density, dark ? 0xa50b242d : 0xb6ffffff);
         CharSequence fitted = TextUtils.ellipsize(holiday, paint, Math.max(0, width - 28 * density), TextUtils.TruncateAt.END);
-        canvas.drawText(fitted.toString(), width / 2f, baseline, paint);
+        canvas.drawText(fitted.toString(), overlay ? 19 * density : width / 2f, baseline, paint);
         paint.clearShadowLayer();
+    }
+
+    private void drawOverlay(Canvas canvas, int width, Reading weather, boolean dark) {
+        float inset = 19 * density;
+        paint.setStyle(Paint.Style.FILL);
+        paint.setAlpha(Math.round(weather.opacity * 255));
+        drawGlow(canvas, dark ? OVERLAY_DARK : OVERLAY_LIGHT, width * .24f, 58 * density, width * .60f, 110 * density);
+        paint.setShader(null);
+
+        if (!weather.temperature.isEmpty()) {
+            paint.setTypeface(LIGHT);
+            paint.setTextAlign(Paint.Align.LEFT);
+            float size = Math.min(68 * density, width * .16f);
+            paint.setTextSize(size);
+            float measured = paint.measureText(weather.temperature);
+            if (measured > width - inset * 2) paint.setTextSize(size * Math.max(1f, width - inset * 2) / measured);
+            paint.setShader(dark ? figureDark : figureLight);
+            paint.setAlpha(Math.round(Math.min(.92f, weather.opacity + .15f) * 255));
+            canvas.drawText(weather.temperature, inset, 70 * density, paint);
+            paint.setShader(null);
+        }
+
+        paint.setColor(dark ? 0xffecf7ff : 0xff163c49);
+        paint.setAlpha(Math.round(Math.min(.96f, weather.opacity + .23f) * 255));
+        drawSymbol(canvas, inset, 84 * density, weather.kind);
+        paint.setTextAlign(Paint.Align.LEFT);
+        paint.setTypeface(MEDIUM);
+        paint.setTextSize(15 * density);
+        float textX = inset + 24 * density;
+        CharSequence fitted = TextUtils.ellipsize(weather.label, paint, Math.max(0, width - textX - inset), TextUtils.TruncateAt.END);
+        canvas.drawText(fitted.toString(), textX, 98 * density, paint);
     }
 
     private void drawGlass(Canvas canvas, int width, Reading weather, boolean dark) {
@@ -172,7 +264,7 @@ final class MapWeather {
         paint.setShadowLayer(5 * density, 0, 2 * density, 0x4811212b);
         canvas.drawRoundRect(card, radius, radius, paint);
         paint.clearShadowLayer();
-        paint.setAlpha(255);
+        paint.setAlpha(Math.round((.45f + weather.opacity * .55f) * 255));
         paint.setShader(dark ? glassDark : glassLight);
         canvas.drawRoundRect(card, radius, radius, paint);
         paint.setShader(null);

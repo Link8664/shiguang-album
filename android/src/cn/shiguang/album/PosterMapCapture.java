@@ -33,6 +33,7 @@ import java.util.function.BooleanSupplier;
 final class PosterMapCapture {
     private static final long REQUEST_TIMEOUT_MS = 14_000;
     private static final double EQUATOR_METERS_PER_DEGREE = 111_319.49079327358;
+    private static final float POSTER_LOGO_SCALE = 0.75f;
     private final Activity activity;
     private final FrameLayout host;
     private final NativeMap owner;
@@ -277,6 +278,7 @@ final class PosterMapCapture {
             map = view.getMap();
             owner.applySharedBaseMapStyle(map, null, darkMode);
             map.getUiSettings().setAllGesturesEnabled(false);
+            map.getUiSettings().setLogoSizeScale(POSTER_LOGO_SCALE);
             map.showMapText(pending.cityNames);
             final TextureMapView activeView = view;
             map.setOnMapLoadedListener(() -> ui.post(() -> {

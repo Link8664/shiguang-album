@@ -144,6 +144,29 @@ test('原生请求使用正数 long，轮询同一 id 并归一化跨日界坐�
   } finally { globalThis.fetch = originalFetch; }
 });
 
+test('道路匹配在回放和分享之间复用，路线方式和路网版本分别隔离', async () => {
+  const stops = [
+    stop(photo('cached-start', 30, 120, '2024-01-01T00:00:00Z')),
+    stop(photo('cached-end', 30.01, 120.01, '2024-01-01T01:00:00Z')),
+  ];
+  const originalFetch = globalThis.fetch;
+  let requests = 0;
+  globalThis.fetch = (async () => {
+    requests++;
+    return new Response(JSON.stringify({ status: 'ready', points: [[30, 120], [30.005, 120.006], [30.01, 120.01]] }));
+  }) as typeof fetch;
+  try {
+    const first = await resolveTripEdges('/route-cache-test/', stops, { profile: 'car', roadRevision: 'r1' });
+    const shared = await resolveTripEdges('/route-cache-test/', stops, { profile: 'car', roadRevision: 'r1' });
+    assert.deepEqual(shared, first);
+    assert.equal(shared[0].kind, 'road');
+    assert.equal(requests, 1);
+    await resolveTripEdges('/route-cache-test/', stops, { profile: 'foot', roadRevision: 'r1' });
+    await resolveTripEdges('/route-cache-test/', stops, { profile: 'car', roadRevision: 'r2' });
+    assert.equal(requests, 3);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test('旧协议估算完整折线路程，新协议保留最多256个详细路线点', async () => {
   const start = photo('start', 30, 120, '2024-01-01T00:00:00Z');
   const end = photo('end', 30.0255, 120.0255, '2024-01-01T01:00:00Z');

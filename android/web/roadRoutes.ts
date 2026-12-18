@@ -43,6 +43,8 @@ export type ResolveTripEdgeOptions = {
   maxSegments?: number;
   /** Snapshot from road-status; absent endpoint tiles never enter the native engine. */
   availableTiles?: readonly string[] | ReadonlySet<string>;
+  /** Native road-data and cache revision shared by playback and sharing. */
+  roadRevision?: string;
   onUpdate?: (edges: readonly TripEdge[], edge: TripEdge, progress: { attempted: number; completed: number; total: number }) => void;
 };
 
@@ -276,6 +278,28 @@ function parsedGeometry(reply: RouteReply): ResolvedGeometry | undefined {
   return { points: result, distanceMeters: exact ?? routeDistanceMeters(result) };
 }
 
+const recentRoadGeometry = new Map<string, ResolvedGeometry>();
+let recentRoadPointCount = 0;
+
+function recallRoadGeometry(key: string) {
+  const entry = recentRoadGeometry.get(key);
+  if (entry) {
+    recentRoadGeometry.delete(key);
+    recentRoadGeometry.set(key, entry);
+  }
+  return entry;
+}
+
+function rememberRoadGeometry(key: string, entry: ResolvedGeometry) {
+  recentRoadGeometry.set(key, entry);
+  recentRoadPointCount += entry.points.length;
+  while (recentRoadGeometry.size > 2_500 || recentRoadPointCount > 120_000) {
+    const oldest = recentRoadGeometry.entries().next().value!;
+    recentRoadGeometry.delete(oldest[0]);
+    recentRoadPointCount -= oldest[1].points.length;
+  }
+}
+
 function pollDelay(milliseconds: number, signal: AbortSignal) {
   signal.throwIfAborted();
   return new Promise<void>((resolve, reject) => {
@@ -353,8 +377,14 @@ export async function resolveTripEdges(
       try {
         let geometry = geometries.get(geometryKey);
         if (!geometries.has(geometryKey)) {
-          attempted += 1;
-          geometry = await resolveOne(path, edge, options.profile ?? 'car', options.timeoutMs ?? 20_000, options.signal);
+          const cacheKey = options.roadRevision ? `${path}\u0000${options.roadRevision}\u0000${geometryKey}` : undefined;
+          geometry = cacheKey ? recallRoadGeometry(cacheKey) : undefined;
+          if (!geometry) {
+            attempted += 1;
+            geometry = await resolveOne(path, edge, options.profile ?? 'car', options.timeoutMs ?? 20_000, options.signal);
+            options.signal?.throwIfAborted();
+            if (cacheKey && geometry) rememberRoadGeometry(cacheKey, geometry);
+          }
           geometries.set(geometryKey, geometry);
         }
         if (geometry) {

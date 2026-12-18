@@ -185,9 +185,12 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
   const [exported, setExported] = useState<Exported>();
   const [progress, setProgress] = useState<number>();
   const [mapProgress, setMapProgress] = useState<{ done: number; total: number }>();
+  const [motionPreview, setMotionPreview] = useState(false);
   const [sending, setSending] = useState<ExportAction>();
   const [notice, setNotice] = useState('');
   const canvas = useRef<HTMLCanvasElement>(null);
+  const motionCanvas = useRef<HTMLCanvasElement>(null);
+  const scrollBody = useRef<HTMLDivElement>(null);
   const previewCapture = useRef<PosterMapCapture | null>(null);
   const previewFrame = useRef<{ key: string; frame: PosterMapFrame } | null>(null);
   const capturePath = useRef(path);
@@ -236,13 +239,13 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
     setRouteStatus('checking'); setRouteProgress(undefined);
     void fetch(path + 'road-status', { cache: 'no-store', signal: controller.signal }).then(async response => {
       if (!response.ok) throw new Error('road status unavailable');
-      const status = await response.json() as { tiles?: readonly { name?: string }[] };
+      const status = await response.json() as { tiles?: readonly { name?: string }[]; revision?: string };
       const installed = new Set((status.tiles ?? []).map(tile => tile.name).filter((name): name is string => Boolean(name)));
       if (!installed.size || !roadTilesForStops(source.photos, 2592).some(tile => installed.has(tile.name))) { setRouteStatus('unavailable'); return; }
       setRouteStatus('resolving');
       const resolved = await resolveTripEdges(path, routeStops, {
         profile: roadProfile, signal: controller.signal, timeoutMs: 27_000,
-        initialEdges: photoTripEdges, availableTiles: installed,
+        initialEdges: photoTripEdges, availableTiles: installed, roadRevision: status.revision,
         onUpdate: (_current, _edge, routeWork) => {
           if (controller.signal.aborted) return;
           setRouteProgress({ done: routeWork.completed, total: routeWork.total });
@@ -424,26 +427,42 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
     setError(''); setNotice('');
     const controller = new AbortController();
     generation.current = controller; setProgress(0);
+    if (format !== 'png') scrollBody.current?.scrollTo({ top: 0, behavior: 'instant' });
     previewCapture.current?.close(); previewCapture.current = null;
     const captureMap = useNativeMap ? new PosterMapCapture(path) : undefined;
     let loadingMap = Boolean(captureMap);
+    let captureFailed = false;
+    let showingMotion = false;
     setMapProgress(captureMap ? { done: 0, total: 0 } : undefined);
     try {
       const frozenSpec = spec;
       const options = {
         signal: controller.signal, captureMap: captureMap && {
           async capture(request: PosterMapFrameRequest, signal?: AbortSignal) {
-            const result = await captureMap.capture(request, signal);
-            if (format === 'png') { loadingMap = false; setMapProgress(undefined); setProgress(.65); }
-            return result;
+            try {
+              const cached = previewFrame.current;
+              const result = cached?.key === previewFrameKey(request)
+                ? { ...cached.frame, close: () => {} } : await captureMap.capture(request, signal);
+              if (format === 'png') { loadingMap = false; setMapProgress(undefined); setProgress(.65); }
+              return result;
+            } catch (reason) {
+              captureFailed = true;
+              throw reason;
+            }
           },
         }, durationSeconds: posterDuration,
+        canvasFactory: () => motionCanvas.current ?? document.createElement('canvas'),
+        onFrame: () => {
+          if (showingMotion || controller.signal.aborted) return;
+          showingMotion = true;
+          setMotionPreview(true);
+        },
         onMapProgress: (done: number, total: number) => {
-          setMapProgress({ done, total }); setProgress(total ? done / total * .35 : 0);
+          if (!showingMotion && !controller.signal.aborted) setMapProgress({ done, total });
         },
         onProgress: (done: number, total: number) => {
-          loadingMap = false;
-          setMapProgress(undefined); setProgress(captureMap ? .35 + .65 * done / total : done / total);
+          if (loadingMap) { loadingMap = false; setMapProgress(undefined); }
+          setProgress(Math.round(done * 100 / total) / 100);
         },
       };
       const quality = VIDEO_QUALITIES.find(item => item.id === videoQuality) ?? VIDEO_QUALITIES[2];
@@ -457,13 +476,13 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
       const item = { result, name: exportName(result.extension), url: URL.createObjectURL(result.blob) };
       resultRef.current = item; setExported(item);
     } catch (reason) {
-      if (!controller.signal.aborted) setError(loadingMap ? '高德地图未加载完成，请重试或切换离线地图。'
+      if (!controller.signal.aborted) setError(loadingMap || captureFailed ? '高德地图未加载完成，请重试或切换离线地图。'
         : format === 'video' ? '此设备无法完成当前视频规格，请改用较短时长、较低画质或 GIF 动图。'
           : reason instanceof Error ? reason.message : '生成失败，请重试。');
     } finally {
       captureMap?.close();
       if (generation.current === controller) generation.current = null;
-      if (!closed.current) { setProgress(undefined); setMapProgress(undefined); }
+      if (!closed.current) { setProgress(undefined); setMapProgress(undefined); setMotionPreview(false); }
     }
   };
 
@@ -565,11 +584,12 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
       <div><h1>{exported ? '分享你的时光' : '制作海报'}</h1><p>{GENRES[source.kind]} · {source.photos.length.toLocaleString()} 张照片</p></div>
       {exported ? <button className="share-icon-button" type="button" onClick={editAgain} disabled={Boolean(sending)} aria-label="返回编辑"><PencilLine size={21}/></button> : <span aria-hidden="true"/>}
     </header>
-      <div className="share-composer-body">
+      <div className="share-composer-body" ref={scrollBody}>
       <div className="share-stage">
         <div className={'share-preview-paper' + (exported ? ' is-exported' : '')}>
-          <canvas ref={canvas} hidden={Boolean(exported)} aria-label="海报预览"/>
-          {!exported && precise && previewMapLayout && <div className="share-map-gesture-area" role="application" aria-label="地图视角，可拖动、双指或滚轮缩放"
+          <canvas ref={canvas} hidden={Boolean(exported) || motionPreview} aria-label="海报预览"/>
+          <canvas ref={motionCanvas} hidden={Boolean(exported) || !motionPreview} aria-label="正在生成的成片预览"/>
+          {!exported && progress === undefined && precise && previewMapLayout && <div className="share-map-gesture-area" role="application" aria-label="地图视角，可拖动、双指或滚轮缩放"
             style={{ left: `${previewMapLayout.x / model.spec.width * 100}%`, top: `${previewMapLayout.y / model.spec.height * 100}%`,
               width: `${previewMapLayout.width / model.spec.width * 100}%`, height: `${previewMapLayout.height / model.spec.height * 100}%` }}
             onPointerDown={onMapPointerDown} onPointerMove={onMapPointerMove} onPointerUp={onMapPointerEnd} onPointerCancel={onMapPointerEnd}
@@ -584,7 +604,7 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
             : <img src={exported.url} alt="生成的分享海报"/>)}
           {!exported && !renderedModel && <div className="share-preview-loading" role="status">{previewError || (useNativeMap ? '正在加载高德地图…' : '正在排版')}</div>}
         </div>
-        {!exported && <span className="share-preview-caption" role="status">{previewError || (previewPending && useNativeMap ? '正在更新地图…' : `${useNativeMap ? '高德地图' : TEMPLATES.find(item => item.id === template)?.name} · ${model.spec.width} × ${model.spec.height}`)}</span>}
+        {!exported && <span className="share-preview-caption" role="status">{motionPreview ? '成片画面预览' : previewError || (previewPending && useNativeMap ? '正在更新地图…' : `${useNativeMap ? '高德地图' : TEMPLATES.find(item => item.id === template)?.name} · ${model.spec.width} × ${model.spec.height}`)}</span>}
         {exported && <span className="share-preview-caption">{exported.result.extension.toUpperCase()} · {exported.result.width} × {exported.result.height}</span>}
         {!exported && includeRoute && <div className="share-camera-panel" aria-label="地图视角设置">
           <div className="share-camera-panel-head"><strong>地图视角</strong><span>{precise ? '在预览地图上拖动 · 双指或滚轮缩放' : '开启精确位置后可手动调整'}</span></div>

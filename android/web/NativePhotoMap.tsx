@@ -299,6 +299,8 @@ export default function NativePhotoMap({ path, photos, contextPhotos, selection,
     command(path, instance, { type: 'trail-context', context: trailContext
       ? {
         holiday: trailContext.holiday && clipped(trailContext.holiday, 44),
+        weatherStyle: trailContext.weatherStyle,
+        weatherOpacity: trailContext.weatherOpacity,
         effects: trailContext.effects,
         animate: trailContext.animate,
         weather: trailContext.weather && {

@@ -28,6 +28,7 @@ type QueryState = PlaybackRouteResult & { query: Query };
 
 type RoadStatus = {
   available?: boolean;
+  revision?: string;
   tiles?: readonly { name?: unknown }[];
 };
 
@@ -147,6 +148,7 @@ export function usePlaybackRoutes(
           timeoutMs: 27_000,
           initialEdges: classified,
           availableTiles: installed,
+          roadRevision: roadStatus.revision,
           onUpdate: (_edges, _edge, progress) => {
             if (signal.aborted) return;
             setState({

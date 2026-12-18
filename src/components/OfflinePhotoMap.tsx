@@ -1120,11 +1120,12 @@ export default function PhotoMap({
     >
       <div ref={mapElementRef} className="photo-map__canvas" />
       {trailContext?.weather && trailContext.effects && (
-        <WeatherAtmosphere weather={trailContext.weather} animate={trailContext.animate && pageVisible}/>
+        <WeatherAtmosphere weather={trailContext.weather} animate={trailContext.animate && pageVisible} opacity={trailContext.weatherOpacity}/>
       )}
       {trailContext && (trailContext.holiday || trailContext.weather) && (
-        <div className="trail-map-conditions">
-          {trailContext.weather && <WeatherReading weather={trailContext.weather} glass/>}
+        <div className={'trail-map-conditions' + (trailContext.weather && trailContext.weatherStyle === 'overlay' ? ' trail-map-conditions--overlay' : '')}
+          style={{ '--weather-opacity': trailContext.weatherOpacity } as React.CSSProperties}>
+          {trailContext.weather && <WeatherReading weather={trailContext.weather} glass={trailContext.weatherStyle === 'glass'} overlay={trailContext.weatherStyle === 'overlay'}/>}
           {trailContext.holiday && <span key={trailContext.holiday} className="trail-map-holiday">{trailContext.holiday}</span>}
         </div>
       )}

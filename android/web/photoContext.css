@@ -46,6 +46,9 @@
 .cache-weather-notice { padding: 6px 0 0; color: var(--app-muted); font-size: 12px; line-height: 1.45; }
 .album-map-view .map-region .trail-map-conditions { top: 62px; }
 .album-map-view .map-region.has-anniversary .trail-map-conditions { top: 108px; }
+.weather-opacity-setting { gap: 9px; }
+.weather-opacity-setting input[type='range'] { flex: 1; min-width: 60px; accent-color: var(--app-accent); }
+.weather-opacity-setting output { min-width: 3ch; color: var(--app-muted); text-align: right; font-variant-numeric: tabular-nums; }
 
 .album-bottom-sheet {
   position: fixed; inset: auto 0 0; margin: 0 auto; padding: 0; border: 0;

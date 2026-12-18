@@ -166,6 +166,7 @@ final class OfflineRoadNetwork implements AutoCloseable {
 
     synchronized void clearCache() {
         cacheEpoch++;
+        cache.bumpRoadRevision();
         cache.clear();
     }
 
@@ -832,6 +833,7 @@ final class OfflineRoadNetwork implements AutoCloseable {
     }
 
     private static final class RouteCache extends SQLiteOpenHelper {
+        private static final int MAX_CACHED_ROUTES = 3_000;
         RouteCache(Context context) { super(context, "offline-route-cache.db", null, 1); }
         @Override public void onCreate(SQLiteDatabase db) {
             db.execSQL("CREATE TABLE routes (route_key TEXT NOT NULL, revision TEXT NOT NULL, points TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY(route_key,revision))");
@@ -856,7 +858,8 @@ final class OfflineRoadNetwork implements AutoCloseable {
             values.put("route_key", key); values.put("revision", revision); values.put("points", points);
             values.put("updated_at", System.currentTimeMillis());
             db.insertWithOnConflict("routes", null, values, SQLiteDatabase.CONFLICT_REPLACE);
-            db.execSQL("DELETE FROM routes WHERE rowid IN (SELECT rowid FROM routes ORDER BY updated_at DESC LIMIT -1 OFFSET 500)");
+            db.execSQL("DELETE FROM routes WHERE rowid IN (SELECT rowid FROM routes ORDER BY updated_at DESC LIMIT -1 OFFSET ?)",
+                    new Object[]{MAX_CACHED_ROUTES});
         }
         synchronized void clear() { getWritableDatabase().delete("routes", null, null); }
         synchronized long roadRevision() {

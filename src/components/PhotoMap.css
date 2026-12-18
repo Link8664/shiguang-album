@@ -75,6 +75,67 @@
   box-shadow: 0 4px 15px rgb(5 15 22 / 27%), inset 0 1px rgb(220 245 253 / 12%);
 }
 
+.trail-map-conditions .weather-reading--glass {
+  opacity: calc(.45 + var(--weather-opacity, .45) * .55);
+}
+
+.weather-reading--overlay {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-areas: 'temperature temperature' 'symbol condition';
+  grid-template-columns: 20px minmax(0, max-content);
+  justify-content: start;
+  column-gap: 6px;
+  row-gap: 4px;
+  color: #163c49;
+  --weather-figure-light: #244d60;
+  --weather-figure-dark: #122936;
+}
+
+:root[data-color-scheme='dark'] .weather-reading--overlay {
+  color: #ecf7ff;
+  --weather-figure-light: #a5c6df;
+  --weather-figure-dark: #f0f8ff;
+}
+
+.weather-reading--overlay::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: -28px -58px -36px -28px;
+  background: radial-gradient(ellipse at 33% 45%, rgb(252 253 252 / 60%), transparent 72%);
+  opacity: var(--weather-opacity, .45);
+}
+
+:root[data-color-scheme='dark'] .weather-reading--overlay::before {
+  background: radial-gradient(ellipse at 33% 45%, rgb(4 21 38 / 78%), transparent 72%);
+}
+
+.weather-reading--overlay strong {
+  grid-area: temperature;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: clamp(38px, 15vw, 66px);
+  font-weight: 300;
+  line-height: .95;
+  letter-spacing: -.062em;
+  background: linear-gradient(165deg, var(--weather-figure-light), var(--weather-figure-dark) 78%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  opacity: clamp(.25, calc(var(--weather-opacity, .45) + .15), .92);
+}
+
+.weather-reading--overlay svg { grid-area: symbol; }
+.weather-reading--overlay > span {
+  grid-area: condition;
+  font-size: 15px;
+}
+.weather-reading--overlay svg,
+.weather-reading--overlay > span { opacity: clamp(.40, calc(var(--weather-opacity, .45) + .23), .96); }
+
 .trail-map-conditions {
   display: grid;
   justify-items: center;
@@ -88,6 +149,16 @@
   transform: translateX(-50%);
   pointer-events: none;
 }
+
+.trail-map-conditions--overlay {
+  left: 21px;
+  justify-items: start;
+  max-width: calc(100% - 44px);
+  transform: none;
+  gap: 10px;
+}
+
+.trail-map-conditions--overlay .trail-map-holiday { font-size: 19px; }
 
 .trail-map-holiday {
   max-width: 100%;
@@ -119,6 +190,9 @@
   pointer-events: none;
   container-type: size;
   --weather-light: 110 154 173;
+  --rain-speed: 1;
+  --rain-angle: 12deg;
+  opacity: calc(var(--weather-opacity, .45) * 1.24);
 }
 
 :root[data-color-scheme='dark'] .trail-weather-effect { --weather-light: 206 231 245; }
@@ -142,6 +216,7 @@
   background: linear-gradient(178deg, rgb(75 116 148 / 20%), transparent 88%),
     radial-gradient(ellipse at 83% 26%, rgb(170 202 225 / 17%), transparent 70%);
 }
+.trail-weather-effect--storm { --rain-speed: 1.28; --rain-angle: 19deg; }
 .trail-weather-effect--storm::before {
   background: linear-gradient(182deg, rgb(57 77 115 / 24%), transparent 90%),
     radial-gradient(ellipse at 22% 36%, rgb(160 182 210 / 18%), transparent 76%);
@@ -174,8 +249,8 @@
 }
 .trail-weather-effect--rain.is-animated i,
 .trail-weather-effect--storm.is-animated i {
-  top: -28px;
-  animation: weather-rain calc(1.5s / var(--particle-size)) linear infinite var(--particle-delay);
+  top: var(--particle-ground);
+  animation: weather-rain calc(1.65s / var(--particle-size) / var(--rain-speed)) linear infinite var(--particle-delay);
 }
 .trail-weather-effect--snow.is-animated i {
   top: -8px;
@@ -184,9 +259,57 @@
 .trail-weather-effect.is-animated::before {
   animation: weather-drift 12s ease-in-out infinite alternate;
 }
+.trail-weather-effect--cloud.is-animated::before { animation-duration: 19s; }
+.trail-weather-effect--storm.is-animated::before { animation-duration: 8s; }
+.trail-weather-effect--fog.is-animated::before { animation: weather-mist 18s ease-in-out infinite alternate; }
+
+.trail-rain-splash {
+  position: absolute;
+  top: var(--particle-ground);
+  left: var(--particle-x);
+}
+.trail-rain-splash::before,
+.trail-rain-splash::after {
+  content: '';
+  position: absolute;
+  border-radius: 50%;
+  pointer-events: none;
+  animation-duration: calc(1.65s / var(--particle-size) / var(--rain-speed));
+  animation-delay: var(--particle-delay);
+  animation-timing-function: ease-out;
+  animation-iteration-count: infinite;
+}
+.trail-rain-splash::before {
+  width: 9px;
+  height: 3px;
+  left: -4px;
+  border: 1px solid rgb(var(--weather-light) / 52%);
+  animation-name: weather-ripple;
+}
+.trail-rain-splash::after {
+  width: 1.5px;
+  height: 1.5px;
+  left: -3px;
+  background: rgb(var(--weather-light) / 66%);
+  box-shadow: 4px -1px rgb(var(--weather-light) / 55%), 8px 1px rgb(var(--weather-light) / 43%);
+  animation-name: weather-splash-drops;
+}
 @keyframes weather-rain {
-  from { transform: rotate(17deg); }
-  to { transform: translate(-27vw, 84vh) rotate(17deg); transform: translate(-27cqw, calc(100cqh + 40px)) rotate(17deg); }
+  0% { opacity: 0; transform: translate(18cqw, -100cqh) rotate(var(--rain-angle)); }
+  16% { opacity: .74; }
+  74% { opacity: .76; transform: translate(0, -12px) rotate(var(--rain-angle)); }
+  77%, 100% { opacity: 0; transform: rotate(var(--rain-angle)); }
+}
+@keyframes weather-ripple {
+  0%, 75% { opacity: 0; transform: scale(.25); }
+  79% { opacity: .6; transform: scale(.48); }
+  100% { opacity: 0; transform: scale(1.8); }
+}
+@keyframes weather-splash-drops {
+  0%, 75% { opacity: 0; transform: translateY(0) scale(.6); }
+  80% { opacity: .82; transform: translateY(-4px) scale(.86); }
+  88% { opacity: .40; transform: translateY(-6px) scale(1.2); }
+  100% { opacity: 0; transform: translateY(0) scale(1.5); }
 }
 @keyframes weather-snow {
   35% { transform: translate(8px, 32vh); transform: translate(8px, 32cqh); }
@@ -196,6 +319,10 @@
 @keyframes weather-drift {
   from { opacity: .72; transform: scale(1.02) translateX(-1%); }
   to { opacity: 1; transform: scale(1.08) translateX(1%); }
+}
+@keyframes weather-mist {
+  from { opacity: .68; transform: scale(1.14) translateX(-6%); }
+  to { opacity: .94; transform: scale(1.14) translateX(6%); }
 }
 
 .photo-map__count-icon {

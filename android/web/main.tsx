@@ -51,7 +51,7 @@ import { contextDay, photoCelebrations, celebrationLabel, trailCelebrations, wea
 import { FESTIVAL_SELECTION_KEY, readFestivalSelection } from './photoContext';
 import { usePhotoWeather } from './usePhotoWeather';
 import { useBirthdayDates } from './useBirthdayDates';
-import type { TrailMapContext } from './TrailMapContext';
+import type { MapWeatherStyle, TrailMapContext } from './TrailMapContext';
 import ChoiceSelect, { closeChoiceSelect } from './ChoiceSelect';
 import '../../src/styles.css';
 import './mobile.css';
@@ -230,6 +230,10 @@ function App() {
   const [festivalPicker, setFestivalPicker] = useState(false);
   const [playbackOptionsOpen, setPlaybackOptionsOpen] = useState(false);
   const [contextEffects, setContextEffects] = useState(() => localStorage.getItem('shiguang-hide-context-effects') !== 'true');
+  const [mapWeatherVisible, setMapWeatherVisible] = useState(() => localStorage.getItem('shiguang-hide-map-weather') !== 'true');
+  const [mapWeatherStyle, setMapWeatherStyle] = useState<MapWeatherStyle>(() => localStorage.getItem('shiguang-map-weather-style') === 'glass' ? 'glass' : 'overlay');
+  const [mapWeatherOpacity, setMapWeatherOpacity] = useState(() => Math.max(20, Math.min(80,
+    Number(localStorage.getItem('shiguang-map-weather-opacity')) || 45)));
   const [birthdayRefresh, setBirthdayRefresh] = useState(0);
   const [routeMode, setRouteMode] = useState(() => readPlaybackRouteMode(localStorage.getItem('shiguang-playback-route')));
   const [routeRevision, setRouteRevision] = useState(0);
@@ -988,6 +992,7 @@ function App() {
   }, [playback?.id, playback?.step, playback?.seek, playback?.status, roadMatching, choiceOpen, playbackOptionsOpen, seekDraft !== null, deliveryReady, activePage, startup, panel, discoveryOpen, albumPickerOpen, opened, searching, calendarOpen, iconPicker, speedPicker, cacheOpen, roadOpen, connectionsOpen, shareSource, online, mapReady, intervalMs]);
 
   const activeStop = playback?.stops[playback.step];
+  const mapContextPhoto = playback ? activeStop?.photo : mapped[0];
   const displayStep = seekDraft ?? playback?.step ?? 0;
   const displayStop = playback?.stops[displayStep];
   const weatherEnabled = Boolean(access?.weatherEnabled && access.location);
@@ -1014,21 +1019,21 @@ function App() {
   const birthdayYears = useMemo(() => {
     if (!birthdayEnabled) return [];
     const years = new Set<number>();
-    for (const photo of [preview, activeStop?.photo]) {
+    for (const photo of [preview, mapContextPhoto]) {
       const day = photo?.source === 'local' ? contextDay(photo) : undefined;
       if (day) years.add(Number(day.date.slice(0, 4)));
     }
     for (const year of routeBirthdayYears) years.add(year);
     return [...years];
-  }, [birthdayEnabled, preview, activeStop?.photo, routeBirthdayYears]);
+  }, [birthdayEnabled, preview, mapContextPhoto, routeBirthdayYears]);
   const birthdayData = useBirthdayDates(path, birthdayEnabled, activePage, birthdayYears, birthdayRefresh);
   const birthdays = birthdayData.dates;
   const festivalFilter = showFestivals && (festivalSelection ?? true);
   const milestones = useMemo(() => tripStops && (showFestivals || birthdayEnabled)
     ? trailCelebrations(tripStops, festivalFilter, birthdays) : [], [tripStops, showFestivals, festivalFilter, birthdayEnabled, birthdays]);
-  const mapCelebration = activeStop ? celebrationLabel(photoCelebrations(activeStop.photo, festivalFilter, birthdays)
+  const mapCelebration = mapContextPhoto ? celebrationLabel(photoCelebrations(mapContextPhoto, festivalFilter, birthdays)
     .filter(item => !item.id.startsWith('holiday-break:'))) : undefined;
-  const activeWeather = photoWeather.stateFor(activeStop?.photo);
+  const mapWeather = mapWeatherVisible ? photoWeather.stateFor(mapContextPhoto).display : undefined;
   const displayDay = displayStop ? contextDay(displayStop.photo)?.date : undefined;
   const localDay = displayDay && displayDay !== displayStop?.photo.takenAt.slice(0, 10) ? displayDay : undefined;
   const displayCelebration = displayStop ? celebrationLabel(photoCelebrations(displayStop.photo, festivalFilter, birthdays)) : undefined;
@@ -1069,11 +1074,13 @@ function App() {
     return false;
   }, [playback?.status, playbackArea, playbackPhotos, heatRevision]);
   const isMapCovered = startup || panel || discoveryOpen || albumPickerOpen || searching || calendarOpen || iconPicker || speedPicker || cacheOpen || roadOpen || connectionsOpen || choiceOpen || playbackOptionsOpen || Boolean(opened || shareSource);
-  const trailContext: TrailMapContext | undefined = playback && seekDraft === null && (mapCelebration || activeWeather.display) ? {
+  const trailContext: TrailMapContext | undefined = seekDraft === null && (mapCelebration || mapWeather) ? {
     holiday: mapCelebration,
-    weather: activeWeather.display,
+    weather: mapWeather,
+    weatherStyle: mapWeatherStyle,
+    weatherOpacity: mapWeatherOpacity / 100,
     effects: contextEffects,
-    animate: playback.status === 'playing' && !roadMatching && !reducedMotion && activePage && !isMapCovered,
+    animate: (!playback || playback.status === 'playing') && !roadMatching && !reducedMotion && activePage && !isMapCovered,
   } : undefined;
   const trail = useMemo(() => playback && activeStop ? {
     id: playback.id, tripId: playback.tripId, points: playback.points, step: playback.step, seek: playback.seek, photo: activeStop.photo, showLine: showTrailLine,
@@ -1420,9 +1427,28 @@ function App() {
       <a className="native-setting-row" href={path + 'weather-toggle'} role="switch" aria-checked={Boolean(access?.weatherEnabled)}>
         <span>历史天气与后台缓存</span><span className={'context-switch' + (access?.weatherEnabled ? ' is-on' : '')} aria-hidden="true"/>
       </a>
+      <label className="native-setting-row"><span>地图天气</span><input type="checkbox" checked={mapWeatherVisible} onChange={event => {
+        setMapWeatherVisible(event.target.checked); localStorage.setItem('shiguang-hide-map-weather', String(!event.target.checked));
+      }}/></label>
+      {mapWeatherVisible && <>
+      <div className="native-setting-row"><span>天气样式</span>
+        <ChoiceSelect label="天气样式" value={mapWeatherStyle} options={[{value:'overlay',label:'地图大字'}, {value:'glass',label:'磨砂卡片'}]}
+          onOpenChange={setChoiceOpen} onChange={value => {
+            const style = value === 'glass' ? 'glass' : 'overlay';
+            setMapWeatherStyle(style); localStorage.setItem('shiguang-map-weather-style', style);
+          }}/>
+      </div>
+      <label className="native-setting-row weather-opacity-setting">
+        <span>天气显示浓度</span><input type="range" min={20} max={80} step={5} value={mapWeatherOpacity}
+          aria-valuetext={mapWeatherOpacity + '%'} onChange={event => {
+            const opacity = event.target.valueAsNumber;
+            setMapWeatherOpacity(opacity); localStorage.setItem('shiguang-map-weather-opacity', String(opacity));
+          }}/><output>{mapWeatherOpacity}%</output>
+      </label>
       <label className="native-setting-row"><span>天气动态效果</span><input type="checkbox" checked={contextEffects} onChange={event => {
         setContextEffects(event.target.checked); localStorage.setItem('shiguang-hide-context-effects', String(!event.target.checked));
       }}/></label>
+      </>}
       <p className="context-settings-note">节日离线识别。生日读取经授权的本地日历。天气按拍摄日期和区域查询，保存供离线回放。</p>
       {birthdayEnabled && birthdayData.unavailable && <p className="context-settings-note" role="status">部分生日暂未读取，返回应用后会重试。</p>}
     </div>

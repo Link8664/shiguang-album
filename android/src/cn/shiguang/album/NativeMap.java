@@ -804,11 +804,14 @@ final class NativeMap {
             if (weather != null) {
                 String kind = weather.optString("kind");
                 String thermal = weather.optString("thermal");
+                double opacity = context.optDouble("weatherOpacity", .45);
                 trailContextWeather = new MapWeather.Reading(
                         boundedText(weather.optString("label"), 28),
                         boundedText(weather.optString("temperature"), 12),
                         Arrays.asList("sun", "cloud", "rain", "snow", "fog", "storm").contains(kind) ? kind : "none",
-                        Arrays.asList("hot", "cold").contains(thermal) ? thermal : "normal");
+                        Arrays.asList("hot", "cold").contains(thermal) ? thermal : "normal",
+                        !"glass".equals(context.optString("weatherStyle")),
+                        (float) (Double.isFinite(opacity) ? Math.max(.2, Math.min(.8, opacity)) : .45));
             }
             trailContextEffects = context.optBoolean("effects");
             trailContextAnimate = context.optBoolean("animate");

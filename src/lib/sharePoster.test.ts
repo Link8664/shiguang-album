@@ -129,9 +129,13 @@ test('地图优先布局占主体，精确位置与城市名称默认开启且�
   assert.equal(model.points[0].lat, 31.2184);
   const rect = posterMapLayout(model);
   assert.ok(rect);
-  const contentHeight = 1620 - 1080 * 0.075 - 128 - (1080 * 0.075 + 175);
+  const contentHeight = 1620 - 48 - 46 - (1080 * 0.075 + 175);
   assert.ok(rect.height >= contentHeight * 0.66 && rect.height <= contentHeight * 0.75);
   assert.equal(rect.y, 1080 * 0.075 + 175, '地图应先于照片');
+  const mapOnly = posterMapLayout(buildSharePosterModel(photos, {
+    type: 'route', template: 'atlas', title: '仅地图', includePhotos: false,
+  }))!;
+  assert.ok(1620 - (mapOnly.y + mapOnly.height) <= 130, '仅地图时应扩大地图并收紧下方留白');
 
   const privateModel = buildSharePosterModel(photos, {
     type: 'route', template: 'atlas', title: '不公开位置', includePreciseLocation: false, includeCityNames: false,
