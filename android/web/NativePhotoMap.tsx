@@ -13,6 +13,7 @@ import { DEFAULT_TRAIL_STYLE, TRAIL_COLORS } from './trailStyle';
 import CoordinateProgress, { type PhotoProgress } from './CoordinateProgress';
 
 type Lookup = { keyword: string; request: number };
+const TRAIL_FRAME_RETRY_MS = 30_000;
 
 // Small camera movements reuse the existing detail snapshot, which also
 // includes the surrounding archive. Zooming or a larger pan refines it.
@@ -40,9 +41,10 @@ function clipped(value: string, maximum: number) {
 export default function NativePhotoMap({ path, photos, contextPhotos, selection, viewKey, onSelect, holdCenter, followOutside, onViewportChange, onBrowseViewport,
   onOpenPhoto, onFailure, onMenu, onAlbums, onDiscovery, onShare, shareAvailable, topInset = 0, covered, lookup, onSearch, target, onPlaceArea, trail, onReadyChange,
   devicePosition, onLocateDevice, locateDeviceUrl, locating, progress, onTrailFrame, onInspectProgress, loading, bubbleStyle, trailContext, privacyCover,
-  trailStyle = DEFAULT_TRAIL_STYLE }: PhotoMapProps & {
+  trailStyle = DEFAULT_TRAIL_STYLE, waitingForTiles }: PhotoMapProps & {
   path: string;
   covered: boolean;
+  waitingForTiles: boolean;
   privacyCover?: PrivacyCover;
   onFailure: (reason: string) => void;
   onMenu: () => void;
@@ -79,6 +81,7 @@ export default function NativePhotoMap({ path, photos, contextPhotos, selection,
   const routeRef = useRef<NonNullable<PhotoMapProps['trail']> | undefined>(trail);
   routeRef.current = trail;
   const delivery = useRef({ route: 0, loaded: 0, running: false, requested: false, epoch: 0, retries: 0, lastProgress: 0 });
+  const retryTimer = useRef<number | undefined>(undefined);
   const activeDelivery = useRef(false);
   const transmittedDevice = useRef(0);
   const sendTrail = useRef<() => void>(() => {});
@@ -88,11 +91,20 @@ export default function NativePhotoMap({ path, photos, contextPhotos, selection,
   frameCallback.current = onTrailFrame;
   const [delivered, setDelivered] = useState<{route:number;step:number;seek:number}>();
   const awaitingFrame = ready && !covered && trail && (delivered?.route !== trail.id || delivered.step !== trail.step || delivered.seek !== trail.seek);
-  const mapTrailError = () => latest.current.onFailure('高德轨迹同步失败，已切换离线地图');
+  const retryTrail = () => {
+    if (retryTimer.current !== undefined) return;
+    const state = delivery.current;
+    state.lastProgress = performance.now();
+    const delay = Math.min(4_000, ++state.retries * 550);
+    retryTimer.current = window.setTimeout(() => {
+      retryTimer.current = undefined;
+      if (delivery.current === state) sendTrail.current();
+    }, delay);
+  };
   sendTrail.current = () => {
     const state = delivery.current;
     state.requested = true;
-    if (!activeDelivery.current || state.running || coveredRef.current) return;
+    if (!activeDelivery.current || state.running || coveredRef.current || retryTimer.current !== undefined) return;
     state.running = true;
     void (async () => {
       while (activeDelivery.current && !coveredRef.current && state.requested && delivery.current === state) {
@@ -118,7 +130,7 @@ export default function NativePhotoMap({ path, photos, contextPhotos, selection,
           const jumpSize = routeRef.current.step - start;
           const chunk = jumpSize > MAX_TRAIL_CHUNK_SIZE ? trailChunk(route, start, MAX_TRAIL_CHUNK_SIZE) : trailChunk(route, start);
           if (!await command(path, instance, chunk).done) {
-            if (delivery.current === state) mapTrailError();
+            if (delivery.current === state) retryTrail();
             return;
           }
           if (epoch !== state.epoch) break;
@@ -141,7 +153,7 @@ export default function NativePhotoMap({ path, photos, contextPhotos, selection,
           cameraMotion: Boolean(latestRoute.cameraMotion), cameraSpeed: latestRoute.cameraSpeed ?? 1,
           waitForMap: Boolean(latestRoute.waitForMap),
         }).done;
-        if (!forwarded && delivery.current === state) { mapTrailError(); return; }
+        if (!forwarded && delivery.current === state) { retryTrail(); return; }
       }
     })().finally(() => {
       state.running = false;
@@ -173,18 +185,18 @@ export default function NativePhotoMap({ path, photos, contextPhotos, selection,
         case 'album-map-trail-sync': {
           const route = routeRef.current;
           if (!route || route.id !== data[0] || !Number.isInteger(data[1]) || data[1] < 0 || data[1] > route.points.length) break;
-          if (++state.retries > 3) { mapTrailError(); break; }
           state.epoch++;
           state.route = route.id;
           state.loaded = data[1];
-          state.lastProgress = performance.now();
-          sendTrail.current();
+          retryTrail();
           break;
         }
         case 'album-map-trail-frame': {
           const route = routeRef.current;
           const seek = Number(data[2] ?? 0);
           if (route && route.id === data[0] && route.step === data[1] && route.seek === seek) {
+            window.clearTimeout(retryTimer.current);
+            retryTimer.current = undefined;
             state.retries = 0;
             state.lastProgress = performance.now();
             setDelivered(current => current && current.route === data[0] && current.step === data[1] && current.seek === seek ? current : {route:data[0],step:data[1],seek});
@@ -244,6 +256,8 @@ export default function NativePhotoMap({ path, photos, contextPhotos, selection,
     return () => {
       events.forEach(name => window.removeEventListener(name, listen));
       activeDelivery.current = false;
+      window.clearTimeout(retryTimer.current);
+      retryTimer.current = undefined;
       window.clearTimeout(detailTimer.current);
       detailTimer.current = undefined;
       state.epoch++;
@@ -340,25 +354,31 @@ export default function NativePhotoMap({ path, photos, contextPhotos, selection,
   }, [path, instance, ready, covered, trailContext]);
 
   useEffect(() => {
-    if (!awaitingFrame) return;
+    if (!awaitingFrame || waitingForTiles) return;
     delivery.current.lastProgress = performance.now();
     const timer = window.setInterval(() => {
-      if (performance.now() - delivery.current.lastProgress > 10000) mapTrailError();
+      if (performance.now() - delivery.current.lastProgress > TRAIL_FRAME_RETRY_MS) {
+        delivery.current.lastProgress = performance.now();
+        sendTrail.current();
+      }
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [awaitingFrame, trail?.id, trail?.step, trail?.seek]);
+  }, [awaitingFrame, waitingForTiles, trail?.id, trail?.step, trail?.seek]);
 
   useEffect(() => {
     if (!ready || covered) return;
+    let retry: number | undefined, active = true;
     setConverting(true);
-    const sent = command(path, instance, { type: 'heat', scope: viewKey, buckets: heat });
-    heatSequence.current = sent.sequence;
-    // The matching SDK callback marks the coordinate conversion complete.
-    void sent.done.then(success => {
-      if (!success && heatSequence.current === sent.sequence && activeDelivery.current) {
-        latest.current.onFailure('高德坐标同步失败，已切换离线地图');
-      }
-    });
+    const sendHeat = () => {
+      const sent = command(path, instance, { type: 'heat', scope: viewKey, buckets: heat });
+      heatSequence.current = sent.sequence;
+      // The matching SDK callback marks the coordinate conversion complete.
+      void sent.done.then(success => {
+        if (!success && active && activeDelivery.current) retry = window.setTimeout(sendHeat, 3_000);
+      });
+    };
+    sendHeat();
+    return () => { active = false; window.clearTimeout(retry); };
   }, [path, instance, viewKey, ready, covered, heat]);
 
   useEffect(() => {

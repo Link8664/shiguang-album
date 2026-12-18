@@ -38,6 +38,8 @@ final class ReplayRecorder {
     private int retiring;
     private boolean resumed;
     private boolean closed;
+    private boolean mapLoading;
+    private long mapLoadVersion;
 
     private static final class Job {
         final long id;
@@ -119,6 +121,23 @@ final class ReplayRecorder {
         } else wake(0);
     }
 
+    void setMapLoading(boolean value) {
+        if (closed) return;
+        long version = ++mapLoadVersion;
+        if (value) {
+            if (!mapLoading && active != null) active.epoch++;
+            mapLoading = true;
+            ui.removeCallbacks(nextFrame);
+        } else if (mapLoading) {
+            // Let the prepared map replace the waiting cover before PixelCopy resumes.
+            viewport.postOnAnimation(() -> viewport.postOnAnimation(() -> {
+                if (closed || version != mapLoadVersion) return;
+                mapLoading = false;
+                wake(0);
+            }));
+        }
+    }
+
     File movie(long id) { return id == completedId && completed != null && completed.isFile() ? completed : null; }
 
     void reset() {
@@ -135,7 +154,7 @@ final class ReplayRecorder {
     }
 
     private void wake(long delay) {
-        if (!closed && resumed && retiring == 0 && active != null && active.running && !active.inFlight && !ui.hasCallbacks(nextFrame)) {
+        if (!closed && resumed && !mapLoading && retiring == 0 && active != null && active.running && !active.inFlight && !ui.hasCallbacks(nextFrame)) {
             ui.postDelayed(nextFrame, delay);
         }
     }
@@ -148,7 +167,7 @@ final class ReplayRecorder {
 
     private void capture() {
         Job job = active;
-        if (job == null || !job.running || job.inFlight || !resumed) return;
+        if (job == null || !job.running || job.inFlight || !resumed || mapLoading) return;
         int width = viewport.getWidth(), height = viewport.getHeight();
         if (!visible.getAsBoolean() || width <= 0 || height <= 0) {
             if (!job.gated) { job.gated = true; job.epoch++; }

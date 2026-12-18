@@ -3,6 +3,7 @@ import test from 'node:test';
 import { calendarText, festivalsForDate } from '../../android/web/photoContext.ts';
 import { mapCelebrationLanguage, mapTextLanguage, mapTextReadouts, mapTextVerticalUnits, readMapTextPreferences } from '../../android/web/mapText.ts';
 import { createCityIndex, playbackPlace } from '../../android/web/geoAlbums.ts';
+import { captureLightReadout } from '../../android/web/captureLight.ts';
 
 test('地图文字保留旧版天气样式并校正超出范围的字体和位置', () => {
   const migrated = readMapTextPreferences(null, 'glass');
@@ -51,4 +52,18 @@ test('竖排把年份、温度和组合 emoji 作为一个单位', () => {
   assert.deepEqual(mapTextVerticalUnits('2026年10月1日'), ['2026', '年', '10', '月', '1', '日']);
   assert.deepEqual(mapTextVerticalUnits('−2.5～3℃'), ['−2.5～3℃']);
   assert.deepEqual(mapTextVerticalUnits('生日👩‍👧'), ['生', '日', '👩‍👧']);
+  assert.deepEqual(mapTextVerticalUnits('日出 06:45'), ['日', '出', '06:45']);
+});
+
+test('日出日落沿用旧显示开关，并能独立保存地图样式和图形', () => {
+  const sunlight = captureLightReadout({ minute: 1000, period: '傍晚', sun: { sunrise: 407, sunset: 1012 } });
+  const hidden = readMapTextPreferences(null, null, 'false');
+  assert.deepEqual(mapTextReadouts(hidden, { sunlight }), []);
+  const saved = readMapTextPreferences('{"sunEnabled":true,"layouts":{"sun":{"style":"plain","size":16,"x":82,"y":7,"vertical":true}}}', null, 'false');
+  const [readout] = mapTextReadouts(saved, { sunlight });
+  assert.deepEqual({ ...readout, sunArc: undefined }, {
+    layer: 'sun', style: 'plain', size: 16, x: 82, y: 7, vertical: true,
+    lines: ['傍晚 16:40', '日出 06:47', '日落 16:52'], sunArc: undefined,
+  });
+  assert.ok(readout.sunArc && readout.sunArc.marker[1] < readout.sunArc.horizon);
 });

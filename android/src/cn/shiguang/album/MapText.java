@@ -5,6 +5,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.Shader;
 import android.graphics.Typeface;
 
@@ -22,6 +23,40 @@ final class MapText {
     private static final Locale SIMPLIFIED = Locale.SIMPLIFIED_CHINESE;
     private static final Locale TRADITIONAL = Locale.TRADITIONAL_CHINESE;
 
+    private static final class SunArc {
+        final float[] points;
+        final float markerX, markerY, horizon;
+
+        SunArc(float[] points, float markerX, float markerY, float horizon) {
+            this.points = points;
+            this.markerX = markerX;
+            this.markerY = markerY;
+            this.horizon = horizon;
+        }
+
+        static SunArc read(JSONObject value) {
+            if (value == null) return null;
+            JSONArray curve = value.optJSONArray("curve"), marker = value.optJSONArray("marker");
+            double horizon = value.optDouble("horizon");
+            if (curve == null || curve.length() < 2 || curve.length() > 56 || !unit(horizon)) return null;
+            float[] points = new float[curve.length() * 2];
+            for (int index = 0; index < curve.length(); index++) {
+                JSONArray point = curve.optJSONArray(index);
+                if (!pointIsValid(point)) return null;
+                points[2 * index] = (float) point.optDouble(0);
+                points[2 * index + 1] = (float) point.optDouble(1);
+            }
+            if (!pointIsValid(marker)) return null;
+            return new SunArc(points, (float) marker.optDouble(0), (float) marker.optDouble(1), (float) horizon);
+        }
+
+        private static boolean pointIsValid(JSONArray point) {
+            return point != null && unit(point.optDouble(0)) && unit(point.optDouble(1));
+        }
+
+        private static boolean unit(double value) { return value >= 0 && value <= 1; }
+    }
+
     static final class Readout {
         final String layer;
         final String style;
@@ -31,6 +66,7 @@ final class MapText {
         final boolean vertical;
         final boolean traditional;
         final List<List<String>> lines;
+        final SunArc sunArc;
 
         Readout(JSONObject value, boolean traditional, List<List<String>> lines) {
             layer = value.optString("layer");
@@ -41,18 +77,19 @@ final class MapText {
             vertical = value.optBoolean("vertical");
             this.traditional = traditional;
             this.lines = lines;
+            sunArc = "sun".equals(layer) ? SunArc.read(value.optJSONObject("sunArc")) : null;
         }
     }
 
     static List<Readout> read(JSONArray values, String language) {
         if (values == null) return Collections.emptyList();
-        List<Readout> output = new ArrayList<>(4);
-        for (int index = 0; index < Math.min(values.length(), 4); index++) {
+        List<Readout> output = new ArrayList<>(5);
+        for (int index = 0; index < Math.min(values.length(), 5); index++) {
             JSONObject value = values.optJSONObject(index);
             if (value == null) continue;
             JSONArray lines = value.optJSONArray("lines");
             String layer = value.optString("layer"), style = value.optString("style");
-            if (lines == null || !("weather".equals(layer) || "holiday".equals(layer) || "date".equals(layer) || "place".equals(layer))
+            if (lines == null || !("weather".equals(layer) || "holiday".equals(layer) || "date".equals(layer) || "place".equals(layer) || "sun".equals(layer))
                     || !("overlay".equals(style) || "glass".equals(style) || "plain".equals(style) || "stamp".equals(style))) continue;
             List<List<String>> content = new ArrayList<>(3);
             for (int line = 0; line < Math.min(lines.length(), 3); line++) {
@@ -105,19 +142,32 @@ final class MapText {
         final Readout value;
         final List<Line> lines;
         final float width, height, padX, padY, gap;
+        final float chartWidth, chartHeight;
+        final Path chart;
         final Shader dayGlass, nightGlass;
 
-        Layout(Readout value, List<Line> lines, float width, float height, float padX, float padY, float gap) {
+        Layout(Readout value, List<Line> lines, float width, float height, float padX, float padY, float gap, float density) {
             this.value = value;
             this.lines = lines;
-            this.width = width;
-            this.height = height;
+            chartWidth = value.sunArc == null ? 0 : value.size * density * 7.5f;
+            chartHeight = chartWidth * 30f / 144f;
+            this.width = Math.max(width, chartWidth + padX * 2);
+            this.height = height + (value.sunArc == null ? 0 : chartHeight + 2 * density);
             this.padX = padX;
             this.padY = padY;
             this.gap = gap;
+            if (value.sunArc == null) chart = null;
+            else {
+                chart = new Path();
+                float[] points = value.sunArc.points;
+                chart.moveTo(points[0] * chartWidth, points[1] * chartHeight);
+                for (int index = 2; index < points.length; index += 2) {
+                    chart.lineTo(points[index] * chartWidth, points[index + 1] * chartHeight);
+                }
+            }
             if ("glass".equals(value.style)) {
-                dayGlass = new LinearGradient(0, 0, width * .25f, height, 0xe8f8fefd, 0xb0daedf1, Shader.TileMode.CLAMP);
-                nightGlass = new LinearGradient(0, 0, width * .25f, height, 0xe13a5363, 0xbb172c38, Shader.TileMode.CLAMP);
+                dayGlass = new LinearGradient(0, 0, this.width * .25f, this.height, 0xe8f8fefd, 0xb0daedf1, Shader.TileMode.CLAMP);
+                nightGlass = new LinearGradient(0, 0, this.width * .25f, this.height, 0xe13a5363, 0xbb172c38, Shader.TileMode.CLAMP);
             } else {
                 dayGlass = null;
                 nightGlass = null;
@@ -180,7 +230,7 @@ final class MapText {
             }
             lines.add(new Line(text, typeface, size, lineWidth, lineHeight, icon));
         }
-        return new Layout(value, lines, width + padX * 2, height + padY * 2, padX, padY, gap);
+        return new Layout(value, lines, width + padX * 2, height + padY * 2, padX, padY, gap, density);
     }
 
     void draw(Canvas canvas, int width, int height, int attributionHeight, List<Readout> readouts,
@@ -263,6 +313,27 @@ final class MapText {
             }
         }
         paint.clearShadowLayer();
+        if (block.chart != null) drawSunArc(canvas, block, ink);
+    }
+
+    private void drawSunArc(Canvas canvas, Layout block, int ink) {
+        SunArc plot = block.value.sunArc;
+        int saved = canvas.save();
+        canvas.translate((block.width - block.chartWidth) / 2, block.height - block.padY - block.chartHeight);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(1.2f * density);
+        paint.setStrokeCap(Paint.Cap.ROUND);
+        paint.setStrokeJoin(Paint.Join.ROUND);
+        float horizon = plot.horizon * block.chartHeight;
+        paint.setColor(alpha(ink, .32f));
+        canvas.drawLine(plot.points[0] * block.chartWidth, horizon,
+                plot.points[plot.points.length - 2] * block.chartWidth, horizon, paint);
+        paint.setColor(alpha(ink, .72f));
+        canvas.drawPath(block.chart, paint);
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(ink);
+        canvas.drawCircle(plot.markerX * block.chartWidth, plot.markerY * block.chartHeight, 3.2f * block.chartWidth / 144f, paint);
+        canvas.restoreToCount(saved);
     }
 
     private static int alpha(int color, float opacity) {

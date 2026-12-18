@@ -7,10 +7,12 @@ import {
 } from './mapText.ts';
 import type { TrailWeather } from './TrailMapContext.ts';
 import { calendarText } from './photoContext.ts';
+import { captureLightReadout } from './captureLight.ts';
 
 const styleNames = { overlay: '浮光大字', glass: '磨砂卡片', plain: '极简文字', stamp: '印章边框' };
 const dateFieldNames = { gregorian: '公历年月日', weekday: '星期', lunar: '农历' };
 const sampleWeather: TrailWeather = { label: '多云', temperature: '21℃', kind: 'cloud', thermal: 'normal' };
+const sampleSunlight = captureLightReadout({ minute: 16 * 60 + 20, period: '下午', sun: { sunrise: 6 * 60 + 14, sunset: 17 * 60 + 42 } });
 
 export default function MapTextSettings({ value, onChange, onClose, weatherOpacity, onWeatherOpacityChange }: {
   value: MapTextPreferences;
@@ -29,9 +31,9 @@ export default function MapTextSettings({ value, onChange, onClose, weatherOpaci
   });
   const previewDay = value.dateSource === 'today' ? dateForDevice() : '2026-10-01';
   const previewDate = useMemo(() => calendarText(previewDay), [previewDay]);
-  const preview = mapTextReadouts({ ...value, dateEnabled: true, placeEnabled: true }, {
+  const preview = mapTextReadouts({ ...value, dateEnabled: true, placeEnabled: true, sunEnabled: true }, {
     weather: sampleWeather, holiday: mapTextLanguage('国庆节', value.language),
-    date: previewDate, place: ['苏州', '江苏省'],
+    date: previewDate, place: ['苏州', '江苏省'], sunlight: layer === 'sun' || value.sunEnabled ? sampleSunlight : undefined,
   });
   const position = (key: 'x' | 'y', name: string) => <label className="map-text-slider">
     <span>{name}</span><input type="range" min={0} max={100} value={layout[key]}
@@ -79,6 +81,10 @@ export default function MapTextSettings({ value, onChange, onClose, weatherOpaci
       {layer === 'place' && <div className="map-text-calendar-fields">
         <label><input type="checkbox" checked={value.placeEnabled}
           onChange={event => onChange({ ...value, placeEnabled: event.target.checked })}/>回放时显示地名</label>
+      </div>}
+      {layer === 'sun' && <div className="map-text-calendar-fields">
+        <label><input type="checkbox" checked={value.sunEnabled}
+          onChange={event => onChange({ ...value, sunEnabled: event.target.checked })}/>回放时在地图上显示日出日落</label>
       </div>}
       {layer === 'date' && <div className="map-text-calendar-fields">
         <label><input type="checkbox" checked={value.dateEnabled}

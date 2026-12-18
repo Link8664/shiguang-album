@@ -71,6 +71,11 @@
 }
 .map-text-block[data-vertical='true'] { flex-direction: row-reverse; align-items: flex-start; gap: .22em; }
 .map-text-block[data-vertical='true'] .map-text-line { flex-direction: column; gap: 0; }
+.map-sun-content, .map-sun-lines { display: flex; flex-direction: column; gap: 2px; }
+.map-text-block[data-vertical='true'] .map-sun-lines { flex-direction: row-reverse; gap: .22em; }
+.map-sun-arc { align-self: center; display: block; width: 7.5em; height: auto; }
+.map-sun-arc path, .map-sun-arc polyline { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.map-sun-arc circle { fill: currentColor; }
 
 .map-text-settings { padding: 6px 0 4px; }
 .map-text-choices { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 5px; }
@@ -79,7 +84,7 @@
   border-radius: 8px; color: var(--app-text); background: var(--app-surface-raised); font-size: 12px;
 }
 .map-text-choices button[aria-pressed='true'] { color: var(--app-accent); background: var(--app-selected); border-color: var(--app-accent); }
-.map-text-layer-choices button { font-size: 14px; }
+.map-text-layer-choices button { padding-inline: 2px; font-size: clamp(11px, 3.4vw, 14px); white-space: nowrap; }
 .map-text-preview {
   position: relative; height: clamp(142px, 24dvh, 202px); margin-top: 8px; overflow: hidden;
   border: 1px solid var(--app-line); border-radius: 13px;

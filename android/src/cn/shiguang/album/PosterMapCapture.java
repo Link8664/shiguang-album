@@ -31,7 +31,7 @@ import java.util.function.BooleanSupplier;
 
 /** A short-lived, WebView-covered AMap used only for official SDK screenshots. */
 final class PosterMapCapture {
-    private static final long REQUEST_TIMEOUT_MS = 14_000;
+    private static final long REQUEST_TIMEOUT_MS = 45_000;
     private static final double EQUATOR_METERS_PER_DEGREE = 111_319.49079327358;
     private static final float POSTER_LOGO_SCALE = 0.75f;
     private final Activity activity;

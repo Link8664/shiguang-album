@@ -83,3 +83,25 @@ export function sunArcPoint(minute: number, sun: SunWindow) {
     : 17 * Math.sin((minute - rise) / (set - rise) * Math.PI);
   return { x: SUN_ARC.inset + (SUN_ARC.width - SUN_ARC.inset * 2) * minute / 1440, y: SUN_ARC.horizon - altitude };
 }
+
+export type SunArcPlot = {
+  curve: readonly (readonly [number, number])[];
+  marker: readonly [number, number];
+  horizon: number;
+};
+
+export function captureLightReadout(light?: CaptureLight) {
+  if (!light) return undefined;
+  const title = `${light.period} ${clockText(light.minute)}`;
+  if (!light.sun) return { title };
+  const sun = light.sun;
+  const plotPoint = (minute: number): readonly [number, number] => {
+    const { x, y } = sunArcPoint(minute, sun);
+    return [Number((x / SUN_ARC.width).toFixed(4)), Number((y / SUN_ARC.height).toFixed(4))];
+  };
+  const samples = [...Array.from({ length: 25 }, (_, index) => index * 60), sun.sunrise, sun.sunset].sort((a, b) => a - b);
+  const plot: SunArcPlot = { curve: samples.map(plotPoint), marker: plotPoint(light.minute), horizon: SUN_ARC.horizon / SUN_ARC.height };
+  return { title, sunrise: `日出 ${clockText(sun.sunrise)}`, sunset: `日落 ${clockText(sun.sunset)}`, plot };
+}
+
+export type CaptureLightReadout = NonNullable<ReturnType<typeof captureLightReadout>>;

@@ -210,7 +210,12 @@ body { background:#f5f6f1 }
 }
 .trail-seek input[type=range]:disabled { opacity:.55; }
 .trail-seek input[type=range]:focus-visible { outline:2px solid currentColor; outline-offset:2px; border-radius:8px; }
-.trail-seek-dates { display:flex; justify-content:space-between; gap:4px; font-size:10px; line-height:1.2; color:var(--app-muted); font-variant-numeric:tabular-nums; }
+.trail-seek-dates {
+  display:grid; grid-template-columns:auto minmax(0,1fr) auto; gap:8px; align-items:center;
+  height:14px; overflow:hidden; white-space:nowrap;
+  font-size:10px; line-height:1.2; color:var(--app-muted); font-variant-numeric:tabular-nums;
+}
+.trail-seek-status { min-width:0; overflow:hidden; text-align:center; }
 .trail-status button { color:inherit; }
 .trail-status .trail-preview { display:grid; place-items:center; flex:0 0 34px; height:34px; padding:0; border-radius:8px; overflow:hidden; background:var(--app-control-fill); }
 .trail-preview img { display:block; width:100%; height:100%; object-fit:cover; }
@@ -221,12 +226,11 @@ body { background:#f5f6f1 }
 .trail-controls .trail-speed { flex-basis:52px; border-radius:999px; font-variant-numeric:tabular-nums; font-size:14px; font-weight:650; background:var(--app-control-fill); }
 .trail-controls .trail-exit { margin-inline-start:auto; }
 .trail-controls .trail-play-now { min-height:42px; padding:0 14px; border-radius:999px; background:var(--app-accent); color:var(--app-button-fg); }
-.trail-preparation { display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; padding:1px 2px; color:var(--app-muted); font-size:11px; }
-.trail-road-progress { display:flex; flex:1 1 135px; gap:8px; align-items:center; white-space:nowrap; }
-.trail-road-progress progress { flex:1; min-width:24px; height:3px; accent-color:var(--app-accent); }
-.trail-road-progress small { font-variant-numeric:tabular-nums; font-size:11px; color:var(--app-accent); }
-.trail-map-wait { display:inline-flex; gap:6px; align-items:center; white-space:nowrap; }
-.trail-map-wait i { width:10px; height:10px; border-radius:50%; border:1px solid var(--app-line); border-top-color:var(--app-accent); animation:trail-tile-wait .85s linear infinite; }
+.trail-road-progress { display:flex; justify-content:center; gap:5px; align-items:center; }
+.trail-road-progress progress { flex:0 1 56px; min-width:0; height:3px; accent-color:var(--app-accent); }
+.trail-road-progress span:last-child { color:var(--app-accent); }
+.trail-map-wait { display:inline-flex; gap:4px; align-items:center; vertical-align:middle; }
+.trail-map-wait i { flex:none; width:8px; height:8px; border-radius:50%; border:1px solid var(--app-line); border-top-color:var(--app-accent); animation:trail-tile-wait .85s linear infinite; }
 @keyframes trail-tile-wait { to { transform:rotate(360deg); } }
 @media (prefers-reduced-motion:reduce) { .trail-map-wait i { animation:none; } }
 .playback-bubble-settings { padding:0 0 6px; color:var(--app-control); font-size:13px; }

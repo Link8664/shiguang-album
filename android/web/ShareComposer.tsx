@@ -330,7 +330,7 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
   const format = motionAvailable ? requestedFormat : 'png';
   const outputReadoutLayers = useMemo(() => ({ ...readoutLayers, place: includeCityNames && readoutLayers.place }), [readoutLayers, includeCityNames]);
   const useWeather = outputReadoutLayers.weather && readoutSettings.weatherAvailable;
-  const useReadouts = useWeather || outputReadoutLayers.holiday || outputReadoutLayers.date || outputReadoutLayers.place;
+  const useReadouts = useWeather || outputReadoutLayers.holiday || outputReadoutLayers.date || outputReadoutLayers.place || outputReadoutLayers.sun;
   const previewMapLayout = posterMapLayout(model);
   const zoomLimit = previewMapLayout ? posterZoomLimit(model.points, previewMapLayout.width, previewMapLayout.height, {
     initialView, initialBounds: precise ? source.initialBounds : undefined, center: precise ? mapCenter : undefined, precise,

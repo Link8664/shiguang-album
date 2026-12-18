@@ -2,6 +2,7 @@ import { mapTextVerticalUnits, type MapTextLanguage, type MapTextReadout } from 
 import type { TrailWeatherKind } from './TrailMapContext.ts';
 import type { PosterMapRect } from './sharePoster.ts';
 import type { SharePosterReadouts } from './sharePosterContext.ts';
+import { SUN_ARC, type SunArcPlot } from './captureLight.ts';
 
 const serif = (language: MapTextLanguage) => language === 'zh-Hant' ? 'Shiguang Festival Serif Hant' : 'Shiguang Festival Serif';
 const fonts = new Map<MapTextLanguage, Promise<unknown>>();
@@ -59,6 +60,33 @@ function linesFor(context: CanvasRenderingContext2D, readout: MapTextReadout, la
   });
 }
 
+function drawSunArc(context: CanvasRenderingContext2D, plot: SunArcPlot, left: number, top: number, width: number, height: number) {
+  const alpha = context.globalAlpha;
+  context.shadowBlur = 0;
+  context.shadowOffsetY = 0;
+  context.strokeStyle = context.fillStyle;
+  context.lineWidth = 1.2;
+  context.lineCap = 'round';
+  context.lineJoin = 'round';
+  const horizon = top + plot.horizon * height;
+  context.beginPath();
+  context.moveTo(left + plot.curve[0][0] * width, horizon);
+  context.lineTo(left + plot.curve[plot.curve.length - 1][0] * width, horizon);
+  context.globalAlpha = alpha * .32;
+  context.stroke();
+  context.beginPath();
+  plot.curve.forEach(([x, y], index) => {
+    if (index) context.lineTo(left + x * width, top + y * height);
+    else context.moveTo(left + x * width, top + y * height);
+  });
+  context.globalAlpha = alpha * .72;
+  context.stroke();
+  context.beginPath();
+  context.arc(left + plot.marker[0] * width, top + plot.marker[1] * height, width * 3.2 / SUN_ARC.width, 0, Math.PI * 2);
+  context.globalAlpha = alpha;
+  context.fill();
+}
+
 function drawReadout(context: CanvasRenderingContext2D, readout: MapTextReadout, area: PosterMapRect,
   pixelsPerUnit: number, dark: boolean, language: MapTextLanguage, weatherOpacity: number, kind?: TrailWeatherKind) {
   const stamp = readout.style === 'stamp', glass = readout.style === 'glass', floating = readout.style === 'overlay';
@@ -67,8 +95,10 @@ function drawReadout(context: CanvasRenderingContext2D, readout: MapTextReadout,
   const lines = linesFor(context, readout, language, kind);
   const sum = (dimension: 'width' | 'height') => lines.reduce((total, line) => total + line[dimension], 0) + (lines.length - 1) * gap;
   const max = (dimension: 'width' | 'height') => Math.max(...lines.map(line => line[dimension]));
-  const width = 2 * padX + (readout.vertical ? sum('width') : max('width'));
-  const height = 2 * padY + (readout.vertical ? max('height') : sum('height'));
+  const chartWidth = readout.sunArc ? readout.size * 7.5 : 0;
+  const chartHeight = chartWidth * SUN_ARC.height / SUN_ARC.width;
+  const width = 2 * padX + Math.max(chartWidth, readout.vertical ? sum('width') : max('width'));
+  const height = 2 * padY + (readout.vertical ? max('height') : sum('height')) + (readout.sunArc ? chartHeight + 2 : 0);
   if (width <= 0 || height <= 0) return;
   const scale = Math.min(pixelsPerUnit, area.width / width, area.height / height);
   const ink = stamp ? dark ? '#ffe0bb' : '#78433c' : dark ? '#eef8f8' : '#183a3a';
@@ -128,6 +158,7 @@ function drawReadout(context: CanvasRenderingContext2D, readout: MapTextReadout,
       y += line.height + gap;
     }
   }
+  if (readout.sunArc) drawSunArc(context, readout.sunArc, (width - chartWidth) / 2, height - padY - chartHeight, chartWidth, chartHeight);
   context.restore();
 }
 

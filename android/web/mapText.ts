@@ -1,9 +1,10 @@
 import type { calendarText, Celebration } from './photoContext.ts';
 import type { TrailWeather } from './TrailMapContext.ts';
+import type { CaptureLightReadout, SunArcPlot } from './captureLight.ts';
 
 export const MAP_TEXT_STORAGE_KEY = 'shiguang-map-text';
-export const MAP_TEXT_LAYERS = ['weather', 'holiday', 'date', 'place'] as const;
-export const MAP_TEXT_LAYER_NAMES = { weather: '天气', holiday: '节日', date: '日期', place: '地名' } as const;
+export const MAP_TEXT_LAYERS = ['weather', 'holiday', 'date', 'place', 'sun'] as const;
+export const MAP_TEXT_LAYER_NAMES = { weather: '天气', holiday: '节日', date: '日期', place: '地名', sun: '日出日落' } as const;
 export const MAP_TEXT_STYLES = ['overlay', 'glass', 'plain', 'stamp'] as const;
 export const MAP_TEXT_MIN_SIZE = 12;
 export const MAP_TEXT_MAX_SIZE = 68;
@@ -12,7 +13,7 @@ export type MapTextLayer = typeof MAP_TEXT_LAYERS[number];
 export type MapTextStyle = typeof MAP_TEXT_STYLES[number];
 export type MapTextLanguage = 'zh-Hans' | 'zh-Hant';
 export type MapTextLayout = { style: MapTextStyle; size: number; x: number; y: number; vertical: boolean };
-export type MapTextReadout = MapTextLayout & { layer: MapTextLayer; lines: readonly string[] };
+export type MapTextReadout = MapTextLayout & { layer: MapTextLayer; lines: readonly string[]; sunArc?: SunArcPlot };
 export type MapTextPreferences = {
   language: MapTextLanguage;
   layouts: Record<MapTextLayer, MapTextLayout>;
@@ -20,6 +21,7 @@ export type MapTextPreferences = {
   dateSource: 'photo' | 'today';
   dateFields: { gregorian: boolean; weekday: boolean; lunar: boolean };
   placeEnabled: boolean;
+  sunEnabled: boolean;
 };
 
 const templates: Record<MapTextLayer, MapTextLayout> = {
@@ -27,12 +29,14 @@ const templates: Record<MapTextLayer, MapTextLayout> = {
   holiday: { style: 'overlay', size: 23, x: 99, y: 27, vertical: false },
   date: { style: 'glass', size: 17, x: 50, y: 99, vertical: false },
   place: { style: 'glass', size: 18, x: 100, y: 0, vertical: false },
+  sun: { style: 'glass', size: 14, x: 64, y: 4, vertical: false },
 };
 const sizes: Record<MapTextLayer, Record<MapTextStyle, number>> = {
   weather: { overlay: 54, glass: 26, plain: 23, stamp: 25 },
   holiday: { overlay: 23, glass: 20, plain: 20, stamp: 24 },
   date: { overlay: 21, glass: 17, plain: 16, stamp: 18 },
   place: { overlay: 22, glass: 18, plain: 17, stamp: 19 },
+  sun: { overlay: 17, glass: 14, plain: 14, stamp: 15 },
 };
 
 export function defaultMapTextSize(layer: MapTextLayer, style: MapTextStyle) {
@@ -51,7 +55,8 @@ function bounded(value: unknown, fallback: number, min: number, max: number) {
   return typeof value === 'number' && Number.isFinite(value) ? Math.round(Math.max(min, Math.min(max, value))) : fallback;
 }
 
-export function readMapTextPreferences(raw: string | null, legacyWeatherStyle: string | null = null): MapTextPreferences {
+export function readMapTextPreferences(raw: string | null, legacyWeatherStyle: string | null = null,
+  legacyCaptureLight: string | null = null): MapTextPreferences {
   let saved: Record<string, unknown> = {};
   try { saved = record(JSON.parse(raw ?? 'null')); } catch { /* Use the default layout for invalid preferences. */ }
   const layouts = record(saved.layouts);
@@ -69,11 +74,12 @@ export function readMapTextPreferences(raw: string | null, legacyWeatherStyle: s
   const dateFields = record(saved.dateFields);
   return {
     language: saved.language === 'zh-Hant' ? 'zh-Hant' : 'zh-Hans',
-    layouts: { weather: layout('weather'), holiday: layout('holiday'), date: layout('date'), place: layout('place') },
+    layouts: { weather: layout('weather'), holiday: layout('holiday'), date: layout('date'), place: layout('place'), sun: layout('sun') },
     dateEnabled: saved.dateEnabled !== false,
     dateSource: saved.dateSource === 'today' ? 'today' : 'photo',
     dateFields: { gregorian: dateFields.gregorian !== false, weekday: dateFields.weekday !== false, lunar: dateFields.lunar !== false },
     placeEnabled: saved.placeEnabled !== false,
+    sunEnabled: typeof saved.sunEnabled === 'boolean' ? saved.sunEnabled : legacyCaptureLight !== 'false',
   };
 }
 
@@ -103,8 +109,8 @@ export function dateForDevice(now = new Date()) {
 }
 
 export function mapTextReadouts(preferences: MapTextPreferences,
-  { date, holiday, weather, place }: { date?: ReturnType<typeof calendarText>; holiday?: string; weather?: TrailWeather;
-    place?: readonly string[] }): MapTextReadout[] {
+  { date, holiday, weather, place, sunlight }: { date?: ReturnType<typeof calendarText>; holiday?: string; weather?: TrailWeather;
+    place?: readonly string[]; sunlight?: CaptureLightReadout }): MapTextReadout[] {
   const result: MapTextReadout[] = [];
   const add = (layer: MapTextLayer, lines: readonly string[]) => {
     const text = lines.filter(Boolean);
@@ -115,6 +121,15 @@ export function mapTextReadouts(preferences: MapTextPreferences,
   if (date && preferences.dateEnabled) add('date', (['gregorian', 'weekday', 'lunar'] as const)
     .filter(field => preferences.dateFields[field]).map(field => mapTextLanguage(date[field], preferences.language)));
   if (place && preferences.placeEnabled) add('place', place.map(line => mapTextLanguage(line, preferences.language)));
+  if (sunlight && preferences.sunEnabled) {
+    const layout = preferences.layouts.sun;
+    const lines = [mapTextLanguage(sunlight.title, preferences.language)];
+    if (sunlight.plot) {
+      if (layout.vertical) lines.push(sunlight.sunrise, sunlight.sunset);
+      else lines.push(`${sunlight.sunrise}　${sunlight.sunset}`);
+    }
+    result.push({ layer: 'sun', ...layout, lines, sunArc: sunlight.plot });
+  }
   return result;
 }
 
@@ -122,7 +137,7 @@ const segmenter = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter('zh'
 
 /** Group numerals and temperatures so they remain upright in vertical columns. */
 export function mapTextVerticalUnits(text: string) {
-  return (text.match(/[+−-]?\d+(?:[.～–]\d+)*(?:℃)?|[^\d\s+−-]+|[+−-]/gu) ?? []).flatMap(part => {
+  return (text.match(/[+−-]?\d+(?:[.:～–]\d+)*(?:℃)?|[^\d\s+−-]+|[+−-]/gu) ?? []).flatMap(part => {
     if (/[0-9]/.test(part)) return [part];
     return segmenter ? Array.from(segmenter.segment(part), item => item.segment) : Array.from(part);
   });

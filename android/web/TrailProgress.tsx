@@ -4,12 +4,15 @@ import type { TrailMilestone } from './TrailMapContext';
 const navigationKeys = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown']);
 const markerIntervals = 10;
 
-export default function TrailProgress({ total, step, first, last, waiting, milestones = [], currentDate, onPreview, onCommit, onCancel }: {
+export default function TrailProgress({ total, step, first, last, waiting, mapLoading, routePreparation,
+  milestones = [], currentDate, onPreview, onCommit, onCancel }: {
   total: number;
   step: number;
   first: string;
   last: string;
   waiting: boolean;
+  mapLoading?: 'loading' | 'slow';
+  routePreparation?: { percent?: number };
   milestones?: readonly TrailMilestone[];
   currentDate?: string;
   onPreview: (step: number) => void;
@@ -79,8 +82,17 @@ export default function TrailProgress({ total, step, first, last, waiting, miles
         if (pointer.current !== null || keyboard.current) onPreview(next);
         else onCommit(next);
       }}/>
-    <div className="trail-seek-dates"><span>{first.replaceAll('-', '.')}</span>
-      {waiting && <span role="status">正在定位…</span>}
-      <span>{last.replaceAll('-', '.')}</span></div>
+    <div className="trail-seek-dates">
+      <span>{first.replaceAll('-', '.')}</span>
+      <div className="trail-seek-status" role="status">
+        {routePreparation ? <div className="trail-road-progress">
+          <span>准备路线</span><progress aria-label="路线准备进度" max={100} value={routePreparation.percent}/>
+          {routePreparation.percent !== undefined && <span>{routePreparation.percent}%</span>}
+        </div> : mapLoading ? <span className="trail-map-wait">
+          <i aria-hidden="true"/>{mapLoading === 'slow' ? '高德加载较慢' : '底图加载中'}
+        </span> : waiting ? '正在定位…' : null}
+      </div>
+      <span>{last.replaceAll('-', '.')}</span>
+    </div>
   </div>;
 }

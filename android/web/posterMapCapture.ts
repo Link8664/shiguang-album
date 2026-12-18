@@ -60,7 +60,7 @@ const MAX_METADATA_BYTES = 128 * 1024;
 const MAX_IMAGE_BYTES = 16 * 1024 * 1024;
 const MAX_TEXT_LENGTH = 4096;
 const MAX_COORDINATE = 1e9;
-const CAPTURE_TIMEOUT_MS = 20_000;
+const CAPTURE_TIMEOUT_MS = 52_000;
 const POLL_INTERVAL_MS = 200;
 const PHONE_PATH = /^\/phone\/[A-Za-z0-9_-]+\/$/;
 

@@ -28,7 +28,7 @@ import TrailProgress from './TrailProgress';
 import AlbumBottomSheet from './AlbumBottomSheet';
 import FestivalPicker from './FestivalPicker';
 import MapTextSettings from './MapTextSettings';
-import CaptureLight from './CaptureLight';
+import { captureLight, captureLightReadout } from './captureLight';
 import { estimatePhotoLocations } from './photoLocationEstimates';
 import usePlaybackVideo from './usePlaybackVideo';
 import ExportPrivacyReview from './ExportPrivacyReview';
@@ -204,13 +204,13 @@ function App() {
   const [targetLabel, setTargetLabel] = useState('');
   const [offlineTarget, setOfflineTarget] = useState<PlaceResult | null>(null);
   const [mapReady, setMapReady] = useState(false);
+  const [mapInitialSlow, setMapInitialSlow] = useState(false);
   const [playback, setPlayback] = useState<StopPlayback | null>(null);
   const [seekDraft, setSeekDraft] = useState<number | null>(null);
   const [seekThumbnailStep, setSeekThumbnailStep] = useState<number>();
   const lastSeekPreview = useRef(0);
   const [trailFrameDelivered, setTrailFrameDelivered] = useState<{route:number;step:number;seek:number}>();
-  const [mapWait, setMapWait] = useState<{ route: number; step: number }>();
-  const [showCaptureLight, setShowCaptureLight] = useState(() => localStorage.getItem('shiguang-show-capture-light') !== 'false');
+  const [mapWait, setMapWait] = useState<{ route: number; step: number; seek: number; slow: boolean }>();
   const [showEstimatedLocations, setShowEstimatedLocations] = useState(() => localStorage.getItem('shiguang-estimated-locations') !== 'false');
   const [recordPlayback, setRecordPlayback] = useState(() => localStorage.getItem('shiguang-record-playback') !== 'false');
   const [replayReview, setReplayReview] = useState<ExportAction>();
@@ -271,7 +271,8 @@ function App() {
   const [contextEffects, setContextEffects] = useState(() => localStorage.getItem('shiguang-hide-context-effects') !== 'true');
   const [mapWeatherVisible, setMapWeatherVisible] = useState(() => localStorage.getItem('shiguang-hide-map-weather') !== 'true');
   const [mapTextSettingsOpen, setMapTextSettingsOpen] = useState(false);
-  const [mapText, setMapText] = useState(() => readMapTextPreferences(localStorage.getItem(MAP_TEXT_STORAGE_KEY), localStorage.getItem('shiguang-map-weather-style')));
+  const [mapText, setMapText] = useState(() => readMapTextPreferences(localStorage.getItem(MAP_TEXT_STORAGE_KEY),
+    localStorage.getItem('shiguang-map-weather-style'), localStorage.getItem('shiguang-show-capture-light')));
   const [playbackCityIndex, setPlaybackCityIndex] = useState<CityIndex>();
   const [today, setToday] = useState(dateForDevice);
   const [mapWeatherOpacity, setMapWeatherOpacity] = useState(() => Math.max(20, Math.min(80,
@@ -422,11 +423,17 @@ function App() {
   };
   useEffect(() => {
     const listen = (event: Event) => {
-      const [route, step, waiting] = (event as CustomEvent<[number, number, boolean]>).detail;
-      setMapWait(current => waiting ? { route, step } : current?.route === route && current.step === step ? undefined : current);
+      const [route, step, waiting, seek = 0, slow = false] = (event as CustomEvent<[number, number, boolean, number?, boolean?]>).detail;
+      setMapWait(current => waiting ? { route, step, seek, slow }
+        : current?.route === route && current.step === step && current.seek === seek ? undefined : current);
     };
+    const initialSlow = () => setMapInitialSlow(true);
     window.addEventListener('album-map-trail-wait', listen);
-    return () => window.removeEventListener('album-map-trail-wait', listen);
+    window.addEventListener('album-map-loading-slow', initialSlow);
+    return () => {
+      window.removeEventListener('album-map-trail-wait', listen);
+      window.removeEventListener('album-map-loading-slow', initialSlow);
+    };
   }, []);
   const pauseScan = (paused: boolean) => {
     setScanPaused(paused);
@@ -1085,7 +1092,11 @@ function App() {
   const intervalMs = roadMoveMs ? Math.max(baseIntervalMs, roadMoveMs + 100) : baseIntervalMs;
   const deliveryReady = Boolean(playback && trailFrameDelivered?.route === playback.id
     && trailFrameDelivered.step === playback.step && trailFrameDelivered.seek === playback.seek);
-  const waitingForBasemap = online && Boolean(playback && (mapWait?.route === playback.id && mapWait.step === playback.step || !mapReady));
+  const tileWait = online && playback && mapWait?.route === playback.id && mapWait.step === playback.step && mapWait.seek === playback.seek
+    ? mapWait : undefined;
+  const waitingForBasemap = online && Boolean(playback && (tileWait || !mapReady));
+  const slowBasemap = tileWait?.slow || (!mapReady && mapInitialSlow);
+  const mapLoading = waitingForBasemap ? (slowBasemap ? 'slow' : 'loading') : undefined;
   useEffect(() => {
     if (playback?.status !== 'playing' || roadMatching || choiceOpen || playbackOptionsOpen || mapTextSettingsOpen || trailStyleOpen || privacyCoverOpen || seekDraft !== null || !activePage || startup || panel || discoveryOpen || albumPickerOpen || opened || searching || calendarOpen || weatherFilterOpen || iconPicker || speedPicker || cacheOpen || roadOpen || connectionsOpen || shareSource
         || !deliveryReady || waitingForBasemap) return;
@@ -1153,11 +1164,14 @@ function App() {
   const mapWeather = mapWeatherVisible ? photoWeather.stateFor(mapContextPhoto).display : undefined;
   const mapDate = mapText.dateSource === 'today' || !mapContextPhoto ? today : contextDay(mapContextPhoto)?.date;
   const mapCalendar = useMemo(() => mapText.dateEnabled && mapDate ? calendarText(mapDate) : undefined, [mapDate, mapText.dateEnabled]);
-  const mapReadouts = mapTextReadouts(mapText, { date: mapCalendar, holiday: mapCelebration, weather: mapWeather, place: playbackPlaceLines });
+  const sunlight = useMemo(() => activeStop && mapText.sunEnabled ? captureLightReadout(captureLight(activeStop.photo)) : undefined,
+    [activeStop, mapText.sunEnabled]);
+  const mapReadouts = mapTextReadouts(mapText, { date: mapCalendar, holiday: mapCelebration, weather: mapWeather, place: playbackPlaceLines, sunlight });
   const nativeMapDark = root.dataset.colorScheme === 'dark';
   const shareReadoutSettings = useMemo(() => ({
     preferences: mapText,
-    layers: { weather: weatherEnabled && mapWeatherVisible, holiday: showFestivals, date: mapText.dateEnabled, place: mapText.placeEnabled },
+    layers: { weather: weatherEnabled && mapWeatherVisible, holiday: showFestivals, date: mapText.dateEnabled,
+      place: mapText.placeEnabled, sun: mapText.sunEnabled },
     weatherAvailable: weatherEnabled,
     weatherOpacity: mapWeatherOpacity / 100,
     festivalSelection: festivalSelection ?? true,
@@ -1673,9 +1687,9 @@ function App() {
       <div className="trail-summary-text">
         <div className="trail-summary-date" role="status">
           {displayStop ? formatPhotoDate(displayStop.photo) : playbackMessage
-            || (trackPending ? '正在准备当前范围的拍摄位置' : '正在等待地图加载')}
+            || (trackPending ? '正在准备当前范围的拍摄位置' : mapLoading === 'slow' ? '高德底图仍在加载' : '正在等待地图加载')}
         </div>
-        {displayStop && (displayCelebration || displayWeather.display || localDay || displayStop.photo.positionEstimated) &&
+        {displayStop &&
           <div className="trail-context-summary">
             {displayCelebration && <span className="trail-current-holiday">{displayCelebration}</span>}
             {displayWeather.display && <WeatherReading weather={{ ...displayWeather.display,
@@ -1688,18 +1702,11 @@ function App() {
         {(displayStep + 1).toLocaleString()} / {playback.stops.length.toLocaleString()}
       </small>}
     </div>
-    {showCaptureLight && displayStop && <CaptureLight photo={displayStop.photo}/>}
-    {(roadMatching || waitingForBasemap) && <div className="trail-preparation" role="status">
-      {roadMatching && <div className="trail-road-progress">
-        <span>准备路线</span><progress aria-label="路线准备进度" max={100} value={routeProgressPercent}/>
-        {routeProgressPercent !== undefined && <small>{routeProgressPercent}%</small>}
-      </div>}
-      {waitingForBasemap && <span className="trail-map-wait"><i aria-hidden="true"/>底图加载中</span>}
-    </div>}
     {activeStop && playback && <TrailProgress key={playback.id} total={playback.stops.length} step={displayStep}
       first={contextDay(playback.stops[0].photo)?.date ?? playback.stops[0].photo.takenAt.slice(0, 10)}
       last={contextDay(playback.stops.at(-1)!.photo)?.date ?? playback.stops.at(-1)!.photo.takenAt.slice(0, 10)}
-      waiting={seekSynchronizing && !waitingForBasemap} milestones={milestones} currentDate={displayDay}
+      waiting={seekSynchronizing} mapLoading={mapLoading} routePreparation={roadMatching ? { percent: routeProgressPercent } : undefined}
+      milestones={milestones} currentDate={displayDay}
       onPreview={previewSeek} onCommit={seekTo} onCancel={() => setSeekDraft(null)}/>}
     {playback?.status === 'finished' && replay.video?.status === 'ready' && <div className="replay-video-actions">
       <button type="button" disabled={Boolean(replay.exporting)} onClick={() => setReplayReview('save')}><Download size={16}/>保存回放视频</button>
@@ -1782,10 +1789,8 @@ function App() {
         onChange={event => setMapText({ ...mapText, placeEnabled: event.target.checked })}/>
     </label>
     <label className="playback-option-row">
-      <span>显示拍摄时段</span><input type="checkbox" checked={showCaptureLight} onChange={event => {
-        setShowCaptureLight(event.target.checked);
-        localStorage.setItem('shiguang-show-capture-light', String(event.target.checked));
-      }}/>
+      <span>显示日出日落</span><input type="checkbox" checked={mapText.sunEnabled}
+        onChange={event => setMapText({ ...mapText, sunEnabled: event.target.checked })}/>
     </label>
     {replay.supported && <label className="playback-option-row"><span>回放时同步生成视频</span>
       <input type="checkbox" checked={recordPlayback} onChange={event => toggleRecording(event.target.checked)}/>
@@ -1810,12 +1815,13 @@ function App() {
       <div className="album-workspace">
         <div className={'map-region' + (anniversaryModel ? ' has-anniversary' : '')}>
           {online ? <NativePhotoMap {...mapProps} path={path} covered={isMapCovered} privacyCover={activePrivacyCover}
+            waitingForTiles={Boolean(tileWait)}
             onInspectProgress={inspectProgress}
             locating={locating} loading={loading} progress={coordinateProgress}
             onMenu={openSettings} onAlbums={() => setAlbumPickerOpen(true)} onDiscovery={openDiscovery} onShare={shareCurrent} shareAvailable={!loading && shown.length > 0}
             topInset={anniversaryModel ? 46 : 0}
             onSearch={openSearch} lookup={lookup} target={target} onPlaceArea={onPlaceArea}
-            onReadyChange={ready => { setMapReady(ready); if (!ready) setTrailFrameDelivered(undefined); }} onFailure={reason => {
+            onReadyChange={ready => { setMapReady(ready); setMapInitialSlow(false); if (!ready) setTrailFrameDelivered(undefined); }} onFailure={reason => {
               recordMap(reason);
               setLookup(null); setOnline(false); if (!offlineTarget) clearArea(); setMapError(reason);
             }}/> : <>

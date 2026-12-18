@@ -13,8 +13,8 @@
 .context-route-setting > .choice-select { max-width: 54%; }
 
 .trail-context-summary {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px;
-  min-width: 0; color: var(--app-muted); font-size: 12px;
+  display: flex; align-items: center; gap: 8px; height: 16px; overflow: hidden;
+  min-width: 0; white-space: nowrap; color: var(--app-muted); font-size: 12px;
 }
 .trail-current-holiday {
   max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;

@@ -80,7 +80,8 @@ final class NativeMap {
     private static final double MERCATOR_MAX_LATITUDE = 85.05112878;
     private static final int CAMERA_MOTION_MIN_MS = 300;
     private static final int CAMERA_MOTION_MAX_MS = 3800;
-    private static final int TRAIL_MAP_WAIT_MS = 7500;
+    private static final long BASEMAP_SLOW_MS = 45_000;
+    private static final long TRAIL_SNAPSHOT_TIMEOUT_MS = 3_000;
     private static final String PRIVACY_URL = "https://lbs.amap.com/pages/privacy/";
     private final Activity activity;
     private final FrameLayout host;
@@ -195,15 +196,16 @@ final class NativeMap {
     private LatLng pendingCenter;
     private long mapGeneration;
     private long startedAt;
+    private boolean slowLoadReported;
     private String bubbleShape = "circle";
     private String bubbleSize = "medium";
-    private final Runnable timeout = this::loadingTimedOut;
+    private final Runnable slowLoadNotice = this::reportSlowLoad;
 
-    private void loadingTimedOut() {
-        if (view != null && !loaded) {
-            callbacks.recordMapFailure("地图准备超时 · 20 秒内未收到原生 SDK 底图回调");
-            callbacks.nativeEvent("album-map-failed", JSONObject.quote("高德底图连接超时，已显示离线地图"));
-            hide();
+    private void reportSlowLoad() {
+        if (view != null && !loaded && !slowLoadReported) {
+            slowLoadReported = true;
+            callbacks.recordMapFailure("高德底图加载较慢，继续等待原生 SDK");
+            callbacks.nativeEvent("album-map-loading-slow", "true");
         }
     }
 
@@ -531,7 +533,9 @@ final class NativeMap {
             layer.setLayoutParams(new FrameLayout.LayoutParams(layout));
             view.setVisibility(View.VISIBLE);
             layer.setVisibility(View.VISIBLE);
-            if (!loaded && !handler.hasCallbacks(timeout)) handler.postDelayed(timeout, 20000);
+            if (!loaded && !slowLoadReported && !handler.hasCallbacks(slowLoadNotice)) {
+                handler.postDelayed(slowLoadNotice, Math.max(0, BASEMAP_SLOW_MS - (SystemClock.elapsedRealtime() - startedAt)));
+            }
             scheduleRender();
         } catch (RuntimeException | LinkageError failure) {
             callbacks.recordMapFailure("原生高德初始化失败 · " + failure.getClass().getSimpleName());
@@ -557,6 +561,7 @@ final class NativeMap {
             }
         });
         startedAt = SystemClock.elapsedRealtime();
+        slowLoadReported = false;
         callbacks.recordMapFailure("启动高德 Android SDK " + MapsInitializer.getVersion() + " · 手机直连 · HTTPS");
         view = new TextureMapView(activity, new AMapOptions().mapType(darkMode ? AMap.MAP_TYPE_NIGHT : AMap.MAP_TYPE_NORMAL));
         view.setVisibility(View.INVISIBLE);
@@ -574,7 +579,7 @@ final class NativeMap {
             }
             if (loaded) {
                 updateMapDetail(map.getCameraPosition());
-                if (!route.isEmpty() && trailVisualPosition != null) followTrailIfOutside(trailVisualPosition);
+                if (trailMapWait == null && !route.isEmpty() && trailVisualPosition != null) followTrailIfOutside(trailVisualPosition);
             }
             scheduleRender();
         });
@@ -595,7 +600,7 @@ final class NativeMap {
         map.setOnMapLoadedListener(() -> handler.post(() -> {
             if (generation != mapGeneration || map != activeMap) return;
             loaded = true;
-            handler.removeCallbacks(timeout);
+            handler.removeCallbacks(slowLoadNotice);
             try {
                 softenMapSurface(view, darkMode);
             } catch (RuntimeException failure) {
@@ -650,7 +655,6 @@ final class NativeMap {
             if (generation == mapGeneration && map == activeMap) selectOnMap(tap);
         });
         map.moveCamera(CameraUpdateFactory.newLatLngZoom(new LatLng(35, 105), 4));
-        handler.postDelayed(timeout, 20000);
     }
 
     boolean posterCaptureAvailable() {
@@ -1214,60 +1218,77 @@ final class NativeMap {
 
     private void cancelTrailMapWait() {
         if (trailMapWait == null) return;
-        trailMapWait.close();
+        TrailMapWait pending = trailMapWait;
         trailMapWait = null;
+        pending.close();
+        callbacks.trailBasemapWaiting(false);
     }
-
-    boolean waitingForTrailTiles() { return trailMapWait != null; }
 
     /** Keeps the previous viewport visible while the live SDK prepares the next one. */
     private final class TrailMapWait {
         JSONObject command;
         final int step;
+        final long routeId, seek;
         final LatLng center;
         final CameraPosition motionOrigin;
         final double motionSpan;
         final Runnable retry = () -> sample(false);
-        final Runnable timeout = this::fail;
+        final Runnable slowNotice = () -> {
+            slow = true;
+            signal(true);
+        };
+        Runnable snapshotTimeout;
+        long attempt;
+        boolean slow;
         ImageView cover;
 
         TrailMapWait(JSONObject command, int step, LatLng center, CameraPosition motionOrigin, double motionSpan) {
             this.command = command;
             this.step = step;
+            routeId = trailId;
+            seek = command.optLong("seek");
             this.center = center;
             this.motionOrigin = motionOrigin;
             this.motionSpan = motionSpan;
         }
 
         void start() {
+            callbacks.trailBasemapWaiting(true);
             signal(true);
-            handler.postDelayed(timeout, TRAIL_MAP_WAIT_MS);
+            handler.postDelayed(slowNotice, BASEMAP_SLOW_MS);
             if (center != null && trailVisualPosition != null) sample(true);
             else moveToTarget();
         }
 
         void moveToTarget() {
-            if (center != null) map.moveCamera(CameraUpdateFactory.changeLatLng(center));
-            handler.postDelayed(retry, center == null ? 0 : 120);
+            try {
+                if (center != null) map.moveCamera(CameraUpdateFactory.changeLatLng(center));
+                handler.postDelayed(retry, center == null ? 0 : 180);
+            } catch (RuntimeException failure) { retryLater(); }
         }
 
         void sample(boolean savePrevious) {
-            if (trailMapWait != this) return;
-            final CameraPosition camera = map.getCameraPosition();
-            final int width = view.getWidth(), height = view.getHeight();
-            if (!savePrevious && center != null) {
-                Point point = map.getProjection().toScreenLocation(center);
-                if (point == null || Math.abs(point.x - width / 2) > 4 || Math.abs(point.y - height / 2) > 4) {
-                    handler.postDelayed(retry, 250);
-                    return;
-                }
-            }
+            if (trailMapWait != this || snapshotTimeout != null) return;
             try {
+                final CameraPosition camera = map.getCameraPosition();
+                final int width = view.getWidth(), height = view.getHeight();
+                if (!savePrevious && center != null) {
+                    Point point = map.getProjection().toScreenLocation(center);
+                    if (point == null || Math.abs(point.x - width / 2) > 4 || Math.abs(point.y - height / 2) > 4) {
+                        map.moveCamera(CameraUpdateFactory.changeLatLng(center));
+                        retryLater();
+                        return;
+                    }
+                }
+                long snapshot = ++attempt;
+                snapshotTimeout = () -> missedSnapshot(savePrevious);
+                handler.postDelayed(snapshotTimeout, TRAIL_SNAPSHOT_TIMEOUT_MS);
                 map.getMapScreenShot(new AMap.OnMapScreenShotListener() {
                     @Override public void onMapScreenShot(Bitmap bitmap) { /* Use the SDK render status. */ }
                     @Override public void onMapScreenShot(Bitmap bitmap, int status) {
                         boolean retained = false;
-                        if (trailMapWait == TrailMapWait.this) {
+                        if (trailMapWait == TrailMapWait.this && snapshot == attempt && snapshotTimeout != null) {
+                            clearSnapshotTimeout();
                             boolean ready = status == 1 && bitmap != null && !bitmap.isRecycled() && camera != null
                                     && camera.equals(map.getCameraPosition()) && width == view.getWidth() && height == view.getHeight();
                             if (savePrevious) {
@@ -1284,14 +1305,26 @@ final class NativeMap {
                                 readyTrailWidth = width;
                                 readyTrailHeight = height;
                                 deliver();
-                            } else handler.postDelayed(retry, 250);
+                            } else retryLater();
                         }
                         if (!retained && bitmap != null && !bitmap.isRecycled()) bitmap.recycle();
                     }
                 }, handler);
-            } catch (RuntimeException failure) {
-                fail();
-            }
+            } catch (RuntimeException failure) { missedSnapshot(savePrevious); }
+        }
+
+        void retryLater() { handler.postDelayed(retry, slow ? 1_500 : 500); }
+
+        void missedSnapshot(boolean savePrevious) {
+            if (trailMapWait != this) return;
+            clearSnapshotTimeout();
+            if (savePrevious) moveToTarget();
+            else retryLater();
+        }
+
+        void clearSnapshotTimeout() {
+            if (snapshotTimeout != null) handler.removeCallbacks(snapshotTimeout);
+            snapshotTimeout = null;
         }
 
         void deliver() {
@@ -1302,16 +1335,11 @@ final class NativeMap {
             showTrailStep(command, step, true, from, motionSpan);
         }
 
-        void fail() {
-            if (trailMapWait != this) return;
-            callbacks.nativeEvent("album-map-failed", JSONObject.quote("高德底图加载超时，已切换离线地图继续回放"));
-            hide();
-        }
-
         void close() {
             signal(false);
             handler.removeCallbacks(retry);
-            handler.removeCallbacks(timeout);
+            handler.removeCallbacks(slowNotice);
+            clearSnapshotTimeout();
             if (cover != null) {
                 cover.setImageDrawable(null);
                 host.removeView(cover);
@@ -1321,7 +1349,7 @@ final class NativeMap {
         }
 
         private void signal(boolean waiting) {
-            callbacks.nativeEvent("album-map-trail-wait", new JSONArray(Arrays.asList(trailId, step, waiting)).toString());
+            callbacks.nativeEvent("album-map-trail-wait", new JSONArray(Arrays.asList(routeId, step, waiting, seek, slow)).toString());
         }
     }
 
@@ -2354,7 +2382,7 @@ final class NativeMap {
 
     void hide() {
         requested = false;
-        handler.removeCallbacks(timeout);
+        handler.removeCallbacks(slowLoadNotice);
         cancelTrailMapWait();
         finishTrailAnimation();
         cancelCameraMotion(true);
@@ -2396,7 +2424,7 @@ final class NativeMap {
         deviceAccuracy = null;
         clearDeviceCameraHold();
         fittedTrailId = 0;
-        handler.removeCallbacks(timeout);
+        handler.removeCallbacks(slowLoadNotice);
         if (view != null) {
             if (resumed) view.onPause();
             view.onDestroy();

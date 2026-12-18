@@ -2,9 +2,21 @@ import { useLayoutEffect, useRef, type CSSProperties, type PointerEvent } from '
 import { mapTextVerticalUnits, type MapTextLanguage, type MapTextLayer, type MapTextReadout } from './mapText.ts';
 import { WeatherSymbol } from './WeatherReading.tsx';
 import type { TrailWeatherKind } from './TrailMapContext.ts';
+import { SUN_ARC, type SunArcPlot } from './captureLight.ts';
 import './mapText.css';
 
 type Position = { x: number; y: number };
+
+function SunArc({ plot }: { plot: SunArcPlot }) {
+  const { width, height } = SUN_ARC;
+  const [start] = plot.curve[0], [end] = plot.curve[plot.curve.length - 1];
+  const horizon = plot.horizon * height;
+  return <svg className="map-sun-arc" viewBox={`0 0 ${width} ${height}`} aria-hidden="true">
+    <path d={`M${start * width},${horizon} H${end * width}`} opacity=".32"/>
+    <polyline points={plot.curve.map(([x, y]) => `${x * width},${y * height}`).join(' ')} opacity=".72"/>
+    <circle cx={plot.marker[0] * width} cy={plot.marker[1] * height} r="3.2"/>
+  </svg>;
+}
 
 function MapTextBlock({ readout, weatherKind, edit }: {
   readout: MapTextReadout;
@@ -47,15 +59,16 @@ function MapTextBlock({ readout, weatherKind, edit }: {
     });
   };
 
+  const lines = readout.lines.map((line, index) => <span key={index} aria-hidden="true" className="map-text-line">
+    {readout.layer === 'weather' && index === readout.lines.length - 1 && weatherKind && <WeatherSymbol kind={weatherKind}/>}
+    {readout.vertical ? mapTextVerticalUnits(line).map((unit, i) => <span key={i}>{unit}</span>) : <span>{line}</span>}
+  </span>);
   return <div ref={block} className="map-text-block" data-layer={readout.layer} data-style={readout.style}
     data-vertical={readout.vertical || undefined} data-editable={Boolean(edit) || undefined}
     style={{ '--text-size': `${readout.size}px`, '--text-x': `${readout.x}%`, '--text-y': `${readout.y}%` } as CSSProperties}
     role="group" aria-label={readout.lines.join('，')}
     onPointerDown={start} onPointerMove={drag} onLostPointerCapture={() => { grab.current = undefined; }}>
-    {readout.lines.map((line, index) => <span key={index} aria-hidden="true" className="map-text-line">
-      {readout.layer === 'weather' && index === readout.lines.length - 1 && weatherKind && <WeatherSymbol kind={weatherKind}/>}
-      {readout.vertical ? mapTextVerticalUnits(line).map((unit, i) => <span key={i}>{unit}</span>) : <span>{line}</span>}
-    </span>)}
+    {readout.sunArc ? <div className="map-sun-content"><div className="map-sun-lines">{lines}</div><SunArc plot={readout.sunArc}/></div> : lines}
   </div>;
 }
 

@@ -72,9 +72,17 @@ export default function usePlaybackVideo({ path, id, enabled, finished, playing,
     if (finished) {
       if (active.started) command(active, 'finish');
     } else if (playing && (active.started || ready)) {
-      active.started = true;
-      active.privacy = privacy;
-      command(active, 'run');
+      if (active.phase === 'run') return;
+      const recording = active;
+      // Give the WebView a painted frame with the waiting indicator cleared.
+      let frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(() => {
+          recording.started = true;
+          recording.privacy = privacy;
+          command(recording, 'run');
+        });
+      });
+      return () => cancelAnimationFrame(frame);
     } else if (active.started) command(active, 'hold');
   }, [path, id, enabled, finished, playing, ready, privacy, supported]);
 

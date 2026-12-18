@@ -248,7 +248,7 @@ public final class MainActivity extends Activity {
         nativeMap = new NativeMap(this, content, this, defaultKey);
         replayRecorder = new ReplayRecorder(this, browser,
                 () -> activityResumed && hasWindowFocus() && browser.isShown()
-                        && (LOCAL + "/").equals(browser.getUrl()) && !nativeMap.waitingForTrailTiles(),
+                        && (LOCAL + "/").equals(browser.getUrl()),
                 this::replayStatus);
         if (Build.VERSION.SDK_INT >= 30) {
             getWindow().setDecorFitsSystemWindows(false);
@@ -1059,6 +1059,10 @@ public final class MainActivity extends Activity {
             } catch (SecurityException e) { return failure(403); }
             catch (Exception e) { return failure(500); }
         }
+    }
+
+    void trailBasemapWaiting(boolean waiting) {
+        if (replayRecorder != null) replayRecorder.setMapLoading(waiting);
     }
 
     private void replayStatus(long id, String status, String message) {
