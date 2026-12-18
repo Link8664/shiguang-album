@@ -71,6 +71,9 @@
 .share-keyword-entry button { flex:none; border:0; border-radius:9px; padding:0 15px; color:var(--app-accent); background:var(--app-control-fill); font-size:12px; font-weight:650; }
 .share-privacy label { display:flex; align-items:center; justify-content:space-between; gap:10px; min-height:45px; font-size:13px; }
 .share-privacy label > span { display:flex; align-items:center; gap:7px; }
+.share-privacy-following { color:var(--app-muted); font-size:11px; }
+.share-privacy-cover { display:inline-flex; align-items:center; gap:8px; min-height:40px; padding:4px 9px 4px 5px; border:1px solid var(--app-line); border-radius:9px; background:var(--app-surface-raised); color:var(--app-accent); font-size:12px; }
+.share-privacy-cover .privacy-cover-art { width:29px; height:29px; border-radius:6px; }
 .share-readout-choices { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:5px; }
 .share-readout-choices label { gap:4px; padding:0 7px; border:1px solid var(--app-line); border-radius:9px; background:var(--app-surface-raised); }
 .share-privacy input[type=checkbox],.share-map-wait input { width:43px; height:25px; padding:0; appearance:none; border:1px solid var(--app-switch-outline); border-radius:99px; position:relative; flex:none; background:var(--app-control-fill); }
@@ -137,7 +140,7 @@
 .share-photo-thumb { position:relative; flex:none; width:56px; height:56px; padding:0; border:2px solid transparent; border-radius:10px; overflow:hidden; background:var(--app-photo); }
 .share-photo-thumb[aria-pressed=true] { border-color:var(--app-accent); }
 .share-photo-thumb img { width:100%; height:100%; object-fit:cover; display:block; }
-.share-photo-thumb span { position:absolute; top:3px; right:3px; min-width:18px; height:18px; padding:0 4px; display:grid; place-items:center; border-radius:999px; background:var(--app-accent); color:var(--app-button-fg); font-size:10px; font-weight:700; }
+.share-photo-thumb .share-photo-order { position:absolute; top:3px; right:3px; min-width:18px; height:18px; padding:0 4px; display:grid; place-items:center; border-radius:999px; background:var(--app-accent); color:var(--app-button-fg); font-size:10px; font-weight:700; }
 .share-photo-pages { display:flex; align-items:center; justify-content:space-between; gap:7px; margin-top:9px; color:var(--app-muted); font-size:11px; }
 .share-photo-pages button { min-height:28px; padding:0 9px; border:1px solid var(--app-line); border-radius:8px; background:var(--app-surface); color:var(--app-control); font-size:11px; }
 .share-photo-pages label { display:flex; min-height:28px; align-items:center; gap:4px; }

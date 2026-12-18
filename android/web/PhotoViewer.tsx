@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useContext, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { LoaderCircle, MapPin, MapPinOff, Trash2, X } from 'lucide-react';
 import type { Photo } from '../../src/data';
 import { formatPhotoDate } from '../../src/lib/photos';
 import type { Celebration } from './photoContext';
 import type { WeatherDisplay } from './weatherDisplay';
 import WeatherReading from './WeatherReading';
+import PrivacyCoverArtwork, { PrivacyCoverContext } from './PrivacyCoverArtwork';
 import './photoViewer.css';
 
 type PhotoViewerProps = {
@@ -52,6 +53,7 @@ export default function PhotoViewer({
   weatherStatus,
   contextDate,
 }: PhotoViewerProps) {
+  const privacyCover = useContext(PrivacyCoverContext);
   const index = photos.findIndex(item => item.id === photo.id);
   const pointer = useRef<PointerStart | null>(null);
   const [dragX, setDragX] = useState(0);
@@ -60,6 +62,7 @@ export default function PhotoViewer({
 
   useEffect(() => {
     setDragX(0);
+    if (privacyCover) return;
 
     // Keep preloading bounded to the two immediately adjacent previews.
     for (const adjacent of [photos[index - 1], photos[index + 1]]) {
@@ -67,7 +70,7 @@ export default function PhotoViewer({
       const image = new Image();
       image.src = adjacent.src;
     }
-  }, [index, photo.id, photo.src, photos[index - 1]?.src, photos[index + 1]?.src]);
+  }, [index, photo.id, photo.src, photos[index - 1]?.src, photos[index + 1]?.src, privacyCover]);
 
   const cancelPointer = (element?: HTMLElement) => {
     const active = pointer.current;
@@ -184,7 +187,9 @@ export default function PhotoViewer({
         onPointerUp={finishSwipe}
         onPointerCancel={event => cancelPointer(event.currentTarget)}
       >
-        <img
+        {privacyCover ? <PrivacyCoverArtwork cover={privacyCover} className="privacy-cover-art--viewer"
+          style={{ transform: `translate3d(${dragX}px, 0, 0)` }}/>
+          : <img
           key={photo.id}
           className="photo-viewer__image"
           src={imageSource}
@@ -192,7 +197,7 @@ export default function PhotoViewer({
           draggable="false"
           style={{ transform: `translate3d(${dragX}px, 0, 0)` }}
           onError={() => imageSource !== photo.thumbnail && setFailedSource(photo.src)}
-        />
+        />}
       </div>
 
       <footer className="photo-viewer__details">

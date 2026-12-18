@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useContext, useMemo, useState } from 'react';
+import PrivacyCoverArtwork, { PrivacyCoverContext } from './PrivacyCoverArtwork';
 import {
   ArrowLeft,
   CalendarDays,
@@ -69,10 +70,12 @@ function formatFullDate(time: number) {
 }
 
 function PhotoCollage({ photos, label }: { photos: readonly Photo[]; label: string }) {
+  const privacyCover = useContext(PrivacyCoverContext);
   const visible = photos.slice(0, 4);
   return <div className={`discovery-collage discovery-collage-${Math.max(1, visible.length)}`} aria-label={label}>
     {visible.length ? visible.map(photo => <div key={photo.id} className="discovery-collage-cell">
-      <img src={photoUrl(photo)} alt="" loading="lazy" decoding="async" onError={event => { event.currentTarget.hidden = true; }} />
+      {privacyCover ? <PrivacyCoverArtwork cover={privacyCover}/>
+        : <img src={photoUrl(photo)} alt="" loading="lazy" decoding="async" onError={event => { event.currentTarget.hidden = true; }} />}
     </div>) : <div className="discovery-collage-cell discovery-photo-fallback"><Images aria-hidden="true" /></div>}
   </div>;
 }
@@ -150,6 +153,7 @@ export default function DiscoveryPage({
   onRequestLocation,
   onRetry,
 }: DiscoveryPageProps) {
+  const privacyCover = useContext(PrivacyCoverContext);
   const [geoLevel, setGeoLevel] = useState<'city' | 'region'>('city');
   const [geoLimit, setGeoLimit] = useState(GEO_PAGE_SIZE);
   const [timeLimit, setTimeLimit] = useState(TIME_PAGE_SIZE);
@@ -203,7 +207,8 @@ export default function DiscoveryPage({
               <div className="discovery-card-grid">
                 {geoAlbums.slice(0, geoLimit).map(album => <article className="discovery-place-card" key={album.id}>
                   <button type="button" className="discovery-place-open" onClick={() => onSelectGeo(album)}>
-                    {photoUrl(album.photos[0]) ? <img src={photoUrl(album.photos[0])} alt="" loading="lazy" decoding="async" /> : <span className="discovery-photo-fallback"><Images /></span>}
+                    {privacyCover ? <PrivacyCoverArtwork cover={privacyCover}/>
+                      : photoUrl(album.photos[0]) ? <img src={photoUrl(album.photos[0])} alt="" loading="lazy" decoding="async" /> : <span className="discovery-photo-fallback"><Images /></span>}
                     <span><strong>{album.name}</strong><small>{album.subtitle ? `${album.subtitle} · ` : ''}{album.photos.length} 张</small></span>
                   </button>
                   <div className="discovery-place-actions">

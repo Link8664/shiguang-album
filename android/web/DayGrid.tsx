@@ -1,8 +1,9 @@
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
+import { Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronsUpDown } from 'lucide-react';
 import type { Photo } from '../../src/data';
 import { PhotoImage } from '../../src/components/PhotoGrid';
+import PrivacyCoverArtwork, { PrivacyCoverContext } from './PrivacyCoverArtwork';
 import { crossedPhotoIndices, getDayLayout, getDayWindow, getPhotoTop, type DayLayout, type DayWindow } from './dayLayout';
 
 type DayGridProps = {
@@ -40,6 +41,7 @@ function sameWindow(left: DayWindow, right: DayWindow): boolean {
 }
 
 export default function DayGrid({ photos, onOpen, onVisiblePhotosChange, onUserScroll, onPassPhotos, onScrubStart, scrollRoot, collapsed = false }: DayGridProps) {
+  const privacyCover = useContext(PrivacyCoverContext);
   const gridRef = useRef<HTMLDivElement>(null);
   const photosRef = useRef(photos);
   const callbackRef = useRef(onVisiblePhotosChange);
@@ -258,8 +260,9 @@ export default function DayGrid({ photos, onOpen, onVisiblePhotosChange, onUserS
           overflow: 'hidden',
         } satisfies CSSProperties;
         photosInRows.push(
-          <button className="day-photo" type="button" style={style} key={photo.id} onClick={() => onOpen(photo)} aria-label={`查看照片：${photo.title}`}>
-            <PhotoImage photo={photo} priority={visibleIndices.has(index) ? 0 : 1} />
+          <button className="day-photo" type="button" style={style} key={photo.id} onClick={() => onOpen(photo)}
+            aria-label={privacyCover ? `查看第 ${index + 1} 张已遮盖照片` : `查看照片：${photo.title}`}>
+            {privacyCover ? <PrivacyCoverArtwork cover={privacyCover}/> : <PhotoImage photo={photo} priority={visibleIndices.has(index) ? 0 : 1} />}
           </button>,
         );
       }

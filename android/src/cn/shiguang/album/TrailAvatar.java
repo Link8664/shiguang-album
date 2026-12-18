@@ -29,13 +29,21 @@ final class TrailAvatar {
     private final ContentResolver resolver;
 
     TrailAvatar(Context context) {
-        resolver = context.getContentResolver();
         // Keep the same file used by earlier versions so the selected photo survives updates.
-        file = new AtomicFile(new File(context.getFilesDir(), "trail-avatar.jpg"));
+        this(context, "trail-avatar.jpg");
+    }
+
+    TrailAvatar(Context context, String filename) {
+        resolver = context.getContentResolver();
+        file = new AtomicFile(new File(context.getFilesDir(), filename));
     }
 
     boolean exists() {
         synchronized (STORE_LOCK) { return file.getBaseFile().isFile(); }
+    }
+
+    long revision() {
+        synchronized (STORE_LOCK) { return file.getBaseFile().lastModified(); }
     }
 
     void save(Uri source) throws IOException {
@@ -57,6 +65,11 @@ final class TrailAvatar {
                 return;
             }
         }
+        saveStill(source);
+    }
+
+    void saveStill(Uri source) throws IOException {
+        if (!ContentResolver.SCHEME_CONTENT.equals(source.getScheme())) throw new IOException("Invalid image source");
         Bitmap avatar = ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, source), TrailAvatar::cropAvatar);
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         try {
@@ -131,6 +144,12 @@ final class TrailAvatar {
 
     byte[] bytes() throws IOException {
         synchronized (STORE_LOCK) { return file.readFully(); }
+    }
+
+    byte[] bytes(long revision) throws IOException {
+        synchronized (STORE_LOCK) {
+            return revision > 0 && revision == file.getBaseFile().lastModified() ? file.readFully() : null;
+        }
     }
 
     void remove() {

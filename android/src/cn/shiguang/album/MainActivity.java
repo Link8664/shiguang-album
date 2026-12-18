@@ -59,6 +59,7 @@ public final class MainActivity extends Activity {
     private static final int REQUEST_TRASH_PHOTO = 44;
     private static final int REQUEST_ROAD_FILES = 45;
     private static final int REQUEST_BIRTHDAY_CALENDAR = 46;
+    private static final int REQUEST_PRIVACY_COVER = 47;
     private static final String IMAGES = Build.VERSION.SDK_INT >= 33
             ? Manifest.permission.READ_MEDIA_IMAGES : Manifest.permission.READ_EXTERNAL_STORAGE;
     private static final String SELECTED = Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED;
@@ -80,14 +81,17 @@ public final class MainActivity extends Activity {
     // An import may finish after Android has recreated the Activity.
     private static WeakReference<MainActivity> avatarUi = new WeakReference<>(null);
     private static String pendingAvatarChange;
+    private static String pendingPrivacyCoverChange;
     private WebView browser;
     private FrameLayout content;
     private volatile boolean darkMode;
     private NativeMap nativeMap;
     private PhotoLocationCache locationCache;
     private TrailAvatar trailAvatar;
+    private TrailAvatar privacyCover;
     private boolean avatarUiReady;
     private boolean choosingAvatar;
+    private boolean choosingPrivacyCover;
     private final Map<String, MapFailure> mapFailures = new LinkedHashMap<>();
     private final long startedAt = SystemClock.elapsedRealtime();
     private volatile Session session;
@@ -170,7 +174,9 @@ public final class MainActivity extends Activity {
         super.onCreate(savedState);
         rememberWidgetOpen(getIntent());
         choosingAvatar = savedState != null && savedState.getBoolean("choosingTrailAvatar");
+        choosingPrivacyCover = savedState != null && savedState.getBoolean("choosingPrivacyCover");
         trailAvatar = new TrailAvatar(getApplicationContext());
+        privacyCover = new TrailAvatar(getApplicationContext(), "privacy-cover.jpg");
         locationCache = new PhotoLocationCache(getApplicationContext());
         session = new Session();
         weather = PhotoWeatherStore.get(getApplicationContext());
@@ -552,22 +558,38 @@ public final class MainActivity extends Activity {
     }
 
     private void chooseTrailAvatar(boolean gif) {
-        if (choosingAvatar) return;
+        if (choosingAvatar || choosingPrivacyCover) return;
         choosingAvatar = true;
+        if (!pickImage(REQUEST_TRAIL_AVATAR, gif)) {
+            choosingAvatar = false;
+            nativeEvent("album-trail-avatar-error", JSONObject.quote("系统图片选择器不可用"));
+        }
+    }
+
+    private void choosePrivacyCover() {
+        if (choosingAvatar || choosingPrivacyCover) return;
+        choosingPrivacyCover = true;
+        if (!pickImage(REQUEST_PRIVACY_COVER, false)) {
+            choosingPrivacyCover = false;
+            nativeEvent("album-privacy-cover-error", JSONObject.quote("系统图片选择器不可用"));
+        }
+    }
+
+    private boolean pickImage(int request, boolean gif) {
         if (!gif && Build.VERSION.SDK_INT >= 33) {
             Intent picker = new Intent(MediaStore.ACTION_PICK_IMAGES).setType("image/*");
             try {
-                startActivityForResult(picker, REQUEST_TRAIL_AVATAR);
-                return;
+                startActivityForResult(picker, request);
+                return true;
             } catch (ActivityNotFoundException ignored) { }
         }
         Intent documents = new Intent(Intent.ACTION_OPEN_DOCUMENT)
                 .setType(gif ? "image/gif" : "image/*").addCategory(Intent.CATEGORY_OPENABLE);
         try {
-            startActivityForResult(documents, REQUEST_TRAIL_AVATAR);
+            startActivityForResult(documents, request);
+            return true;
         } catch (ActivityNotFoundException ignored) {
-            choosingAvatar = false;
-            nativeEvent("album-trail-avatar-error", JSONObject.quote("系统图片选择器不可用"));
+            return false;
         }
     }
 
@@ -611,31 +633,48 @@ public final class MainActivity extends Activity {
         });
     }
 
+    private void removePrivacyCover() {
+        TrailAvatar store = privacyCover;
+        AVATAR_WORKER.execute(() -> {
+            store.remove();
+            avatarChanged("album-privacy-cover-removed");
+        });
+    }
+
     private static void avatarChanged(String event) {
         UI.post(() -> {
-            pendingAvatarChange = event;
+            if (event.startsWith("album-privacy-cover-")) pendingPrivacyCoverChange = event;
+            else pendingAvatarChange = event;
             MainActivity activity = avatarUi.get();
             if (activity != null) activity.deliverAvatarChange();
         });
     }
 
     private void deliverAvatarChange() {
-        if (!avatarUiReady || session == null || pendingAvatarChange == null) return;
-        String event = pendingAvatarChange;
-        pendingAvatarChange = null;
-        nativeMap.refreshTrailAvatar();
-        nativeEvent(event, "true");
+        if (!avatarUiReady || session == null) return;
+        if (pendingAvatarChange != null) {
+            String event = pendingAvatarChange;
+            pendingAvatarChange = null;
+            nativeMap.refreshTrailAvatar();
+            nativeEvent(event, "true");
+        }
+        if (pendingPrivacyCoverChange != null) {
+            String event = pendingPrivacyCoverChange;
+            pendingPrivacyCoverChange = null;
+            nativeEvent(event, Long.toString(privacyCover.revision()));
+        }
     }
 
-    private static void avatarError(String message) {
+    private static void imagePickerError(String event, String message) {
         UI.post(() -> {
             MainActivity activity = avatarUi.get();
-            if (activity != null) activity.nativeEvent("album-trail-avatar-error", JSONObject.quote(message));
+            if (activity != null) activity.nativeEvent(event, JSONObject.quote(message));
         });
     }
 
     @Override protected void onSaveInstanceState(Bundle state) {
         state.putBoolean("choosingTrailAvatar", choosingAvatar);
+        state.putBoolean("choosingPrivacyCover", choosingPrivacyCover);
         state.putBoolean("requestingDeviceLocation", requestingDeviceLocation);
         state.putBoolean("choosingRoadFiles", choosingRoadFiles);
         photoTrash.save(state);
@@ -671,24 +710,33 @@ public final class MainActivity extends Activity {
             }
             return;
         }
-        if (request != REQUEST_TRAIL_AVATAR) return;
-        choosingAvatar = false;
+        if (request != REQUEST_TRAIL_AVATAR && request != REQUEST_PRIVACY_COVER) return;
+        boolean isCover = request == REQUEST_PRIVACY_COVER;
+        if (isCover) choosingPrivacyCover = false;
+        else choosingAvatar = false;
         if (result != RESULT_OK || data == null || data.getData() == null) return;
         Uri picked = data.getData();
-        TrailAvatar store = trailAvatar;
+        TrailAvatar store = isCover ? privacyCover : trailAvatar;
+        String eventPrefix = isCover ? "album-privacy-cover-" : "album-trail-avatar-";
         AVATAR_WORKER.execute(() -> {
             try {
-                store.save(picked);
-                avatarChanged("album-trail-avatar-saved");
+                if (isCover) store.saveStill(picked);
+                else store.save(picked);
+                avatarChanged(eventPrefix + "saved");
             } catch (TrailAvatar.GifTooLarge failure) {
-                avatarError("GIF 须在 8 MB 以内，最长边不超过 1280 像素");
+                imagePickerError(eventPrefix + "error", "GIF 须在 8 MB 以内，最长边不超过 1280 像素");
             } catch (IOException | RuntimeException failure) {
-                avatarError("无法读取这张图片，请换一张试试");
+                imagePickerError(eventPrefix + "error", "无法读取这张图片，请换一张试试");
             }
         });
     }
 
     Drawable trailAvatarDrawable() throws IOException { return trailAvatar.drawable(); }
+
+    Bitmap privacyCoverBitmap(long revision) throws IOException {
+        byte[] data = privacyCover.bytes(revision);
+        return data == null ? null : BitmapFactory.decodeByteArray(data, 0, data.length);
+    }
 
     @Override public void onRequestPermissionsResult(int code, String[] names, int[] results) {
         super.onRequestPermissionsResult(code, names, results);
@@ -923,6 +971,8 @@ public final class MainActivity extends Activity {
                 if (url.equals(LOCAL + current.path + "pick-trail-avatar")) chooseTrailAvatar(false);
                 if (url.equals(LOCAL + current.path + "pick-trail-gif")) chooseTrailAvatar(true);
                 if (url.equals(LOCAL + current.path + "remove-trail-avatar")) removeTrailAvatar();
+                if (url.equals(LOCAL + current.path + "pick-privacy-cover")) choosePrivacyCover();
+                if (url.equals(LOCAL + current.path + "remove-privacy-cover")) removePrivacyCover();
                 if (url.equals(LOCAL + current.path + "widget-pin")) {
                     boolean requested = PhotoWidgetProvider.requestPin(MainActivity.this);
                     if (!requested) nativeEvent("album-widget-status", JSONObject.quote("长按手机桌面空白处，在小组件中找到拾光。"));
@@ -1160,7 +1210,8 @@ public final class MainActivity extends Activity {
                     int top = Math.max(0, command.optInt("top"));
                     int width = Math.min(browser.getWidth() - left, command.optInt("width"));
                     int height = Math.min(browser.getHeight() - top, command.optInt("height"));
-                    if (width > 0 && height > 0) nativeMap.show(left, top, width, height, instance, sequence);
+                    if (width > 0 && height > 0) nativeMap.show(left, top, width, height, instance, sequence,
+                            command.optJSONObject("privacyCover"));
                     break;
                 case "photos": nativeMap.update(command); break;
                 case "heat": nativeMap.updateHeat(command); break;
@@ -1337,18 +1388,22 @@ public final class MainActivity extends Activity {
             if (changed) PhotoWidgetProvider.refreshAll(this);
             return json("{}");
         }
-        if (route.equals("trail-avatar-status")) {
+        if (route.equals("trail-avatar-status") || route.equals("privacy-cover-status")) {
             runOnUiThread(() -> {
                 if (active != session) return;
                 avatarUiReady = true;
                 deliverAvatarChange();
             });
-            return json(trailAvatar.exists() ? "true" : "false");
+            return json(route.equals("trail-avatar-status") ? Boolean.toString(trailAvatar.exists()) : Long.toString(privacyCover.revision()));
         }
         if (route.equals("trail-avatar") || route.matches("trail-avatar\\?v=[0-9]+")) {
             if (!trailAvatar.exists()) return failure(404);
             byte[] image = trailAvatar.bytes();
             return response(TrailAvatar.isGif(image) ? "image/gif" : "image/jpeg", image, null);
+        }
+        if (route.matches("privacy-cover\\?v=[0-9]+")) {
+            byte[] image = privacyCover.bytes(positiveLong(route.substring("privacy-cover?v=".length())));
+            return image == null ? failure(404) : response("image/jpeg", image, null);
         }
         int access = permissionState();
         if (route.startsWith("poster-map-cancel/")) {

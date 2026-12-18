@@ -8,6 +8,7 @@ import { command, newMapInstance } from './mapCommand';
 import { MAX_TRAIL_CHUNK_SIZE, trailChunk } from './trailTransport';
 import { mapTextVerticalUnits } from './mapText.ts';
 import type { PlaceResult } from './PlaceSearch';
+import type { PrivacyCover } from './privacyCover';
 import CoordinateProgress, { type PhotoProgress } from './CoordinateProgress';
 
 type Lookup = { keyword: string; request: number };
@@ -37,9 +38,10 @@ function clipped(value: string, maximum: number) {
 
 export default function NativePhotoMap({ path, photos, contextPhotos, selection, viewKey, onSelect, holdCenter, followOutside, onViewportChange, onBrowseViewport,
   onOpenPhoto, onFailure, onMenu, onAlbums, onDiscovery, onShare, shareAvailable, topInset = 0, covered, lookup, onSearch, target, onPlaceArea, trail, onReadyChange,
-  devicePosition, onLocateDevice, locateDeviceUrl, locating, progress, onTrailFrame, onInspectProgress, loading, bubbleStyle, trailContext }: PhotoMapProps & {
+  devicePosition, onLocateDevice, locateDeviceUrl, locating, progress, onTrailFrame, onInspectProgress, loading, bubbleStyle, trailContext, privacyCover }: PhotoMapProps & {
   path: string;
   covered: boolean;
+  privacyCover?: PrivacyCover;
   onFailure: (reason: string) => void;
   onMenu: () => void;
   onAlbums: () => void;
@@ -267,6 +269,7 @@ export default function NativePhotoMap({ path, photos, contextPhotos, selection,
         top: Math.round((size.top + topRail) * scale),
         width: Math.round(size.width * scale),
         height: Math.round((size.height - topRail - 10) * scale),
+        privacyCover: privacyCover && { emoji: privacyCover.emoji, imageRevision: privacyCover.imageRevision },
       });
     };
     const scheduleDisplay = () => {
@@ -277,7 +280,7 @@ export default function NativePhotoMap({ path, photos, contextPhotos, selection,
     observer.observe(element);
     display();
     return () => { observer.disconnect(); cancelAnimationFrame(frame); };
-  }, [path, instance, covered, topInset]);
+  }, [path, instance, covered, topInset, privacyCover]);
 
   useEffect(() => {
     if (!ready) return;

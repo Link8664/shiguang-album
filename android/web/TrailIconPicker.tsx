@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { EyeOff, ImagePlus, X } from 'lucide-react';
 import { animatedBabyUrl, singleEmoji, type TrailIcon } from '../../src/lib/trailIcon';
+import PrivacyCoverArtwork, { PrivacyCoverContext } from './PrivacyCoverArtwork';
 import './trailMarker.css';
 
 type Props = {
@@ -16,9 +17,11 @@ type Props = {
 };
 
 export function TrailIconPreview({ icon, photoUrl }: { icon: TrailIcon; photoUrl: string }) {
+  const privacyCover = useContext(PrivacyCoverContext);
   if (icon.kind === 'emoji') return <span className="trail-icon-emoji" aria-hidden="true">{icon.emoji}</span>;
   if (icon.kind === 'animatedBaby') return <img className="trail-icon-animated-baby" src={animatedBabyUrl} alt=""/>;
-  if (icon.kind === 'photo') return <img className="trail-icon-photo" src={photoUrl} alt=""/>;
+  if (icon.kind === 'photo') return privacyCover ? <PrivacyCoverArtwork cover={privacyCover} className="trail-icon-photo"/>
+    : <img className="trail-icon-photo" src={photoUrl} alt=""/>;
   if (icon.kind === 'hidden') return <EyeOff className="trail-icon-hidden-preview" size={21} aria-hidden="true"/>;
   return <span className="trail-icon-dot" aria-hidden="true"/>;
 }

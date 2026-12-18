@@ -100,6 +100,10 @@ final class NativeMap {
     private Position pendingThumbnail;
     private long thumbnailVersion;
     private boolean thumbnailLoading;
+    private String privacyEmoji = "";
+    private long privacyImageRevision;
+    private long privacyImageVersion;
+    private Bitmap privacyThumbnail;
     private Runnable trailFrameTimeout;
     private long trailFrameVersion;
     private long trailFrameRoute;
@@ -415,9 +419,10 @@ final class NativeMap {
         return true;
     }
 
-    void show(int left, int top, int width, int height, long instance, long sequence) {
+    void show(int left, int top, int width, int height, long instance, long sequence, JSONObject privacyCover) {
         if (!arrive(instance) || sequence < visibilitySequence) return;
         visibilitySequence = sequence;
+        updatePrivacyCover(privacyCover);
         requested = true;
         if (key().isEmpty()) {
             callbacks.nativeEvent("album-map-failed", JSONObject.quote("请先在菜单填写高德 Android Key"));
@@ -1495,7 +1500,7 @@ final class NativeMap {
         boolean hidden = command.optBoolean("hidden");
         TrailImage source = null;
         if (!hidden && command.optBoolean("animatedBaby")) source = TrailImage.BABY_GIF;
-        else if (!hidden && command.optBoolean("avatar")) source = TrailImage.AVATAR;
+        else if (!hidden && privacyEmoji.isEmpty() && command.optBoolean("avatar")) source = TrailImage.AVATAR;
         if (trailImageSource != source) {
             trailImageSource = source;
             loadTrailImage();
@@ -1746,15 +1751,73 @@ final class NativeMap {
         return projected == null ? original : projected;
     }
 
+    private Position photoAnchor() {
+        return route.isEmpty() ? current : routePhotoVisible ? trailPhoto : null;
+    }
+
+    private void updatePrivacyCover(JSONObject cover) {
+        String emoji = cover == null ? "" : cover.optString("emoji").trim();
+        if (cover != null && (emoji.isEmpty() || emoji.length() > 24)) emoji = "🌿";
+        long revision = cover == null ? 0L : Math.max(0L, cover.optLong("imageRevision"));
+        if (emoji.equals(privacyEmoji) && revision == privacyImageRevision) return;
+        privacyEmoji = emoji;
+        privacyImageRevision = revision;
+        long coverVersion = ++privacyImageVersion;
+        privacyThumbnail = emoji.isEmpty() ? null : emojiThumbnail(emoji);
+
+        pendingThumbnail = null;
+        thumbnailVersion++;
+        if (thumbnailWork != null) thumbnailWork.cancel(false);
+        thumbnailLoading = false;
+        if (layer != null) {
+            layer.thumbnail(null);
+            if (!emoji.isEmpty() && trailImageSource == TrailImage.AVATAR) {
+                trailImageSource = null;
+                loadTrailImage();
+                layer.trailAppearance("", null, false, false);
+            }
+            loadThumbnail(photoAnchor());
+            if (!thumbnailLoading && !route.isEmpty()) {
+                cancelTrailFrameTimeout();
+                trailFramePhotoReady = true;
+                emitTrailFrameIfReady();
+            }
+        }
+        if (revision > 0L) thumbnails.submit(() -> {
+            Bitmap bitmap;
+            try { bitmap = callbacks.privacyCoverBitmap(revision); }
+            catch (java.io.IOException | RuntimeException unavailable) { return; }
+            if (bitmap == null) return;
+            handler.post(() -> {
+                if (coverVersion != privacyImageVersion || privacyEmoji.isEmpty()) return;
+                privacyThumbnail = bitmap;
+                if (layer != null && pendingThumbnail != null) layer.thumbnail(bitmap);
+            });
+        });
+    }
+
+    private static Bitmap emojiThumbnail(String emoji) {
+        Bitmap bitmap = Bitmap.createBitmap(160, 160, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(bitmap);
+        canvas.drawColor(0xff254148);
+        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        paint.setColor(Color.WHITE);
+        paint.setTextAlign(Paint.Align.CENTER);
+        paint.setTextSize(88);
+        paint.setTextSize(88 * Math.min(1, 128 / Math.max(1, paint.measureText(emoji))));
+        canvas.drawText(emoji, 80, 80 - (paint.ascent() + paint.descent()) / 2, paint);
+        return bitmap;
+    }
+
     private void loadThumbnail(Position photo) {
         if (photo == pendingThumbnail) return;
         pendingThumbnail = photo;
         long version = ++thumbnailVersion;
         if (thumbnailWork != null) thumbnailWork.cancel(false);
-        Bitmap cached = photo == null ? null : recentThumbnails.get(photo.id);
-        thumbnailLoading = photo != null && cached == null;
+        Bitmap cached = photo == null ? null : privacyEmoji.isEmpty() ? recentThumbnails.get(photo.id) : privacyThumbnail;
+        thumbnailLoading = photo != null && cached == null && privacyEmoji.isEmpty();
         layer.thumbnail(cached);
-        if (photo == null || cached != null) return;
+        if (!thumbnailLoading) return;
         thumbnailWork = thumbnails.submit(() -> {
             Bitmap bitmap;
             try {
@@ -1811,7 +1874,7 @@ final class NativeMap {
         layer.trailPoint(route.isEmpty() || trailVisualPosition == null
                 ? null : projection.toScreenLocation(trailVisualPosition), 0);
         layer.trailContext(trailContextReadouts, trailContextWeather, trailContextEffects, trailContextAnimate);
-        Position anchor = route.isEmpty() ? current : routePhotoVisible ? trailPhoto : null;
+        Position anchor = photoAnchor();
         loadThumbnail(anchor);
         Point pin = anchor == null ? null : projection.toScreenLocation(
                 route.isEmpty() || trailVisualPosition == null ? anchor.projected : trailVisualPosition);

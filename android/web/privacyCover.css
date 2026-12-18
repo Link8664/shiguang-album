@@ -1,0 +1,28 @@
+.privacy-cover-art {
+  position: relative; display: grid; place-items: center; overflow: hidden;
+  width: 100%; height: 100%; container-type: size; background: #254148;
+  color: #f8fbfa; line-height: 1; user-select: none;
+}
+.privacy-cover-art > span { font-size: 1.45rem; font-size: 52cqmin; text-align: center; }
+.privacy-cover-art > img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.map-photo-bubble > .privacy-cover-art, .album-cover > .privacy-cover-art { border-radius: inherit; }
+.privacy-cover-art.anniversary-cover { position: absolute; }
+.privacy-cover-art.trail-icon-photo { display: grid; width: 28px; height: 28px; }
+.privacy-cover-art--viewer { width: min(76vw, 50dvh, 420px); height: auto; aspect-ratio: 1; border-radius: 16px; pointer-events: none; }
+.privacy-cover-settings { padding: 6px 0 4px; }
+.privacy-cover-sample { display: flex; align-items: center; gap: 14px; padding: 10px; border-radius: 13px; background: var(--app-soft-surface); }
+.privacy-cover-sample .privacy-cover-art { flex: none; width: 72px; height: 72px; border-radius: 12px; }
+.privacy-cover-settings p { margin: 0; color: var(--app-muted); font-size: 13px; line-height: 1.5; }
+.privacy-cover-settings p[role='alert'] { color: var(--app-warning-text); padding: 4px 0; }
+.privacy-cover-presets { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 5px; margin: 10px 0; }
+.privacy-cover-presets button { min-height: 43px; padding: 0; font-size: 23px; background: var(--app-soft-surface); border: 1px solid var(--app-line); border-radius: 9px; }
+.privacy-cover-presets button[aria-pressed='true'], .privacy-cover-upload button[aria-pressed='true'] { border-color: var(--app-accent); background: var(--app-selected); }
+.privacy-cover-entry, .privacy-cover-upload { display: flex; gap: 8px; margin: 8px 0; }
+.privacy-cover-entry input { flex: 1; min-width: 0; text-align: center; font-size: 21px; }
+.privacy-cover-entry input, .privacy-cover-entry button, .privacy-cover-upload button, .privacy-cover-upload a {
+  min-height: 42px; padding: 0 10px; border: 1px solid var(--app-line); border-radius: 9px;
+  background: var(--app-surface-raised); color: var(--app-text);
+}
+.privacy-cover-entry button, .privacy-cover-upload button, .privacy-cover-upload a { font-size: 13px; }
+.privacy-cover-upload a { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; color: var(--app-accent); }
+.privacy-cover-remove { min-height: 38px; display: inline-flex; align-items: center; color: var(--app-muted); font-size: 12px; }

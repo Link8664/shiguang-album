@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useContext, useEffect, useMemo, useState } from 'react';
+import PrivacyCoverArtwork, { PrivacyCoverContext } from './PrivacyCoverArtwork';
 import { CalendarDays, ChevronRight, MapPin, RotateCcw } from 'lucide-react';
 import type { Photo } from '../../src/data';
 import ChoiceSelect from './ChoiceSelect.tsx';
@@ -49,6 +50,7 @@ function YearTabs({ model, value, onChange, className = '' }: {
 }
 
 export default function OnThisDay({ photos, initialDate, initialYear = null, onSelect }: OnThisDayProps) {
+  const privacyCover = useContext(PrivacyCoverContext);
   const initial = initialDate && isValidAnniversaryDate(initialDate) ? initialDate : localAnniversaryDate();
   const [date, setDate] = useState(initial);
   const [year, setYear] = useState<AnniversaryYearSelection>(initialYear);
@@ -68,8 +70,9 @@ export default function OnThisDay({ photos, initialDate, initialYear = null, onS
 
   return <section className="anniversary-feature" aria-labelledby="anniversary-title">
     <article className={`anniversary-card${cover ? ' has-cover' : ''}`}>
-      {cover && <img className="anniversary-cover" src={cover} alt="" loading="lazy" decoding="async"
-        onError={event => { event.currentTarget.hidden = true; }} />}
+      {cover && (privacyCover ? <PrivacyCoverArtwork cover={privacyCover} className="anniversary-cover"/>
+        : <img className="anniversary-cover" src={cover} alt="" loading="lazy" decoding="async"
+          onError={event => { event.currentTarget.hidden = true; }}/>)}
       <div className="anniversary-shade" aria-hidden="true" />
       <div className="anniversary-copy">
         <span className="anniversary-kicker"><CalendarDays aria-hidden="true" />历年今日</span>

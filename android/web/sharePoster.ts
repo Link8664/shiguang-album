@@ -1,5 +1,6 @@
 import type { Photo } from '../../src/data.ts';
 import { DEFAULT_BUBBLE_STYLE, type BubbleStyle } from './bubbleSettings.ts';
+import { DEFAULT_PRIVACY_EMOJI, PRIVACY_COVER_BACKGROUND, type PrivacyCover } from './privacyCover.ts';
 import { MAX_POSTER_MAP_CAPTURE_HEIGHT, type PosterMapFrame, type PosterMapFrameRequest } from './posterMapCapture.ts';
 import type { SharePosterReadouts } from './sharePosterContext.ts';
 import { drawShareReadouts, loadShareReadoutFont } from './sharePosterReadout.ts';
@@ -40,6 +41,7 @@ export type SharePosterSpec = {
   tripEdges?: readonly TripEdge[];
   showPhotoBubble?: boolean;
   bubbleStyle?: BubbleStyle;
+  privacyCover?: PrivacyCover;
   /** Static exports keep the selected montage; animations may follow the chronological photo. */
   photoDisplay?: 'selected' | 'follow';
   mapZoomScale?: number;
@@ -64,12 +66,13 @@ export type PosterPoint = {
   emoji?: string;
 };
 export type SharePosterModel = {
-  spec: Required<Omit<SharePosterSpec, 'keywords' | 'citySummary' | 'selectedPhotoIds' | 'initialBounds' | 'mapCenter'>> & {
+  spec: Required<Omit<SharePosterSpec, 'keywords' | 'citySummary' | 'selectedPhotoIds' | 'initialBounds' | 'mapCenter' | 'privacyCover'>> & {
     keywords: string[];
     citySummary: { name: string; count: number }[];
     selectedPhotoIds: string[];
     initialBounds: PosterViewport | null;
     mapCenter: PosterCenter | null;
+    privacyCover: PrivacyCover | null;
   };
   photos: readonly Photo[];
   coverPhotos: readonly Photo[];
@@ -190,6 +193,7 @@ function normalizedSpec(spec: SharePosterSpec): SharePosterModel['spec'] {
     showPhotoBubble: spec.showPhotoBubble !== false,
     bubbleStyle: spec.bubbleStyle && ['circle', 'rounded', 'square'].includes(spec.bubbleStyle.shape)
       && ['small', 'medium', 'large'].includes(spec.bubbleStyle.size) ? spec.bubbleStyle : DEFAULT_BUBBLE_STYLE,
+    privacyCover: spec.privacyCover ?? null,
     photoDisplay: spec.photoDisplay === 'follow' ? 'follow' : 'selected',
     mapZoomScale: clamp(spec.mapZoomScale ?? 1, POSTER_MIN_ZOOM, spec.includePreciseLocation === false ? 1 : POSTER_MAX_ZOOM),
     cameraMode: spec.cameraMode === 'fixed' ? 'fixed' : 'follow',
@@ -488,8 +492,41 @@ async function mapConcurrent<T, R>(items: readonly T[], concurrency: number, map
 type PosterImage = HTMLCanvasElement | null;
 const modelImages = new WeakMap<SharePosterModel, { preview?: Promise<PosterImage[]>; export?: Promise<PosterImage[]> }>();
 const modelFollowImages = new WeakMap<SharePosterModel, Map<string, Promise<PosterImage>>>();
+const modelPrivacyImages = new WeakMap<SharePosterModel, Promise<HTMLCanvasElement>>();
 const previewPhotoImages = new Map<string, HTMLCanvasElement>();
 const modelGeographyPaths = new WeakMap<SharePosterModel, Map<string, Path2D>>();
+
+async function drawPrivacyImage(privacyCover: PrivacyCover, signal?: AbortSignal) {
+  const image = await loadImage(privacyCover.imageUrl ?? '', signal);
+  aborted(signal);
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 320;
+  const context = canvas.getContext('2d')!;
+  context.fillStyle = PRIVACY_COVER_BACKGROUND;
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  if (image) {
+    cover(context, image, 0, 0, canvas.width, canvas.height);
+    return canvas;
+  }
+  context.fillStyle = '#f8fbfa';
+  context.font = '166px "Noto Color Emoji", "Apple Color Emoji", sans-serif';
+  context.textAlign = 'center';
+  context.textBaseline = 'middle';
+  context.fillText(privacyCover.emoji || DEFAULT_PRIVACY_EMOJI, 160, 160, 250);
+  return canvas;
+}
+
+function loadPrivacyImage(model: SharePosterModel, privacyCover: PrivacyCover, signal?: AbortSignal) {
+  let pending = modelPrivacyImages.get(model);
+  if (!pending) {
+    pending = drawPrivacyImage(privacyCover, signal);
+    modelPrivacyImages.set(model, pending);
+    void pending.catch(() => {
+      if (modelPrivacyImages.get(model) === pending) modelPrivacyImages.delete(model);
+    });
+  }
+  return pending;
+}
 
 function photoCellSize(model: SharePosterModel, index: number) {
   const map = posterMapLayout(model), recap = model.spec.type === 'city' || model.spec.type === 'year';
@@ -528,6 +565,10 @@ async function loadFittedPhoto(photo: Photo, width: number, height: number, prev
 }
 
 async function loadPosterImages(model: SharePosterModel, signal?: AbortSignal, preview = false) {
+  if (model.spec.privacyCover && model.coverPhotos.length) {
+    const image = await loadPrivacyImage(model, model.spec.privacyCover, signal);
+    return model.coverPhotos.map(() => image);
+  }
   let cached = modelImages.get(model);
   if (!cached) { cached = {}; modelImages.set(model, cached); }
   const key = preview ? 'preview' : 'export';
@@ -575,7 +616,9 @@ export function posterFramePhoto(model: SharePosterModel, progress = 1, routePos
 }
 
 async function loadFollowPhoto(model: SharePosterModel, photo: Photo | undefined, preview: boolean, signal?: AbortSignal) {
-  if (!photo || !(photo.thumbnail || photo.src)) return null;
+  if (!photo) return null;
+  if (model.spec.privacyCover) return loadPrivacyImage(model, model.spec.privacyCover, signal);
+  if (!(photo.thumbnail || photo.src)) return null;
   let cached = modelFollowImages.get(model);
   if (!cached) { cached = new Map(); modelFollowImages.set(model, cached); }
   const key = `${preview ? 'p' : 'e'}:${photo.id}`;
@@ -602,7 +645,7 @@ async function loadFollowImages(model: SharePosterModel, progress: number | unde
 
 /** Releases private decoded photo references when a composer closes. */
 export function releaseSharePoster(model: SharePosterModel) {
-  modelImages.delete(model); modelFollowImages.delete(model); modelGeographyPaths.delete(model);
+  modelImages.delete(model); modelFollowImages.delete(model); modelPrivacyImages.delete(model); modelGeographyPaths.delete(model);
 }
 
 export function clearPosterPreviewImages() { previewPhotoImages.clear(); }

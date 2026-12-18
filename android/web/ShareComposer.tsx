@@ -7,6 +7,8 @@ import { classifyPhotosAsync, createCityIndex, type CityRecord } from './geoAlbu
 import TripConnections from './TripConnections.tsx';
 import RoadNetworkDialog from './RoadNetworkDialog.tsx';
 import { MAP_TEXT_LAYERS } from './mapText.ts';
+import PrivacyCoverArtwork from './PrivacyCoverArtwork';
+import type { PrivacyCover } from './privacyCover';
 import { prepareShareReadouts, type ShareReadoutSettings } from './sharePosterContext.ts';
 import { readCachedPhotoWeather } from './usePhotoWeather.ts';
 import { buildTripEdges, prepareTripEdges, resolveTripEdges, roadTileForCoordinate, routeDistanceMeters, type RoadStatus, type TripEdge, type RoadProfile } from './roadRoutes.ts';
@@ -136,9 +138,13 @@ function photoLineTripEdges(base: readonly TripEdge[], cached: readonly TripEdge
   });
 }
 
-export default function ShareComposer({ source, path, onlineMap = false, bubbleStyle = DEFAULT_BUBBLE_STYLE, readoutSettings, onClose }: {
+export default function ShareComposer({ source, path, onlineMap = false, bubbleStyle = DEFAULT_BUBBLE_STYLE, readoutSettings,
+  privacyEnabled, privacyCover, onConfigurePrivacy, onClose }: {
   source: ShareSource; path: string; onlineMap?: boolean; bubbleStyle?: BubbleStyle;
   readoutSettings: ShareReadoutSettings;
+  privacyEnabled: boolean;
+  privacyCover: PrivacyCover;
+  onConfigurePrivacy: () => void;
   onClose: () => void;
 }) {
   const native = Boolean(window.AlbumExport);
@@ -149,6 +155,8 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
   const [keywords, setKeywords] = useState<string[]>(() => photoTag(source));
   const [customKeyword, setCustomKeyword] = useState('');
   const [includePhotos, setIncludePhotos] = useState(false);
+  const [maskExport, setMaskExport] = useState(false);
+  const outputPrivacyCover = privacyEnabled || maskExport ? privacyCover : undefined;
   const [selectedPhotoIds, setSelectedPhotoIds] = useState<string[]>([]);
   const [photoPage, setPhotoPage] = useState(0);
   const [photoDisplay, setPhotoDisplay] = useState<'selected' | 'follow'>('selected');
@@ -296,13 +304,13 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
   const spec = useMemo<SharePosterSpec>(() => ({
     type: source.kind, template, title, subtitle, tag: GENRES[source.kind], keywords,
     selectedPhotoIds: selectedPhotoIds.length ? selectedPhotoIds : undefined,
-    photoDisplay, showPhotoBubble, bubbleStyle: posterBubbleStyle, tripEdges,
+    photoDisplay, showPhotoBubble, bubbleStyle: posterBubbleStyle, privacyCover: outputPrivacyCover, tripEdges,
     includePhotos, includeRoute, mapLayerMode, showTrailLine, cameraMode, initialView,
     initialBounds: precise ? source.initialBounds : undefined,
     mapCenter: precise ? mapCenter : undefined, mapZoomScale,
     includeCityNames, includePreciseLocation: precise,
     citySummary: cityDataAvailable,
-  }), [source.kind, source.initialBounds, template, title, subtitle, keywords, selectedPhotoIds, photoDisplay, showPhotoBubble, posterBubbleStyle, tripEdges, includePhotos, includeRoute, mapLayerMode, showTrailLine, cameraMode, initialView, mapCenter, mapZoomScale, includeCityNames, precise, cityDataAvailable]);
+  }), [source.kind, source.initialBounds, template, title, subtitle, keywords, selectedPhotoIds, photoDisplay, showPhotoBubble, posterBubbleStyle, outputPrivacyCover, tripEdges, includePhotos, includeRoute, mapLayerMode, showTrailLine, cameraMode, initialView, mapCenter, mapZoomScale, includeCityNames, precise, cityDataAvailable]);
   const model = useMemo(() => buildSharePosterModel(source.photos, spec), [source.photos, spec]);
   const posterDuration = useMemo(() => recommendedPosterDuration(model, playbackDuration), [model, playbackDuration]);
   const eligiblePhotos = useMemo(() => source.photos.filter(photo => Boolean(photo.thumbnail || photo.src)), [source.photos]);
@@ -313,6 +321,7 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
   const useNativeMap = onlineMap && mapSource === 'amap' && includeRoute && model.points.length > 0;
   const matchingRoads = roadQuery !== null && roadQuery !== completedRoadQuery;
   const ready = renderedModel === model && renderedNativeMap === useNativeMap && !previewPending && !previewError && !matchingRoads;
+  const maskingPreview = Boolean(outputPrivacyCover && renderedModel?.spec.privacyCover !== outputPrivacyCover);
   const motionAvailable = (includeRoute && model.points.length > 1) || (includePhotos && model.coverPhotos.length > 1);
   const format = motionAvailable ? requestedFormat : 'png';
   const useWeather = readoutLayers.weather && readoutSettings.weatherAvailable;
@@ -631,7 +640,7 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
       <div className="share-composer-body" ref={scrollBody}>
       <div className="share-stage">
         <div className={'share-preview-paper' + (exported ? ' is-exported' : '')} style={{ aspectRatio: `${paper.width} / ${paper.height}` }}>
-          <canvas ref={canvas} hidden={Boolean(exported) || motionPreview} aria-label="海报预览"/>
+          <canvas ref={canvas} hidden={Boolean(exported) || motionPreview || maskingPreview} aria-label="海报预览"/>
           <canvas ref={motionCanvas} hidden={Boolean(exported) || !motionPreview} aria-label="正在生成的成片预览"/>
           {!exported && progress === undefined && precise && previewMapLayout && <div className="share-map-gesture-area" role="application" aria-label="地图视角，可拖动、双指或滚轮缩放"
             style={{ left: `${previewMapLayout.x / model.spec.width * 100}%`, top: `${previewMapLayout.y / model.spec.height * 100}%`,
@@ -646,7 +655,9 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
           {exported && (exported.result.mimeType.startsWith('video/')
             ? <video src={exported.url} controls autoPlay loop playsInline muted aria-label="路线视频预览"/>
             : <img src={exported.url} alt="生成的分享海报"/>)}
-          {!exported && !renderedModel && <div className="share-preview-loading" role="status">{previewError || (useNativeMap ? '正在加载高德地图…' : '正在排版')}</div>}
+          {!exported && (!renderedModel || maskingPreview) && <div className="share-preview-loading" role="status">
+            {previewError || (maskingPreview ? '正在更新演示封面…' : useNativeMap ? '正在加载高德地图…' : '正在排版')}
+          </div>}
         </div>
         {!exported && <span className="share-preview-caption" role="status">{motionPreview ? '成片画面预览' : previewError || (previewPending && useNativeMap ? '正在更新地图…' : `${useNativeMap ? '高德地图' : TEMPLATES.find(item => item.id === template)?.name} · ${model.spec.width} × ${model.spec.height}`)}</span>}
         {exported && <span className="share-preview-caption">{exported.result.extension.toUpperCase()} · {exported.result.width} × {exported.result.height}</span>}
@@ -705,6 +716,13 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
         </section>
         <section className="share-editor-section share-privacy">
           <h2>分享内容</h2>
+          <label><span>替换分享照片{privacyEnabled && <small className="share-privacy-following">跟随隐私演示</small>}</span>
+            <input type="checkbox" checked={Boolean(outputPrivacyCover)} disabled={privacyEnabled || progress !== undefined}
+              onChange={event => setMaskExport(event.target.checked)}/>
+          </label>
+          {outputPrivacyCover && <button className="share-privacy-cover" type="button" onClick={onConfigurePrivacy} disabled={progress !== undefined}>
+            <PrivacyCoverArtwork cover={outputPrivacyCover}/><span>演示封面</span>
+          </button>}
           <label><span><Image size={18}/>精选照片</span><input type="checkbox" checked={includePhotos} onChange={event => setIncludePhotos(event.target.checked)} disabled={progress !== undefined}/></label>
           {includePhotos && <div className="share-photo-mode">
             <span>动态照片</span>
@@ -724,13 +742,15 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
                 const order = selectedPhotoIds.indexOf(item.id);
                 const selected = order >= 0;
                 const candidateNumber = (eligiblePhotoIndex.get(item.id) ?? 0) + 1;
+                const photoLabel = outputPrivacyCover ? item.takenAt || '照片' : item.title || item.takenAt || '照片';
                 return <button key={item.id} type="button" className="share-photo-thumb" aria-pressed={selected}
-                  aria-label={selected ? `${item.title || item.takenAt || '照片'}，候选第 ${candidateNumber} 张，已选为第 ${order + 1} 张`
-                    : `选择${item.title || item.takenAt || '照片'}，候选第 ${candidateNumber} 张`}
+                  aria-label={selected ? `${photoLabel}，候选第 ${candidateNumber} 张，已选为第 ${order + 1} 张`
+                    : `选择${photoLabel}，候选第 ${candidateNumber} 张`}
                   disabled={progress !== undefined || (!selected && selectedPhotoIds.length >= MAX_SELECTED_PHOTOS)}
                   onClick={() => togglePhotoSelection(item.id)}>
-                  <img src={item.thumbnail || item.src} alt="" loading="lazy" decoding="async"/>
-                  {selected && <span>{order + 1}</span>}
+                  {outputPrivacyCover ? <PrivacyCoverArtwork cover={outputPrivacyCover}/>
+                    : <img src={item.thumbnail || item.src} alt="" loading="lazy" decoding="async"/>}
+                  {selected && <span className="share-photo-order">{order + 1}</span>}
                 </button>;
               })}
             </div>

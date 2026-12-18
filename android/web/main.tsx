@@ -28,6 +28,10 @@ import TrailProgress from './TrailProgress';
 import AlbumBottomSheet from './AlbumBottomSheet';
 import FestivalPicker from './FestivalPicker';
 import MapTextSettings from './MapTextSettings';
+import PrivacyCoverArtwork, { PrivacyCoverContext } from './PrivacyCoverArtwork';
+import PrivacyCoverSettings from './PrivacyCoverSettings';
+import { PRIVACY_ENABLED_KEY } from './privacyCover';
+import usePrivacyCover from './usePrivacyCover';
 import WeatherReading from './WeatherReading';
 import CacheDialog from './CacheDialog';
 import DiscoveryPage from './DiscoveryPage';
@@ -227,6 +231,18 @@ function App() {
   const [startup, setStartup] = useState(startupEnabled);
   const [showTrailLine, setShowTrailLine] = useState(() => localStorage.getItem('shiguang-hide-trail') !== 'true');
   const [showTrailPhoto, setShowTrailPhoto] = useState(() => localStorage.getItem('shiguang-hide-trail-photo') !== 'true');
+  const [privacyEnabled, setPrivacyEnabled] = useState(() => localStorage.getItem(PRIVACY_ENABLED_KEY) === 'true');
+  const [privacyCoverOpen, setPrivacyCoverOpen] = useState(false);
+  const privacy = usePrivacyCover(path);
+  const activePrivacyCover = privacyEnabled ? privacy.cover : undefined;
+  const togglePrivacy = (enabled: boolean) => {
+    localStorage.setItem(PRIVACY_ENABLED_KEY, String(enabled));
+    setPrivacyEnabled(enabled);
+  };
+  const openPrivacyCover = () => {
+    privacy.clearError();
+    setPrivacyCoverOpen(true);
+  };
   const [showFestivals, setShowFestivals] = useState(() => localStorage.getItem('shiguang-hide-festivals') !== 'true');
   const [festivalSelection, setFestivalSelection] = useState(() => readFestivalSelection(localStorage.getItem(FESTIVAL_SELECTION_KEY)));
   const [festivalPicker, setFestivalPicker] = useState(false);
@@ -998,7 +1014,7 @@ function App() {
   const deliveryReady = Boolean(playback && trailFrameDelivered?.route === playback.id
     && trailFrameDelivered.step === playback.step && trailFrameDelivered.seek === playback.seek);
   useEffect(() => {
-    if (playback?.status !== 'playing' || roadMatching || choiceOpen || playbackOptionsOpen || mapTextSettingsOpen || seekDraft !== null || !activePage || startup || panel || discoveryOpen || albumPickerOpen || opened || searching || calendarOpen || iconPicker || speedPicker || cacheOpen || roadOpen || connectionsOpen || shareSource
+    if (playback?.status !== 'playing' || roadMatching || choiceOpen || playbackOptionsOpen || mapTextSettingsOpen || privacyCoverOpen || seekDraft !== null || !activePage || startup || panel || discoveryOpen || albumPickerOpen || opened || searching || calendarOpen || iconPicker || speedPicker || cacheOpen || roadOpen || connectionsOpen || shareSource
         || !deliveryReady || (online && !mapReady)) return;
     const advance = () => setPlayback(current => {
       if (!current || current.status !== 'playing') return current;
@@ -1007,7 +1023,7 @@ function App() {
     });
     const timer = window.setTimeout(advance, intervalMs);
     return () => window.clearTimeout(timer);
-  }, [playback?.id, playback?.step, playback?.seek, playback?.status, roadMatching, choiceOpen, playbackOptionsOpen, mapTextSettingsOpen, seekDraft !== null, deliveryReady, activePage, startup, panel, discoveryOpen, albumPickerOpen, opened, searching, calendarOpen, iconPicker, speedPicker, cacheOpen, roadOpen, connectionsOpen, shareSource, online, mapReady, intervalMs]);
+  }, [playback?.id, playback?.step, playback?.seek, playback?.status, roadMatching, choiceOpen, playbackOptionsOpen, mapTextSettingsOpen, privacyCoverOpen, seekDraft !== null, deliveryReady, activePage, startup, panel, discoveryOpen, albumPickerOpen, opened, searching, calendarOpen, iconPicker, speedPicker, cacheOpen, roadOpen, connectionsOpen, shareSource, online, mapReady, intervalMs]);
 
   const activeStop = playback?.stops[playback.step];
   const mapContextPhoto = playback ? activeStop?.photo : mapped[0];
@@ -1105,7 +1121,7 @@ function App() {
     }
     return false;
   }, [playback?.status, playbackArea, playbackPhotos, heatRevision]);
-  const isMapCovered = startup || panel || discoveryOpen || albumPickerOpen || searching || calendarOpen || iconPicker || speedPicker || cacheOpen || roadOpen || connectionsOpen || choiceOpen || playbackOptionsOpen || mapTextSettingsOpen || Boolean(opened || shareSource);
+  const isMapCovered = startup || panel || discoveryOpen || albumPickerOpen || searching || calendarOpen || iconPicker || speedPicker || cacheOpen || roadOpen || connectionsOpen || choiceOpen || playbackOptionsOpen || mapTextSettingsOpen || privacyCoverOpen || Boolean(opened || shareSource);
   const trailContext: TrailMapContext | undefined = seekDraft === null && (mapReadouts.length || mapWeather) ? {
     readouts: mapReadouts,
     language: mapText.language,
@@ -1116,7 +1132,7 @@ function App() {
   } : undefined;
   const trail = useMemo(() => playback && activeStop ? {
     id: playback.id, tripId: playback.tripId, points: playback.points, step: playback.step, seek: playback.seek, photo: activeStop.photo, showLine: showTrailLine,
-    showPhoto: showTrailPhoto, photoWaitMs: Math.min(700, Math.round(700 / playbackSpeed)),
+    showPhoto: showTrailPhoto, photoWaitMs: privacyEnabled ? 0 : Math.min(700, Math.round(700 / playbackSpeed)),
     waitForMap: online && waitForPlaybackMap && playback.status === 'playing',
     cameraMotion: cameraMotion && currentEdge?.kind !== 'road' && !roadMatching && !reducedMotion && activePage && !isMapCovered && playback.status === 'playing', cameraSpeed,
     roadFollow: followsRoad && !roadMatching && !reducedMotion && activePage && !isMapCovered && playback.status === 'playing',
@@ -1126,10 +1142,10 @@ function App() {
     appearance: {
       hidden: trailIcon.kind === 'hidden',
       emoji: trailIcon.kind === 'emoji' ? trailIcon.emoji : undefined,
-      avatar: trailIcon.kind === 'photo' ? avatarUrl : undefined,
+      avatar: trailIcon.kind === 'photo' && !privacyEnabled ? avatarUrl : undefined,
       animatedBaby: trailIcon.kind === 'animatedBaby',
     },
-  } : undefined, [playback, activeStop, showTrailLine, showTrailPhoto, playbackSpeed, online, waitForPlaybackMap, cameraMotion, cameraSpeed, roadMatching, reducedMotion, activePage, isMapCovered, baseIntervalMs, currentEdge, followsRoad, roadMoveMs, trailIcon, avatarUrl]);
+  } : undefined, [playback, activeStop, showTrailLine, showTrailPhoto, privacyEnabled, playbackSpeed, online, waitForPlaybackMap, cameraMotion, cameraSpeed, roadMatching, reducedMotion, activePage, isMapCovered, baseIntervalMs, currentEdge, followsRoad, roadMoveMs, trailIcon, avatarUrl]);
   const togglePlayback = () => {
     if (playback?.status === 'playing' || playback?.status === 'paused') {
       setPlayback({ ...playback, status: playback.status === 'playing' ? 'paused' : 'playing' });
@@ -1305,6 +1321,7 @@ function App() {
       if (roadDialog) roadDialog.click();
       else if (connectionsOpen) setConnectionsOpen(false);
       else if (roadOpen) setRoadOpen(false);
+      else if (privacyCoverOpen) setPrivacyCoverOpen(false);
       else if (shareSource) closeShare();
       else if (startup) setStartup(false);
       else if (speedPicker) setSpeedPicker(false);
@@ -1333,14 +1350,15 @@ function App() {
     };
     return () => { delete window.albumBack; };
   });
-  usePageSwipe(Boolean(album) && !startup && !panel && !albumPickerOpen && !cacheOpen && !roadOpen && !connectionsOpen && !searching && !calendarOpen && !iconPicker && !speedPicker && !choiceOpen && !playbackOptionsOpen && !mapTextSettingsOpen && !opened && !shareSource,
+  usePageSwipe(Boolean(album) && !startup && !panel && !albumPickerOpen && !cacheOpen && !roadOpen && !connectionsOpen && !searching && !calendarOpen && !iconPicker && !speedPicker && !choiceOpen && !playbackOptionsOpen && !mapTextSettingsOpen && !privacyCoverOpen && !opened && !shareSource,
     discoveryOpen, openDiscovery, () => setDiscoveryOpen(false));
   const listItem = (item: Album) => {
     const cover = item.coverId ? path + 'thumb/' + item.coverId : newestDemo.find(p => p.albumId === item.id)?.thumbnail;
     const isPinned = defaultAlbumPref.mode === 'fixed' && defaultAlbumPref.albumId === item.id;
     return <div key={item.id} className="album-tile">
       <button type="button" className="album-row" onClick={() => choose(item)} aria-pressed={album?.id === item.id && !geoAlbumId}>
-        <span className="album-cover">{cover && <img loading="lazy" decoding="async" alt="" src={cover}/>}
+        <span className="album-cover">{cover && (activePrivacyCover ? <PrivacyCoverArtwork cover={activePrivacyCover}/>
+          : <img loading="lazy" decoding="async" alt="" src={cover}/>)}
           {album?.id === item.id && !geoAlbumId && <Check size={18}/>}</span>
         <span>{albumName(item)}</span><small>{item.count.toLocaleString()} 张</small>
       </button>
@@ -1388,7 +1406,7 @@ function App() {
     </header>
     {albumControls}
   </section>;
-  const settings = panel && <section className="chooser settings-page" aria-label="设置" inert={cacheOpen || roadOpen || iconPicker || festivalPicker || mapTextSettingsOpen}>
+  const settings = panel && <section className="chooser settings-page" aria-label="设置" inert={cacheOpen || roadOpen || iconPicker || festivalPicker || mapTextSettingsOpen || privacyCoverOpen}>
     <header><button className="icon-button settings-back" aria-label="返回" onClick={() => setPanel(false)}><ArrowLeft/></button><strong>设置</strong></header>
     <div className="settings-options"><SkinPicker value={skin} onChange={chooseSkin}/></div>
     {access && <div className="map-option">
@@ -1425,6 +1443,11 @@ function App() {
       <a className="native-setting-row settings-entry" href={path+'widget-pin'}><span><PanelsTopLeft size={19}/> 添加桌面小组件</span><ChevronRight size={18}/></a>
       <label className="native-setting-row"><span>回放照片气泡</span>
         <input type="checkbox" checked={showTrailPhoto} onChange={event => toggleTrailPhoto(event.target.checked)}/></label>
+      <label className="native-setting-row"><span>隐私演示</span>
+        <input type="checkbox" checked={privacyEnabled} onChange={event => togglePrivacy(event.target.checked)}/></label>
+      <button className="native-setting-row settings-entry" type="button" onClick={openPrivacyCover}>
+        <span>演示封面</span><ChevronRight size={18}/>
+      </button>
       <div className="native-setting-row context-route-setting"><span>回放路线方式</span>
         <ChoiceSelect label="回放路线方式" value={routeMode} options={routeOptions} onOpenChange={setChoiceOpen}
           onChange={value => choosePlaybackRoute(readPlaybackRouteMode(value))}/></div>
@@ -1515,7 +1538,11 @@ function App() {
       onRequestLocation={access?.location ? undefined : () => { setDiscoveryOpen(false); setAlbumPickerOpen(true); }}
       onRetry={discoveryReadError ? () => { if (discoverySeparate) setDiscoveryRetry(value => value + 1); else if (album) { setError(''); setLoading(true); setAlbum({ ...album }); } } : undefined}/>
   </div>;
-  if (!album) return <>{chooser}{settings}{iconDialog}{cacheDialog}{roadDialog}{festivalDialog}{mapTextDialog}{welcome}</>;
+  const privacyDialog = privacyCoverOpen && <PrivacyCoverSettings path={path} choice={privacy.choice} revision={privacy.revision}
+    error={privacy.error} onChoose={privacy.choose} onClose={() => setPrivacyCoverOpen(false)}/>;
+  if (!album) return <PrivacyCoverContext.Provider value={activePrivacyCover}>
+    {chooser}{settings}{iconDialog}{cacheDialog}{roadDialog}{festivalDialog}{mapTextDialog}{privacyDialog}{welcome}
+  </PrivacyCoverContext.Provider>;
 
   const title = loading ? '正在打开相册…' : scrolled && visible[0] ? formatPhotoDate(visible[0])
     : scanning && !shown.length ? '正在查找照片…' : shown.length.toLocaleString() + ' 张照片';
@@ -1523,7 +1550,8 @@ function App() {
     <div className="trail-summary">
       {summaryStop && <button className="trail-preview" type="button" disabled={seekDraft !== null}
         onClick={() => setOpened(summaryStop.photo.id)} aria-label="查看当前轨迹照片">
-        {showTrailPhoto ? <img src={summaryStop.photo.thumbnail} alt=""/> : <ImageIcon size={19}/>}
+        {showTrailPhoto ? (activePrivacyCover ? <PrivacyCoverArtwork cover={activePrivacyCover}/>
+          : <img src={summaryStop.photo.thumbnail} alt=""/>) : <ImageIcon size={19}/>}
       </button>}
       <div className="trail-summary-text">
         <div className="trail-summary-date" role="status">
@@ -1595,6 +1623,13 @@ function App() {
         onChange={event => toggleTrailPhoto(event.target.checked)}/>
     </label>
     <label className="playback-option-row">
+      <span>隐私演示</span><input type="checkbox" checked={privacyEnabled}
+        onChange={event => togglePrivacy(event.target.checked)}/>
+    </label>
+    <button className="playback-option-row" type="button" onClick={() => {
+      setPlaybackOptionsOpen(false); openPrivacyCover();
+    }}><span>演示封面</span><ChevronRight size={18}/></button>
+    <label className="playback-option-row">
       <span>轨迹线</span><input type="checkbox" checked={showTrailLine} onChange={event => {
         setShowTrailLine(event.target.checked);
         localStorage.setItem('shiguang-hide-trail', String(!event.target.checked));
@@ -1615,11 +1650,11 @@ function App() {
     }}><span><Share2 size={18}/> 分享轨迹</span><ChevronRight size={18}/></button>
   </AlbumBottomSheet>;
 
-  return <>
+  return <PrivacyCoverContext.Provider value={activePrivacyCover}>
     <main className={'album-map-view' + (mapExpanded ? ' is-map-expanded' : '')} style={{ '--map-height': mapHeight + '%' } as React.CSSProperties} inert={isMapCovered}>
       <div className="album-workspace">
         <div className={'map-region' + (anniversaryModel ? ' has-anniversary' : '')}>
-          {online ? <NativePhotoMap {...mapProps} path={path} covered={isMapCovered}
+          {online ? <NativePhotoMap {...mapProps} path={path} covered={isMapCovered} privacyCover={activePrivacyCover}
             onInspectProgress={inspectProgress}
             locating={locating} loading={loading} progress={coordinateProgress}
             onMenu={openSettings} onAlbums={() => setAlbumPickerOpen(true)} onDiscovery={openDiscovery} onShare={shareCurrent} shareAvailable={!loading && shown.length > 0}
@@ -1644,7 +1679,7 @@ function App() {
             onChange={switchAnniversaryYear} onReset={resetFilters} onOpenDiscovery={openDiscovery}/>}
         </div>
         <section className="photo-sheet" aria-label={geoAlbumId ? geoAlbum?.name ?? geoAlbumName : albumName(album)}>
-          <SheetHandle text={title} percent={mapHeight} setPercent={setMapHeight} expanded={mapExpanded}
+          <SheetHandle text={privacyEnabled ? `${title} · 隐私演示` : title} percent={mapHeight} setPercent={setMapHeight} expanded={mapExpanded}
             setExpanded={setMapExpanded}/>
           {!activeStop && !mapExpanded && <button className="track-toggle" type="button" disabled={loading}
             aria-label="播放轨迹" onClick={togglePlayback}><Play size={18}/></button>}
@@ -1704,11 +1739,13 @@ function App() {
       }}/>}
     {discoveryPage}
     {shareSource && <ShareComposer source={shareSource} path={path} onlineMap={online}
-      bubbleStyle={bubbleStyle} readoutSettings={shareReadoutSettings} onClose={closeShare}/>}
+      bubbleStyle={bubbleStyle} readoutSettings={shareReadoutSettings} privacyEnabled={privacyEnabled}
+      privacyCover={privacy.cover} onConfigurePrivacy={openPrivacyCover} onClose={closeShare}/>}
     {chooser}
     {settings}
     {festivalDialog}
     {mapTextDialog}
+    {privacyDialog}
     {playbackOptions}
     {cacheDialog}
     {roadDialog}
@@ -1734,7 +1771,7 @@ function App() {
       {!pendingDelete && <button onClick={() => {setDeletedNotice('');setLocateNotice('');setProgressNotice(undefined);}}>关闭</button>}
     </div>}
     {welcome}
-  </>;
+  </PrivacyCoverContext.Provider>;
 }
 
 createRoot(document.getElementById('root')!).render(<App/>);
