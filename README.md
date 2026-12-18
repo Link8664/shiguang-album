@@ -1,44 +1,90 @@
-# 拾光相册
+<h1 align="center">拾光 · 地图相册</h1>
 
-[下载安卓版 1.0.20](https://shiguang-photo-album-q7m2.willingtong.chatgpt.site/downloads/Shiguang-1.0.20.apk) 适用于 Android 10 及以上，可覆盖安装同签名的旧版本。[个人下载及源码包](https://shiguang-android-personal.willingtong.chatgpt.site/) 提供内置个人高德 Key 的测试版与项目源码 ZIP。网站构建时校验每个已发布 APK 的 SHA-256。
+<p align="center">按拍摄日期和地点找照片，沿地图回放行程，再把喜欢的一段做成海报或视频。</p>
 
-## 使用
+<p align="center">
+  <a href="https://github.com/Link8664/shiguang-android/releases/latest"><strong>下载 Android</strong></a> ·
+  <a href="#为什么做拾光">项目缘起</a> ·
+  <a href="#设计思路">设计思路</a> ·
+  <a href="#功能说明">功能说明</a> ·
+  <a href="#安装与开发">安装与开发</a>
+</p>
 
-- 授权后可直接打开所有可访问的照片、上次浏览的相册或指定的默认相册。地图上方相册按钮可切换相机、DCIM 和其他相册。在照片列表横滑或点击「历年今日」打开第二屏，按同一月日切换年份。还可查看城市、省份地点相册、欢愉时光和年度回顾。设置单独打开。
-- 照片按天分组。拖右侧滑块可快速跳到其它日期。无论地图缩放多少，上方都显示当前有定位的照片。滑动停止后直接定位当前照片，保留用户缩放。
-- 拖动或缩放地图后，列表切换为地图范围内已定位的照片。点热点查看附近 20 公里内的照片。拖动分隔条可调整地图高度，点日历可选起止日期。
-- 缩略图按需加载。照片位置缓存在设备的私有 SQLite 数据库，下一次打开直接读取，后台补新照片并清理完整图库里已删除的照片记录。应用依照系统照片授权显示位置。
-- 点地图上的搜索按钮定位到城市或地标，照片列表按当前日期和地图范围筛选。离线模式搜索内置城市，在线模式可使用高德搜索。
-- 点相册上方的播放按钮，回放图标按拍摄时间依次到访照片位置。支持 0.5×、1×、2×、4× 倍速、进度条、气泡形状和大小、轨迹线开关、全屏地图及回放图标更换。点击或向下拖动相册分隔条可收起相册。通常回放采用开始时的地图范围，年度回顾回放采用所选全年的照片位置。跨地点镜头动画可调速或关闭。
-- 大图可左右滑动。首次同意地址查询后，主动查询照片地址时调用 Android 系统地址服务，可能联网。本机地址标签有效期最多 7 天，授权可在设置取消。删除原图需系统确认，地点相册的移除只影响分类。
-- 地图上方或回放区的分享图标可制作足迹海报，地点和年度卡片也有分享入口。提供旅迹图册、风物手账、城市夜航三套样式，可选择热力图或路线、初始视角与缩放，并固定视角或在动画中自动跟随拍摄位置。在线模式使用高德 SDK 截图及其坐标投影，支持道路细节，离线底图也可选。默认显示精确位置和城市名称，均可关闭。支持 PNG、GIF，以及设备编码器支持的 MP4 或 WebM，动画支持多档速度、跨地点自动拉远和拉近，视频可选择清晰度。照片气泡可关闭并调整形状和大小，照片区可固定精选照片或跟随回放。导出在本机生成，可保存到系统相册或使用系统分享。
-- 首页轨迹回放与分享编辑器可以选择按照片位置连线或使用下载、导入的 BRouter 离线路网计算驾车及步行路线。首页支持沿路镜头跟随、按实际距离移动和可调最长移动时间（默认 1 秒）。跨城连接以虚线弧线表示，可为各段选择交通 Emoji。设置中的「离线路网」可管理 .rd5 文件和路线结果缓存。
-- 设置支持离线节日识别、可选的本地日历生日和 Open-Meteo 历史天气。查看照片与轨迹回放时可同步显示节日、天气和温度，按当地日期和位置网格复用逐小时天气缓存，并可独立关闭动态特效。
-- 通过设置中的「添加桌面小组件」或系统桌面组件选择器添加拾光。可为各组件独立配置时间、相册、区域、热力/足迹与地图视角。组件读取已有的已授权位置缓存，显示区域级位置，点击后进入对应筛选范围。系统定时或手动刷新，权限撤销后在下一次刷新时更新显示。
-- 设置中可选择暖阳、远海、石墨配色，跟随系统明暗模式。回放图标默认位置点，可自定义 Emoji、图片与 GIF，或不显示图标。
+<table>
+  <tr>
+    <th>地图相册</th>
+    <th>轨迹回放</th>
+    <th>制作海报</th>
+  </tr>
+  <tr>
+    <td><img src="docs/readme/map-album.jpg" width="248" alt="拾光地图相册，地图左上显示拍摄当天的天气和节日，下方照片按天分组"></td>
+    <td><img src="docs/readme/route-playback.jpg" width="248" alt="拾光轨迹回放，地图显示照片足迹，底部保留时间轴和播放控制"></td>
+    <td><img src="docs/readme/share-poster.jpg" width="248" alt="拾光海报编辑器，画面包含旅程日期、地图路线和精选照片"></td>
+  </tr>
+  <tr>
+    <td>滑动照片，地图跟随拍摄地点。</td>
+    <td>拖动时间轴，跳到想看的那一程。</td>
+    <td>选定画面和镜头，再保存或分享。</td>
+  </tr>
+</table>
 
-## 地图与示例来源
+*截图使用项目内置的示例照片和演示拍摄数据，地图为离线模式。*
 
-Android 版内置离线地图。配置有效高德 Android Key 时默认启用在线地图，首次仍需同意地图服务提示。照片、热力图和拍摄位置索引在设备上处理。定位按钮按需获取设备当前位置，主动确认地址解析时才调用 Android 系统地址服务。地图诊断显示 SDK 进度、回调和错误码。
+## 为什么做拾光
 
-[iPhone 网页体验](/iphone/) 可用 Safari 打开，支持选择本地照片，使用内置示例与世界地图。它需要从站点载入网页资源。
+想找一次旅行里的照片，有时只记得在哪条街拍过，有时只记得是某个节日。照片的拍摄日期和位置刚好提供了两种查找方式。拾光想把它们放在同一个界面里，让人可以从某一天或某个地方找回照片，再沿拍摄顺序重看当时走过的地点。
 
-离线底图是随应用打包的 Natural Earth 世界矢量地图，展示地理轮廓，不提供街道路网。示例照片取自 Unsplash，日期和地点为演示数据。照片示例随应用提供，高德在线地图需要网络。
+这个做法也适合日常积累的照片。翻到去年同一天、找回在某座城市拍的几张图、整理一段散步或旅行，都可以从自己的相册开始。
 
-地图来源：[world-atlas 2](https://github.com/topojson/world-atlas)，原始数据：[countries-50m.json](https://cdn.jsdelivr.net/npm/world-atlas@2/countries-50m.json)。海报水系取自 Natural Earth 1:10m [河流与湖泊中心线](https://www.naturalearthdata.com/downloads/10m-physical-vectors/10m-rivers-lake-centerlines/)及[湖泊](https://www.naturalearthdata.com/downloads/10m-physical-vectors/10m-lakes/) v5.0.0，简化处理后随应用打包。离线城市索引来自 Natural Earth Populated Places 5.1.2。Natural Earth 数据属于[公有领域](https://www.naturalearthdata.com/about/terms-of-use/)。
+## 设计思路
 
-可选离线路由来自 [BRouter v1.7.10](https://github.com/abrensch/brouter/tree/v1.7.10)（MIT 许可），路网来源于 [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)。路网文件由用户选择下载，构建产物只附带计算引擎和路由配置。照片的拍摄点之间缺少实际行程记录时，沿道路结果依据现有路网计算。
+- **让地图和照片列表互相定位。** 照片按天分组，翻到有位置的照片时，地图跟随地点并保留缩放。也可以反过来拖动地图或点热区，让相册显示那个范围内的照片。
+- **先把浏览和回放做在本机。** 照片读取、缩略图、位置索引、热力图和分享导出在设备上处理。内置底图可离线浏览。想看街道细节时，可以配置高德。开启历史天气后，应用按拍摄地当地日期和约 0.1° 位置网格查询天气，再将结果缓存到本机。
+- **把上下文放在照片旁边。** 浏览和回放时，天气和节日跟随当前照片。天气可以用低透明度大字或磨砂卡片显示，浓度、显示和动效各自可调。重要的节日还是可以在时间轴上直接跳转。
+- **分享前能看到成片。** 海报可以选照片、地图视角和版式，也能隐藏精确位置或城市名。视频可以一边生成一边预览，发现镜头不合适就取消回去调整。
 
-## 验证与构建
+## 功能说明
 
-源码压缩包不含已编译安装包、Android SDK、高德 SDK、BRouter 编译库、路网文件、签名文件、个人地图 Key 与依赖目录。解压后先执行 `npm ci` 安装依赖。
+| 场景 | 可以做什么 |
+| --- | --- |
+| 找照片 | 切换设备相册，按天浏览，拖侧边滑块或用日历跳日期。地图热力图、范围筛选和地名搜索也可以用来定位照片。 |
+| 回看某一段 | 打开「历年今日」、城市和省份地点相册、欢愉时光或年度回顾，由时间或地点重新整理同一批照片。 |
+| 播放足迹 | 按拍摄顺序回放位置，可调倍速、进度、地图全屏、气泡和回放图标。可用照片连线，也可导入 BRouter 离线路网计算驾车或步行路线。道路结果在本机缓存。 |
+| 记住当天 | 可选节假日、读取经授权的本地日历生日，并查看照片拍摄时的天气。查看地址和删除原图都有单独的系统授权或确认。 |
+| 分享一程 | 有旅迹图册、风物手账和城市夜航三套海报。可导出 PNG、GIF，或设备编码器支持的 MP4、WebM，再保存到相册或通过系统分享。 |
+| 放到桌面 | Android 小组件可单独配置时间、相册、区域、地图视角以及热力或足迹模式。点小组件可进入对应范围。 |
+
+沿道路模式依据现有路网连接拍摄点，路段是路线推算。
+
+## 安装与开发
+
+Android 版适用于 **Android 10 及以上**。安装包和源码 ZIP 随版本发布，沿用同签名的旧版可以直接覆盖升级。私有仓库的下载链接需要登录有访问权限的 GitHub 账号。[打开最新发布](https://github.com/Link8664/shiguang-android/releases/latest)
+
+| 工程 | 开发入口 |
+| --- | --- |
+| Android | [构建环境、地图 Key 和签名说明](android/README.md) |
+| Web | `npm run dev` 启动本地开发，`npm run build:web` 构建网页版。 |
+| iOS | [iOS 工程与构建说明](ios/README.md) |
 
 ```sh
+npm ci
 npm test
-npm run build:web
 npm run build:android-web
 ```
 
-Android 安装包和 iOS 工程的构建前置见各自目录的 README。自行构建时，若需要覆盖安装原有应用并保留数据，请沿用原有签名。
+Android SDK、高德 SDK、BRouter 编译库、路网数据、地图 Key 和签名库按构建说明在本机准备。
 
-下载站的完整发布构建 `npm run build` 还需要将已签名发布 APK 放在 `public/downloads/`，SHA-256 须匹配 `scripts/build-worker.mjs`；并在自己的发布环境补充 Sites 项目配置 `.openai/hosting.json`。`npm run deploy` 面向独立 Cloudflare Worker 账号，运行时密钥独立配置。
+<details>
+<summary>独立下载站构建</summary>
+
+完整发布构建 `npm run build` 会校验 `public/downloads/` 中已签名安装包的 SHA-256，预期值见 [构建脚本](scripts/build-worker.mjs)。站点部署需要自己的 `.openai/hosting.json`，`npm run deploy` 面向独立 Cloudflare Worker 账号，运行时密钥在部署环境配置。
+
+</details>
+
+## 数据与服务
+
+- 离线底图使用 [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/) 的公有领域数据。世界轮廓由 [world-atlas](https://github.com/topojson/world-atlas) 提供，海报水系和离线城市索引也来自 Natural Earth。
+- 可选的街道地图和地标搜索使用 [高德地图开放平台](https://lbs.amap.com/)。
+- 道路计算使用 [BRouter v1.7.10](https://github.com/abrensch/brouter/tree/v1.7.10)（MIT 许可），路网数据来自 [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)。
+- 历史天气由 [Open-Meteo](https://open-meteo.com/en/license) 提供（CC BY 4.0）。
+- 示例照片来自 [Unsplash](https://unsplash.com/)。
