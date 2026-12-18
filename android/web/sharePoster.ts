@@ -1,6 +1,7 @@
 import type { Photo } from '../../src/data.ts';
-import { DEFAULT_BUBBLE_STYLE, type BubbleStyle } from './bubbleSettings.ts';
-import { DEFAULT_PRIVACY_EMOJI, PRIVACY_COVER_BACKGROUND, type PrivacyCover } from './privacyCover.ts';
+import { sizedPreviewUrl } from './library.ts';
+import { BUBBLE_SIZES, DEFAULT_BUBBLE_STYLE, type BubbleStyle } from './bubbleSettings.ts';
+import { DEFAULT_PRIVACY_EMOJI, PRIVACY_COVER_BACKGROUND, paintPhotoMosaic, type PrivacyCover } from './privacyCover.ts';
 import { normalizeTrailStyle, trailStrokeColor, type TrailStyle } from './trailStyle.ts';
 import { MAX_POSTER_MAP_CAPTURE_HEIGHT, type PosterMapFrame, type PosterMapFrameRequest } from './posterMapCapture.ts';
 import type { SharePosterReadouts } from './sharePosterContext.ts';
@@ -195,7 +196,7 @@ function normalizedSpec(spec: SharePosterSpec): SharePosterModel['spec'] {
     tripEdges: spec.includePreciseLocation === false ? [] : [...(spec.tripEdges ?? [])],
     showPhotoBubble: spec.showPhotoBubble !== false,
     bubbleStyle: spec.bubbleStyle && ['circle', 'rounded', 'square'].includes(spec.bubbleStyle.shape)
-      && ['small', 'medium', 'large'].includes(spec.bubbleStyle.size) ? spec.bubbleStyle : DEFAULT_BUBBLE_STYLE,
+      && BUBBLE_SIZES.includes(spec.bubbleStyle.size) ? spec.bubbleStyle : DEFAULT_BUBBLE_STYLE,
     privacyCover: spec.privacyCover ?? null,
     trailStyle: normalizeTrailStyle(spec.trailStyle),
     nativeMapDark: spec.nativeMapDark ?? spec.template === 'night',
@@ -546,11 +547,6 @@ function photoCellSize(model: SharePosterModel, index: number) {
   };
 }
 
-function sizedPreviewUrl(url: string, maxEdge: number) {
-  if (!/^\/phone\/[^/]+\/preview\/[^/?#]+$/.test(url)) return url;
-  return `${url}/${Math.round(clamp(maxEdge, 256, 2048))}`;
-}
-
 async function loadFittedPhoto(photo: Photo, width: number, height: number, preview: boolean, signal?: AbortSignal): Promise<PosterImage> {
   const maxEdge = preview ? 256 : Math.ceil(Math.max(width, height));
   const src = sizedPreviewUrl(photo.src, maxEdge);
@@ -614,33 +610,66 @@ export function posterPlaybackPhotos(model: SharePosterModel): readonly Photo[] 
   return model.coverPhotos.length ? model.coverPhotos : model.photos;
 }
 
-export function posterFramePhoto(model: SharePosterModel, progress = 1, routePositionOverride?: number): Photo | undefined {
-  if (usesPosterTrailPhotos(model)) return model.trailPhotos[activePosterPhotoIndex(model, progress, routePositionOverride)];
+function firstStillPhoto(model: SharePosterModel, progress: number | undefined) {
+  return progress === undefined && model.spec.initialView === 'start' && model.points.length > 0;
+}
+
+function posterPhotoProgress(model: SharePosterModel, progress: number | undefined) {
+  return progress ?? (firstStillPhoto(model, progress) ? 0 : 1);
+}
+
+export function posterFramePhoto(model: SharePosterModel, progress?: number, routePositionOverride?: number): Photo | undefined {
+  const position = posterPhotoProgress(model, progress);
+  if (usesPosterTrailPhotos(model)) return model.trailPhotos[activePosterPhotoIndex(model, position, routePositionOverride)];
   const photos = posterPlaybackPhotos(model);
-  return photos[Math.round(clamp(progress, 0, 1) * (photos.length - 1))];
+  return photos[Math.round(clamp(position, 0, 1) * (photos.length - 1))];
 }
 
 async function loadFollowPhoto(model: SharePosterModel, photo: Photo | undefined, preview: boolean, signal?: AbortSignal) {
   if (!photo) return null;
-  if (model.spec.privacyCover) return loadPrivacyImage(model, model.spec.privacyCover, signal);
+  const privacy = model.spec.privacyCover;
+  if (privacy && !privacy.mosaic) return loadPrivacyImage(model, privacy, signal);
   if (!(photo.thumbnail || photo.src)) return null;
   let cached = modelFollowImages.get(model);
   if (!cached) { cached = new Map(); modelFollowImages.set(model, cached); }
   const key = `${preview ? 'p' : 'e'}:${photo.id}`;
   let pending = cached.get(key);
   if (!pending) {
-    pending = loadFittedPhoto(photo, preview ? 320 : 720, preview ? 320 : 720, preview, signal);
+    pending = privacy ? mosaicPosterPhoto(model, photo, privacy, signal)
+      : loadFittedPhoto(photo, preview ? 320 : 720, preview ? 320 : 720, preview, signal);
     cached.set(key, pending);
     while (cached.size > 6) cached.delete(cached.keys().next().value!);
   }
   return pending;
 }
 
+async function mosaicPosterPhoto(model: SharePosterModel, photo: Photo, privacy: PrivacyCover, signal?: AbortSignal) {
+  const [mask, original] = await Promise.all([
+    loadPrivacyImage(model, privacy, signal), loadImage(photo.thumbnail, signal),
+  ]);
+  aborted(signal);
+  const grid = document.createElement('canvas');
+  if (!original || !paintPhotoMosaic(grid, original)) return mask;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 320;
+  const context = canvas.getContext('2d')!;
+  context.imageSmoothingEnabled = false;
+  context.drawImage(grid, 0, 0, 320, 320);
+  context.imageSmoothingEnabled = true;
+  context.save();
+  context.beginPath(); context.arc(160, 140, 54, 0, 2 * Math.PI); context.clip();
+  context.globalAlpha = .77;
+  context.drawImage(mask, 106, 86, 108, 108);
+  context.restore();
+  return canvas;
+}
+
 async function loadFollowImages(model: SharePosterModel, progress: number | undefined, preview: boolean, followStrip: boolean,
   signal?: AbortSignal, routePositionOverride?: number) {
   const photos = model.trailPhotos.length ? model.trailPhotos : model.coverPhotos;
-  const active = model.trailPhotos.length ? activePosterPhotoIndex(model, progress ?? 1, routePositionOverride)
-    : Math.round(clamp(progress ?? 1, 0, 1) * (photos.length - 1));
+  const position = posterPhotoProgress(model, progress);
+  const active = model.trailPhotos.length ? activePosterPhotoIndex(model, position, routePositionOverride)
+    : Math.round(clamp(position, 0, 1) * (photos.length - 1));
   if (active < 0) return { active: null as PosterImage, activeSlot: 0, strip: [] as PosterImage[] };
   const indices = followStrip ? [active - 1, active, active + 1].filter(index => index >= 0 && index < photos.length) : [active];
   const images = await mapConcurrent(indices, 2, index => loadFollowPhoto(model, photos[index], preview, signal));
@@ -738,11 +767,13 @@ function drawPosterPhotoBubble(context: CanvasRenderingContext2D, model: SharePo
   point: { x: number; y: number } | undefined, image: PosterImage, bounds: PosterMapRect, protectedTop: number) {
   if (!model.spec.showPhotoBubble || !point || !image) return;
   if (point.x < bounds.x || point.x > bounds.x + bounds.width || point.y < bounds.y || point.y > protectedTop) return;
-  const size = model.spec.bubbleStyle.size === 'small' ? 72 : model.spec.bubbleStyle.size === 'large' ? 116 : 92;
+  const size = Math.min(({ small: 72, medium: 92, large: 116, xlarge: 246, scenic: 360 })[model.spec.bubbleStyle.size],
+    bounds.width - 20, protectedTop - bounds.y - 20);
+  if (size < 20) return;
   const x = clamp(point.x - size / 2, bounds.x + 10, bounds.x + bounds.width - size - 10);
   const y = clamp(point.y - size - 24, bounds.y + 10, Math.max(bounds.y + 10, protectedTop - size - 10));
   const radius = model.spec.bubbleStyle.shape === 'circle' ? size / 2
-    : model.spec.bubbleStyle.shape === 'rounded' ? Math.min(22, size * 0.22) : 2;
+    : model.spec.bubbleStyle.shape === 'rounded' ? Math.min(48, size * 0.22) : 2;
   context.save();
   context.shadowColor = 'rgba(0,0,0,.34)'; context.shadowBlur = 14; context.shadowOffsetY = 5;
   roundedRect(context, x - 5, y - 5, size + 10, size + 10, radius + 5);
@@ -751,6 +782,18 @@ function drawPosterPhotoBubble(context: CanvasRenderingContext2D, model: SharePo
   roundedRect(context, x, y, size, size, radius); context.clip();
   cover(context, image, x, y, size, size);
   context.restore();
+  if (model.spec.privacyCover) {
+    context.save();
+    const labelSize = Math.max(10, Math.min(23, size * .16));
+    context.font = `600 ${labelSize}px system-ui, sans-serif`;
+    context.textAlign = 'center'; context.textBaseline = 'middle';
+    const labelWidth = context.measureText('隐私模式').width + labelSize * .8;
+    const labelCenter = x + size / 2, labelY = y + size * .80;
+    roundedRect(context, labelCenter - labelWidth / 2, labelY - labelSize * .76, labelWidth, labelSize * 1.52, labelSize * .7);
+    context.fillStyle = '#14262ce8'; context.fill();
+    context.fillStyle = '#f3fbfb'; context.fillText('隐私模式', labelCenter, labelY);
+    context.restore();
+  }
 }
 
 function drawPosterLines(context: CanvasRenderingContext2D, points: readonly PosterPoint[],
@@ -1194,7 +1237,8 @@ function drawNativeRoute(context: CanvasRenderingContext2D, model: SharePosterMo
     context.fillStyle = last ? colors.accent : colors.line; context.beginPath(); context.arc(point.x, point.y, last ? 10 : 6, 0, Math.PI * 2); context.fill();
   });
   if (showRouteMode && model.spec.showTrailLine) drawTransferEmojis(context, visiblePoints, overlayProjected, rect, protectedTop);
-  drawPosterPhotoBubble(context, model, overlayProjected.at(-1), bubbleImage, rect, protectedTop);
+  drawPosterPhotoBubble(context, model, firstStillPhoto(model, progress) ? overlayProjected[0] : overlayProjected.at(-1),
+    bubbleImage, rect, protectedTop);
   context.restore();
   context.restore();
   return { approval, protectedBottom };
@@ -1263,7 +1307,8 @@ function drawRoute(context: CanvasRenderingContext2D, model: SharePosterModel, x
     context.beginPath(); context.arc(point.x, point.y, index === visible - 1 ? 10 : 6, 0, Math.PI * 2); context.fill();
   });
   if (showRouteMode && model.spec.showTrailLine) drawTransferEmojis(context, visiblePoints, visibleProjected, { x, y, width, height }, y + height - 38);
-  drawPosterPhotoBubble(context, model, visibleProjected.at(-1), bubbleImage, { x, y, width, height }, y + height - 54);
+  drawPosterPhotoBubble(context, model, firstStillPhoto(model, progress) ? visibleProjected[0] : visibleProjected.at(-1),
+    bubbleImage, { x, y, width, height }, y + height - 54);
   if (model.spec.includeCityNames) drawCityLabels(context, cities, camera, x, y, width, height, colors.ink, colors.panel);
   context.fillStyle = colors.quiet; context.font = '500 22px system-ui, sans-serif'; context.textAlign = 'right';
   const footerNote = model.spec.mapLayerMode === 'heat' ? '拍摄地点热力'

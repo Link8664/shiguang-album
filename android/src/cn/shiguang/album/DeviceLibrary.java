@@ -126,6 +126,7 @@ final class DeviceLibrary {
             if (photo.identity != null) {
                 item.put("assetKey", new JSONArray().put(photo.id)
                         .put(photo.identity.mediaVersion).put(photo.identity.changeToken).toString());
+                if (!photo.path.isEmpty()) item.put("captureGroup", albumId(photo.identity.volume + "/" + photo.path));
             }
             PhotoLocationCache.Location location = photo.identity == null ? null
                     : cached.get(photo.identity.key());
@@ -340,6 +341,40 @@ final class DeviceLibrary {
         }
         ensureActive(requestGeneration);
         return result;
+    }
+
+    interface BackfillVisitor {
+        void photo(double lat, double lng, long capturedAt, String uri, String changeToken);
+        void progress(int done, int total);
+    }
+
+    void backfillPositions(java.util.function.BooleanSupplier active, BackfillVisitor visitor) throws Exception {
+        long requestGeneration = currentGeneration();
+        Album all = catalogFor(requestGeneration).albumsById.get("all");
+        if (all == null) return;
+        PhotoLocationCache.Guard allowed = () -> active.getAsBoolean() && hasPermission(Manifest.permission.ACCESS_MEDIA_LOCATION);
+        int total = all.photos.size();
+        visitor.progress(0, total);
+        for (int offset = 0; offset < total && allowed.active(); offset += 64) {
+            List<Photo> batch = all.photos.subList(offset, Math.min(total, offset + 64));
+            Map<String, PhotoLocationCache.Location> cached = cachedLocations(batch);
+            List<PhotoLocationCache.Entry> discovered = new ArrayList<>();
+            for (Photo photo : batch) {
+                if (!allowed.active()) return;
+                if (photo.identity == null) continue;
+                PhotoLocationCache.Location position = cached.get(photo.identity.key());
+                if (position != null) {
+                    if (position.hasGps) visitor.photo(position.latitude, position.longitude,
+                            photo.captured ? photo.takenAt : 0, photo.uri.toString(), photo.identity.changeToken);
+                } else {
+                    JSONObject reading = readLocation(photo, true, requestGeneration, discovered);
+                    if ("gps".equals(reading.optString("status"))) visitor.photo(reading.getDouble("lat"), reading.getDouble("lng"),
+                            photo.captured ? photo.takenAt : 0, photo.uri.toString(), photo.identity.changeToken);
+                }
+            }
+            locationCache.writeBackfillBatch(discovered, allowed);
+            visitor.progress(offset + batch.size(), total);
+        }
     }
 
     /** Weather requests are derived again from delivered, authorized original-photo metadata. */

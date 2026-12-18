@@ -9,6 +9,7 @@ import RoadNetworkDialog from './RoadNetworkDialog.tsx';
 import { MAP_TEXT_LAYERS, MAP_TEXT_LAYER_NAMES } from './mapText.ts';
 import PrivacyCoverArtwork from './PrivacyCoverArtwork';
 import type { PrivacyCover } from './privacyCover';
+import ExportPrivacyReview, { type ExportExposure } from './ExportPrivacyReview';
 import type { TrailStyle } from './trailStyle';
 import { prepareShareReadouts, type ShareReadoutSettings } from './sharePosterContext.ts';
 import { readCachedPhotoWeather } from './usePhotoWeather.ts';
@@ -111,7 +112,7 @@ function browserDownload(blob: Blob, name: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
 
-type Exported = { result: SharePosterExport; name: string; url: string };
+type Exported = { result: SharePosterExport; name: string; url: string; exposure: ExportExposure };
 
 function previewFrameKey(request: PosterMapFrameRequest) {
   return JSON.stringify([request.camera.lat, request.camera.lng, request.camera.scale, request.camera.longitudeScale,
@@ -209,6 +210,7 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
   const [mapProgress, setMapProgress] = useState<{ done: number; total: number }>();
   const [motionPreview, setMotionPreview] = useState(false);
   const [sending, setSending] = useState<ExportAction>();
+  const [reviewAction, setReviewAction] = useState<ExportAction>();
   const [notice, setNotice] = useState('');
   const canvas = useRef<HTMLCanvasElement>(null);
   const motionCanvas = useRef<HTMLCanvasElement>(null);
@@ -531,7 +533,14 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
       controller.signal.throwIfAborted();
       if (!result.blob.size || result.blob.size > 128 * 1024 * 1024) throw new Error('生成的文件过大，请尝试较低画质或静态图片。');
       if (resultRef.current) URL.revokeObjectURL(resultRef.current.url);
-      const item = { result, name: exportName(result.extension), url: URL.createObjectURL(result.blob) };
+      const showsBubble = Boolean(frozenSpec.includeRoute && frozenSpec.showPhotoBubble && model.points.length);
+      const showsPhotos = Boolean((frozenSpec.includePhotos && model.coverPhotos.length) || showsBubble);
+      const exposure: ExportExposure = {
+        photo: showsPhotos ? frozenSpec.privacyCover ? frozenSpec.privacyCover.mosaic && (showsBubble
+          || (format !== 'png' && frozenSpec.photoDisplay === 'follow')) ? 'mosaic' : 'cover' : 'original' : 'none',
+        location: frozenSpec.includeRoute && model.points.length ? precise ? 'precise' : 'area' : 'none',
+      };
+      const item = { result, name: exportName(result.extension), url: URL.createObjectURL(result.blob), exposure };
       resultRef.current = item; setExported(item);
     } catch (reason) {
       if (!controller.signal.aborted) setError(loadingMap || captureFailed ? '高德地图未加载完成，请重试或切换离线地图。'
@@ -858,10 +867,13 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
       {!exported ? progress === undefined ? <button type="button" className="share-primary" onClick={() => void create()} disabled={!ready || cityLoading}><Sparkles size={18}/>生成{format === 'png' ? '海报' : format === 'gif' ? '动图' : '视频'}<ArrowUpRight size={18}/></button>
         : <div className="share-generating" role="status"><progress value={progress} max={1}/><span>{readingWeather ? '正在读取本机天气…' : mapProgress ? `正在加载地图${mapProgress.total ? ` ${mapProgress.done}/${mapProgress.total}` : '…'}` : `正在生成 ${Math.round(progress * 100)}%`}</span><button type="button" aria-label="取消生成" onClick={() => generation.current?.abort()}><X size={20}/></button></div>
         : <div className="share-export-actions">
-          <a className="share-secondary" href={native ? path + 'authorize-export/save' : '#'} aria-disabled={Boolean(sending)} onClick={event => send('save', event)}><Download size={19}/>{sending === 'save' ? '正在保存…' : '保存到相册'}</a>
-          <a className="share-primary" href={native ? path + 'authorize-export/share' : '#'} aria-disabled={Boolean(sending)} onClick={event => send('share', event)}><Share2 size={19}/>{sending === 'share' ? '正在分享…' : '分享'}</a>
+          <button type="button" className="share-secondary" disabled={Boolean(sending)} onClick={() => setReviewAction('save')}><Download size={19}/>{sending === 'save' ? '正在保存…' : '保存到相册'}</button>
+          <button type="button" className="share-primary" disabled={Boolean(sending)} onClick={() => setReviewAction('share')}><Share2 size={19}/>{sending === 'share' ? '正在分享…' : '分享'}</button>
         </div>}
     </footer>
+    {exported && reviewAction && <ExportPrivacyReview action={reviewAction} exposure={exported.exposure}
+      href={native ? path + 'authorize-export/' + reviewAction : undefined}
+      onConfirm={event => { setReviewAction(undefined); send(reviewAction, event); }} onClose={() => setReviewAction(undefined)}/>}
     {roadDialogOpen && <RoadNetworkDialog path={path} photos={source.photos} preferredDownload={missingRoadTile}
       onClose={() => setRoadDialogOpen(false)} onChanged={handleRoadChanged}/>}
   </section>;

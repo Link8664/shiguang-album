@@ -145,6 +145,12 @@ final class PhotoLocationCache extends SQLiteOpenHelper {
         }
     }
 
+    void writeBackfillBatch(List<Entry> entries, Guard guard) {
+        if (entries.isEmpty() || !beginRead()) return;
+        try { writeBatch(entries, guard, writeEpoch); }
+        finally { endRead(); }
+    }
+
     private void writeBatch(List<Entry> entries, Guard guard, long expectedEpoch) {
         SQLiteDatabase database = null;
         try {

@@ -240,6 +240,9 @@ test('分享文字随回放照片更新，保留繁体、竖排和位置，导�
   assert.deepEqual(posterPlaybackPhotos(model), [first, second]);
   assert.equal(posterFramePhoto(model, 0), first);
   assert.equal(posterFramePhoto(model, 1), second);
+  const openingPoster = buildSharePosterModel([second, first], { type: 'route', template: 'atlas', title: '回放', initialView: 'start' });
+  assert.equal(posterFramePhoto(openingPoster), first);
+  assert.equal(posterFramePhoto(openingPoster, 1), second);
   const preferences = readMapTextPreferences(JSON.stringify({ language: 'zh-Hant', dateSource: 'today',
     layouts: { holiday: { style: 'stamp', size: 29, x: 78, y: 13, vertical: true } } }));
   const settings: ShareReadoutSettings = {

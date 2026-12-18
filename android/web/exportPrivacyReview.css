@@ -1,0 +1,8 @@
+.export-privacy-review { display:grid; gap:12px; padding:4px 0; font-size:14px; line-height:1.5; }
+.export-privacy-review p { margin:0; color:var(--app-text); }
+.export-privacy-review ul { margin:0; padding:9px 9px 9px 27px; border-radius:10px; background:var(--app-soft-surface); color:var(--app-muted); }
+.export-privacy-review li+li { margin-top:6px; }
+.export-privacy-review-actions { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+.export-privacy-review-actions :is(button,a) { display:grid; place-items:center; min-height:43px; border:1px solid var(--app-line); border-radius:9px; text-decoration:none; }
+.export-privacy-review-actions button { color:var(--app-text); background:var(--app-surface-raised); }
+.export-privacy-review-actions a { color:var(--app-button-fg); background:var(--app-accent); border-color:transparent; }

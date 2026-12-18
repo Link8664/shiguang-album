@@ -22,6 +22,7 @@ export type MapSelection = {
   lng: number;
   radiusKm: number;
   label: string;
+  focusZoom?: number;
 };
 
 export type PhotoMapProps = {
@@ -299,7 +300,8 @@ export default function PhotoMap({
   const renderSelectionRef = useRef<((nextSelection: MapSelection | null) => void) | null>(null);
   const [basemapFailed, setBasemapFailed] = useState(false);
   const [heatStatus, setHeatStatus] = useState<'loading' | 'ready' | 'failed'>('loading');
-  const [photoBubble, setPhotoBubble] = useState<{ photo: Photo; x: number; y: number; compact: boolean } | null>(null);
+  const [photoBubble, setPhotoBubble] = useState<{ photo: Photo; x: number; y: number; compact: boolean;
+    area: { width: number; height: number } } | null>(null);
   const [mapReady, setMapReady] = useState(false);
   const [pageVisible, setPageVisible] = useState(() => !document.hidden);
   useEffect(() => {
@@ -892,25 +894,25 @@ export default function PhotoMap({
     };
 
     const handleMapClick = (event: L.LeafletMouseEvent) => {
-      if (priorRouteRef.current) return;
       let closest: GeoPhoto | null = null;
       let closestDistance = Infinity;
       for (const photo of geoPhotosRef.current) {
         const distance = distanceKm(event.latlng, photo);
         if (distance < closestDistance) { closest = photo; closestDistance = distance; }
       }
-      const onHotspot = closest && map.latLngToContainerPoint(event.latlng).distanceTo(map.latLngToContainerPoint([closest.lat, closest.lng])) <= 36;
+      const tap = map.latLngToContainerPoint(event.latlng);
+      const onHotspot = closest && tap.distanceTo(map.latLngToContainerPoint([closest.lat,
+        nearestWorldLongitude(closest.lng, event.latlng.lng)])) <= 36;
       if (followVisibleRef.current && !onHotspot) return;
-      const point = closest && onHotspot ? L.latLng(closest.lat, closest.lng) : event.latlng;
-      const nearbyLabel = closest && distanceKm(point, closest) <= SELECT_RADIUS_KM
-        ? `${closest.location.trim() || '照片位置'}附近`
-        : '地图选点附近';
+      const point = event.latlng.wrap();
+      const footprint = map.distance(event.latlng, map.containerPointToLatLng(tap.add([36, 0]))) / 1000;
 
       onSelectRef.current({
         lat: point.lat,
         lng: point.lng,
-        radiusKm: SELECT_RADIUS_KM,
-        label: nearbyLabel,
+        radiusKm: onHotspot ? Math.max(.35, footprint, closestDistance * 1.12) : SELECT_RADIUS_KM,
+        label: '附近照片',
+        focusZoom: onHotspot ? Math.min(18, Math.max(13, map.getZoom())) : undefined,
       });
     };
     map.on('click', handleMapClick);
@@ -944,7 +946,8 @@ export default function PhotoMap({
         setPhotoBubble(null);
         return;
       }
-      setPhotoBubble({ photo, x: pixel.x, y: pixel.y - (playing ? 25 : 0), compact: playing ? true : map.getZoom() < 8 });
+      setPhotoBubble({ photo, x: pixel.x, y: pixel.y - (playing ? 25 : 0), compact: playing ? true : map.getZoom() < 8,
+        area: { width: mapElement.clientWidth, height: mapElement.clientHeight } });
     };
     routeBubbleRef.current = updatePhotoBubble;
     let heatDetailTimer: ReturnType<typeof setTimeout> | undefined;
@@ -1165,6 +1168,7 @@ export default function PhotoMap({
           x={photoBubble.x}
           y={photoBubble.y}
           compact={photoBubble.compact}
+          area={photoBubble.area}
           bubbleStyle={bubbleStyle}
           onOpen={onOpenPhoto}
         />

@@ -12,6 +12,7 @@ import android.graphics.Path;
 import android.graphics.Point;
 import android.graphics.Rect;
 import android.graphics.RectF;
+import android.graphics.Typeface;
 import android.graphics.Shader;
 import android.graphics.drawable.AnimatedImageDrawable;
 import android.graphics.drawable.Drawable;
@@ -50,6 +51,7 @@ final class MapPhotoLayer extends View {
     private boolean bubbleVisible;
     private String bubbleShape = "circle";
     private String bubbleSize = "medium";
+    private boolean privacyMode;
     private final MapWeather weatherRenderer;
     private final MapText mapText;
     private List<MapText.Readout> readouts = Collections.emptyList();
@@ -83,6 +85,10 @@ final class MapPhotoLayer extends View {
         bubbleShape = shape;
         bubbleSize = size;
         invalidate();
+    }
+
+    void setPrivacyMode(boolean value) {
+        if (value != privacyMode) { privacyMode = value; invalidate(); }
     }
 
     void addHeat(Point pixel, int count, float zoom) {
@@ -231,6 +237,11 @@ final class MapPhotoLayer extends View {
         }
         float sizeScale = "small".equals(bubbleSize) ? .75f : "large".equals(bubbleSize) ? 1.25f : 1;
         float preferredSize = (mapZoom < 8 ? 24 : 32) * sizeScale * density;
+        if ("xlarge".equals(bubbleSize) || "scenic".equals(bubbleSize)) {
+            boolean scenic = "scenic".equals(bubbleSize);
+            preferredSize = Math.min(Math.min(getWidth() * (scenic ? .30f : .215f), getHeight() * .27f),
+                    (scenic ? 177f : 126f) * density);
+        }
         float size = Math.min(preferredSize, (getWidth() - 10 * density) / 2);
         if (size <= 0 || getHeight() < size * 2 + 20 * density) {
             if (trailPoint != null) drawTrailIcon(canvas,trailPoint.x,trailPoint.y);
@@ -275,6 +286,18 @@ final class MapPhotoLayer extends View {
             canvas.drawRoundRect(photoBounds, corner, corner, paint);
         }
         paint.setShader(null);
+        if (privacyMode) {
+            paint.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            paint.setTextSize(Math.min(11 * density, size * .38f));
+            paint.setTextAlign(Paint.Align.CENTER);
+            float labelY = bubbleY + size * .62f;
+            float halfWidth = paint.measureText("隐私模式") / 2 + 3 * density;
+            paint.setColor(0xe5182d33);
+            canvas.drawRoundRect(bubbleX - halfWidth, labelY - paint.getTextSize(), bubbleX + halfWidth,
+                    labelY + 3 * density, 5 * density, 5 * density, paint);
+            paint.setColor(Color.WHITE);
+            canvas.drawText("隐私模式", bubbleX, labelY, paint);
+        }
         bubbleVisible = true;
         if (trailPoint != null) drawTrailIcon(canvas,trailPoint.x,trailPoint.y);
         drawContextStatus(canvas);

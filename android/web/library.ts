@@ -3,13 +3,19 @@ import type { Photo } from '../../src/data';
 export type Access = { allowed: boolean; partial: boolean; location: boolean; mapConfigured?: boolean; mapEnabled?: boolean; addressConsent?: boolean; weatherEnabled?: boolean; birthdayEnabled?: boolean };
 export type Album = { id: string; name: string; count: number; coverId?: string };
 type Position = { id: string; status: 'gps' | 'no-gps' | 'denied' | 'error'; lat?: number; lng?: number };
-type Entry = { id: string; takenAt: number; captured: boolean; assetKey?: string; status?: Position['status']; lat?: number; lng?: number };
+type Entry = { id: string; takenAt: number; captured: boolean; assetKey?: string; captureGroup?: string;
+  status?: Position['status']; lat?: number; lng?: number };
 type Index = { items: Entry[]; total: number };
 
 export async function read<T>(path: string, signal: AbortSignal): Promise<T> {
   const response = await fetch(path, { signal, cache: 'no-store' });
   if (!response.ok) throw new Error('读取相册失败');
   return response.json();
+}
+
+export function sizedPreviewUrl(url: string, maxEdge: number) {
+  if (!/^\/phone\/[^/]+\/preview\/[^/?#]+$/.test(url)) return url;
+  return `${url}/${Math.round(Math.max(256, Math.min(2048, maxEdge)))}`;
 }
 
 function asPhoto(path: string, item: Entry, location: boolean): Photo {
@@ -21,7 +27,7 @@ function asPhoto(path: string, item: Entry, location: boolean): Photo {
     thumbnail: path + 'thumb/' + item.id, src: path + 'preview/' + item.id,
     takenAt: local.toISOString(), timeSource: item.captured ? 'media' : 'file',
     capturedAtMs: item.captured ? item.takenAt : undefined,
-    assetKey: item.assetKey,
+    assetKey: item.assetKey, captureGroup: item.captureGroup,
     metadataPending: location, location: location ? '正在读取位置' : '未授权照片位置',
   };
   return location && item.status ? geotag(photo, item as Position) : photo;
@@ -31,9 +37,9 @@ function geotag(photo: Photo, point?: Position): Photo {
   const { lat, lng } = point ?? {};
   if (point?.status === 'gps' && lat !== undefined && lng !== undefined
       && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) {
-    return { ...photo, lat, lng, metadataPending: false, location: lat.toFixed(4) + '°, ' + lng.toFixed(4) + '°' };
+    return { ...photo, lat, lng, gpsStatus: 'gps', metadataPending: false, location: lat.toFixed(4) + '°, ' + lng.toFixed(4) + '°' };
   }
-  return { ...photo, metadataPending: false, location: point?.status === 'no-gps' ? '照片没有定位'
+  return { ...photo, gpsStatus: point?.status, metadataPending: false, location: point?.status === 'no-gps' ? '照片没有定位'
     : point?.status === 'denied' ? '系统未允许读取原图位置' : '原图位置读取失败' };
 }
 

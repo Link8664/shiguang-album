@@ -62,6 +62,11 @@ final class PhotoAddressLookup extends SQLiteOpenHelper {
         database.execSQL("CREATE TABLE addresses (cache_key TEXT PRIMARY KEY, label TEXT NOT NULL, expires INTEGER NOT NULL)");
     }
 
+    @Override public void onOpen(SQLiteDatabase database) {
+        super.onOpen(database);
+        if (!database.isReadOnly()) database.execSQL("CREATE INDEX IF NOT EXISTS addresses_expires ON addresses(expires)");
+    }
+
     @Override public void onUpgrade(SQLiteDatabase database, int oldVersion, int newVersion) {
         database.execSQL("DROP TABLE IF EXISTS addresses");
         onCreate(database);
@@ -85,8 +90,27 @@ final class PhotoAddressLookup extends SQLiteOpenHelper {
                 + ":" + Locale.getDefault().toLanguageTag();
     }
 
+    static String areaKey(double latitude, double longitude) {
+        return "area:" + Math.round(latitude * 1000) + ":" + Math.round(longitude * 1000)
+                + ":" + Locale.getDefault().toLanguageTag();
+    }
+
     String cached(double latitude, double longitude) {
         if (!valid(latitude, longitude) || !permitted()) return null;
+        return cachedKey(key(latitude, longitude));
+    }
+
+    String cachedArea(double latitude, double longitude) {
+        if (!valid(latitude, longitude) || !permitted()) return null;
+        String result = cachedKey(areaKey(latitude, longitude));
+        return result == null || result.isEmpty() ? null : result;
+    }
+
+    boolean areaProcessed(double latitude, double longitude) {
+        return cachedKey(areaKey(latitude, longitude)) != null;
+    }
+
+    private String cachedKey(String key) {
         synchronized (databaseLock) {
             if (closed) return null;
             try {
@@ -94,7 +118,7 @@ final class PhotoAddressLookup extends SQLiteOpenHelper {
                 long now = System.currentTimeMillis();
                 database.delete("addresses", "expires<=?", new String[]{Long.toString(now)});
                 try (Cursor cursor = database.query("addresses", new String[]{"label"},
-                        "cache_key=?", new String[]{key(latitude, longitude)}, null, null, null, "1")) {
+                        "cache_key=?", new String[]{key}, null, null, null, "1")) {
                     if (cursor.moveToFirst() && permitted()) return cursor.getString(0);
                 }
             } catch (RuntimeException ignored) {
@@ -117,20 +141,29 @@ final class PhotoAddressLookup extends SQLiteOpenHelper {
     }
 
     void lookup(double latitude, double longitude, BooleanSupplier active, Callback callback) {
+        lookup(latitude, longitude, false, active, callback);
+    }
+
+    void lookupArea(double latitude, double longitude, BooleanSupplier active, Callback callback) {
+        lookup(latitude, longitude, true, active, callback);
+    }
+
+    private void lookup(double latitude, double longitude, boolean area, BooleanSupplier active, Callback callback) {
         if (closed || !valid(latitude, longitude) || !permitted() || !active.getAsBoolean() || !available()) {
             callback.complete(null, "系统地址服务不可用");
             return;
         }
-        String cached = cached(latitude, longitude);
+        String requestKey = area ? areaKey(latitude, longitude) : key(latitude, longitude);
+        String cached = cachedKey(requestKey);
         if (cached != null) {
-            callback.complete(cached, null);
+            callback.complete(cached.isEmpty() ? null : cached, null);
             return;
         }
         if (pending != null) {
             callback.complete(null, "正在查询另一张照片，请稍后再试");
             return;
         }
-        Pending request = new Pending(key(latitude, longitude), active, callback);
+        Pending request = new Pending(requestKey, active, callback);
         if (request.key.equals(failedKey) && android.os.SystemClock.elapsedRealtime() - failedAt < RETRY_DELAY_MS) {
             callback.complete(null, "刚才未能解析地址，请稍后再试");
             return;
@@ -165,11 +198,21 @@ final class PhotoAddressLookup extends SQLiteOpenHelper {
     }
 
     private void finishResult(Pending request, List<Address> results) {
-        String label = formatAddress(results == null || results.isEmpty() ? null : results.get(0));
+        Address address = results == null || results.isEmpty() ? null : results.get(0);
+        String label = request.key.startsWith("area:") ? formatArea(address) : formatAddress(address);
         if (label.length() > 320) label = label.substring(0, 320);
         String value = label;
         ui.post(() -> complete(request, value.isEmpty() ? null : value,
                 value.isEmpty() ? "系统未返回地址" : null));
+    }
+
+    private static String formatArea(Address address) {
+        if (address == null) return "";
+        java.util.LinkedHashSet<String> names = new java.util.LinkedHashSet<>();
+        for (String value : new String[]{address.getAdminArea(), address.getLocality(), address.getSubLocality()}) {
+            if (value != null && !value.trim().isEmpty()) names.add(value.trim());
+        }
+        return android.text.TextUtils.join(" · ", names);
     }
 
     private static String formatAddress(Address address) {
@@ -210,6 +253,7 @@ final class PhotoAddressLookup extends SQLiteOpenHelper {
         else {
             failedKey = request.key;
             failedAt = android.os.SystemClock.elapsedRealtime();
+            if (request.key.startsWith("area:")) store(request.key, "");
         }
         request.callback.complete(label, error);
     }
@@ -222,10 +266,10 @@ final class PhotoAddressLookup extends SQLiteOpenHelper {
                 ContentValues values = new ContentValues();
                 values.put("cache_key", key);
                 values.put("label", label);
-                values.put("expires", System.currentTimeMillis() + TTL_MS);
+                values.put("expires", System.currentTimeMillis() + (label.isEmpty() ? 6 * 60 * 60 * 1000L : TTL_MS));
                 database.insertWithOnConflict("addresses", null, values, SQLiteDatabase.CONFLICT_REPLACE);
-                database.execSQL("DELETE FROM addresses WHERE cache_key IN (SELECT cache_key FROM addresses "
-                        + "ORDER BY expires DESC LIMIT -1 OFFSET " + MAX_ENTRIES + ")");
+                if (!key.startsWith("area:")) database.execSQL("DELETE FROM addresses WHERE cache_key IN (SELECT cache_key FROM addresses "
+                        + "WHERE cache_key NOT LIKE 'area:%' ORDER BY expires DESC LIMIT -1 OFFSET " + MAX_ENTRIES + ")");
             } catch (RuntimeException ignored) {
                 // Return the address even if the cache cannot be written.
             }

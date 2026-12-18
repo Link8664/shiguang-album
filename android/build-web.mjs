@@ -1,5 +1,5 @@
 import { build } from 'vite';
-import { cp } from 'node:fs/promises';
+import { cp, readFile, writeFile } from 'node:fs/promises';
 import react from '@vitejs/plugin-react';
 
 const outDir = new URL('./build/web/', import.meta.url);
@@ -23,3 +23,11 @@ await cp(new URL('./assets/trail-baby.gif', import.meta.url), new URL('trail-bab
 await cp(new URL('../node_modules/lunar-javascript/LICENSE', import.meta.url), new URL('assets/lunar-javascript.LICENSE.txt', outDir));
 await cp(new URL('../node_modules/tz-lookup/LICENSE', import.meta.url), new URL('assets/tz-lookup.LICENSE.txt', outDir));
 await cp(new URL('./assets/festival-serif.LICENSE.txt', import.meta.url), new URL('assets/festival-serif.LICENSE.txt', outDir));
+
+// The Android background job uses the same pinned timezone table as the WebView.
+const timezoneSource = await readFile(new URL('../node_modules/tz-lookup/tz.js', import.meta.url), 'utf8');
+const timezoneData = /var U=("(?:[^"\\]|\\.)*"),T=(\[[^\]]+\]);if\(/.exec(timezoneSource);
+if (!timezoneData) throw new Error('Could not read the installed timezone table');
+await writeFile(new URL('assets/photo-timezones.json', outDir), JSON.stringify({
+  tree: JSON.parse(timezoneData[1]), zones: JSON.parse(timezoneData[2]),
+}));

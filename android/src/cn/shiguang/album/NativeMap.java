@@ -14,6 +14,7 @@ import android.graphics.ColorMatrix;
 import android.graphics.ColorMatrixColorFilter;
 import android.graphics.Paint;
 import android.graphics.Point;
+import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
 import android.os.Bundle;
 import android.os.Handler;
@@ -104,6 +105,7 @@ final class NativeMap {
     private long privacyImageRevision;
     private long privacyImageVersion;
     private Bitmap privacyThumbnail;
+    private boolean privacyMosaic;
     private Runnable trailFrameTimeout;
     private long trailFrameVersion;
     private long trailFrameRoute;
@@ -562,6 +564,7 @@ final class NativeMap {
         layer = new MapPhotoLayer(activity);
         layer.setDarkMode(darkMode);
         layer.setBubbleStyle(bubbleShape, bubbleSize);
+        layer.setPrivacyMode(!privacyEmoji.isEmpty());
         layer.setTrailAnimationsEnabled(resumed);
         layer.setVisibility(View.INVISIBLE);
         host.addView(layer);
@@ -875,12 +878,22 @@ final class NativeMap {
         String shape = command.optString("shape");
         String size = command.optString("size");
         if (!(shape.equals("circle") || shape.equals("rounded") || shape.equals("square"))
-                || !(size.equals("small") || size.equals("medium") || size.equals("large"))) return;
+                || !(size.equals("small") || size.equals("medium") || size.equals("large") || wideBubble(size))) return;
         bubbleStyleSequence = sequence;
         bubbleShape = shape;
+        boolean refreshImage = wideBubble(bubbleSize) != wideBubble(size);
         bubbleSize = size;
-        if (layer != null) layer.setBubbleStyle(shape, size);
+        if (layer != null) {
+            layer.setBubbleStyle(shape, size);
+            if (refreshImage && privacyEmoji.isEmpty()) {
+                recentThumbnails.clear();
+                pendingThumbnail = null;
+                loadThumbnail(photoAnchor());
+            }
+        }
     }
+
+    private static boolean wideBubble(String size) { return size.equals("xlarge") || size.equals("scenic"); }
 
     void updateTrailContext(JSONObject command) {
         long sequence = command.optLong("sequence");
@@ -1205,6 +1218,8 @@ final class NativeMap {
         trailMapWait = null;
     }
 
+    boolean waitingForTrailTiles() { return trailMapWait != null; }
+
     /** Keeps the previous viewport visible while the live SDK prepares the next one. */
     private final class TrailMapWait {
         JSONObject command;
@@ -1225,6 +1240,7 @@ final class NativeMap {
         }
 
         void start() {
+            signal(true);
             handler.postDelayed(timeout, TRAIL_MAP_WAIT_MS);
             if (center != null && trailVisualPosition != null) sample(true);
             else moveToTarget();
@@ -1293,6 +1309,7 @@ final class NativeMap {
         }
 
         void close() {
+            signal(false);
             handler.removeCallbacks(retry);
             handler.removeCallbacks(timeout);
             if (cover != null) {
@@ -1301,6 +1318,10 @@ final class NativeMap {
                 cover = null;
             }
             scheduleRender();
+        }
+
+        private void signal(boolean waiting) {
+            callbacks.nativeEvent("album-map-trail-wait", new JSONArray(Arrays.asList(trailId, step, waiting)).toString());
         }
     }
 
@@ -1860,9 +1881,11 @@ final class NativeMap {
         String emoji = cover == null ? "" : cover.optString("emoji").trim();
         if (cover != null && (emoji.isEmpty() || emoji.length() > 24)) emoji = "🌿";
         long revision = cover == null ? 0L : Math.max(0L, cover.optLong("imageRevision"));
-        if (emoji.equals(privacyEmoji) && revision == privacyImageRevision) return;
+        boolean mosaic = cover != null && cover.optBoolean("mosaic");
+        if (emoji.equals(privacyEmoji) && revision == privacyImageRevision && mosaic == privacyMosaic) return;
         privacyEmoji = emoji;
         privacyImageRevision = revision;
+        privacyMosaic = mosaic;
         long coverVersion = ++privacyImageVersion;
         privacyThumbnail = emoji.isEmpty() ? null : emojiThumbnail(emoji);
 
@@ -1870,7 +1893,9 @@ final class NativeMap {
         thumbnailVersion++;
         if (thumbnailWork != null) thumbnailWork.cancel(false);
         thumbnailLoading = false;
+        recentThumbnails.clear();
         if (layer != null) {
+            layer.setPrivacyMode(!emoji.isEmpty());
             layer.thumbnail(null);
             if (!emoji.isEmpty() && trailImageSource == TrailImage.AVATAR) {
                 trailImageSource = null;
@@ -1892,7 +1917,13 @@ final class NativeMap {
             handler.post(() -> {
                 if (coverVersion != privacyImageVersion || privacyEmoji.isEmpty()) return;
                 privacyThumbnail = bitmap;
-                if (layer != null && pendingThumbnail != null) layer.thumbnail(bitmap);
+                if (layer != null && pendingThumbnail != null) {
+                    if (privacyMosaic) {
+                        recentThumbnails.clear();
+                        pendingThumbnail = null;
+                        loadThumbnail(photoAnchor());
+                    } else layer.thumbnail(bitmap);
+                }
             });
         });
     }
@@ -1910,19 +1941,50 @@ final class NativeMap {
         return bitmap;
     }
 
+    private static Bitmap mosaicThumbnail(Bitmap original, Bitmap mask) {
+        Bitmap grid = Bitmap.createBitmap(9, 9, Bitmap.Config.ARGB_8888);
+        int edge = Math.min(original.getWidth(), original.getHeight());
+        int left = (original.getWidth() - edge) / 2, top = (original.getHeight() - edge) / 2;
+        Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
+        new Canvas(grid).drawBitmap(original, new Rect(left, top, left + edge, top + edge), new Rect(0, 0, 9, 9), paint);
+        Bitmap result = Bitmap.createBitmap(160, 160, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(result);
+        paint.setFilterBitmap(false);
+        canvas.drawBitmap(grid, null, new Rect(0, 0, 160, 160), paint);
+        grid.recycle();
+        canvas.drawColor(0x4517353e);
+        if (mask != null) {
+            paint.setAlpha(194);
+            paint.setFilterBitmap(true);
+            android.graphics.Path circle = new android.graphics.Path();
+            circle.addCircle(80, 72, 29, android.graphics.Path.Direction.CW);
+            canvas.clipPath(circle);
+            canvas.drawBitmap(mask, null, new Rect(51, 43, 109, 101), paint);
+        }
+        return result;
+    }
+
     private void loadThumbnail(Position photo) {
         if (photo == pendingThumbnail) return;
         pendingThumbnail = photo;
         long version = ++thumbnailVersion;
         if (thumbnailWork != null) thumbnailWork.cancel(false);
-        Bitmap cached = photo == null ? null : privacyEmoji.isEmpty() ? recentThumbnails.get(photo.id) : privacyThumbnail;
-        thumbnailLoading = photo != null && cached == null && privacyEmoji.isEmpty();
-        layer.thumbnail(cached);
+        boolean privateImage = !privacyEmoji.isEmpty();
+        Bitmap mask = privateImage ? privacyThumbnail : null;
+        Bitmap cached = photo == null ? null : recentThumbnails.get(photo.id);
+        thumbnailLoading = photo != null && cached == null && (!privateImage || privacyMosaic);
+        layer.thumbnail(photo == null ? null : cached != null ? cached : mask);
         if (!thumbnailLoading) return;
+        boolean wide = !privateImage && wideBubble(bubbleSize);
         thumbnailWork = thumbnails.submit(() -> {
             Bitmap bitmap;
             try {
-                bitmap = callbacks.mapThumbnail(photo.id, photo.sample);
+                bitmap = callbacks.mapThumbnail(photo.id, photo.sample, wide);
+                if (privateImage && bitmap != null) {
+                    Bitmap original = bitmap;
+                    try { bitmap = mosaicThumbnail(original, mask); }
+                    finally { original.recycle(); }
+                }
             } catch (Exception failure) {
                 bitmap = null;
             }
@@ -1932,9 +1994,9 @@ final class NativeMap {
                 thumbnailLoading = false;
                 if (result != null) {
                     recentThumbnails.put(photo.id, result);
-                    if (recentThumbnails.size() > 24) recentThumbnails.remove(recentThumbnails.keySet().iterator().next());
+                    if (recentThumbnails.size() > (wide ? 8 : 24)) recentThumbnails.remove(recentThumbnails.keySet().iterator().next());
                 }
-                layer.thumbnail(result);
+                layer.thumbnail(result == null ? mask : result);
                 callbacks.recordMapFailure(result == null ? "地图照片缩略图未能读取" : "地图照片气泡已更新 · 本地缩略图");
                 if (!route.isEmpty() && trailPhoto == photo && trailFrameRoute == trailId
                         && trailFrameStep == trailStep && trailFrameSeek == trailSeek) {
@@ -1996,17 +2058,23 @@ final class NativeMap {
             callbacks.nativeEvent("album-map-open-photo", JSONObject.quote(displayed.id));
             return;
         }
-        if (!route.isEmpty()) return;
         HeatLocation closest = null;
-        double distance = 25 * activity.getResources().getDisplayMetrics().density;
+        final float density = activity.getResources().getDisplayMetrics().density;
+        double distance = 34 * density;
         for (HeatLocation item : hotspots.values()) {
             Point pixel = projection.toScreenLocation(item.projected);
             if (pixel == null) continue;
             double gap = Math.hypot(screen.x - pixel.x, screen.y - pixel.y);
             if (gap <= distance) { distance = gap; closest = item; }
         }
-        if (closest != null) callbacks.nativeEvent("album-map-select",
-                new JSONArray(Arrays.asList(closest.original.latitude, closest.original.longitude)).toString());
+        if (closest == null) return;
+        LatLng original = originalCoordinate(tap);
+        LatLng edge = projection.fromScreenLocation(new Point(screen.x + Math.round(34 * density), screen.y));
+        double radius = Math.max(.35, distanceKm(original, closest.original) * 1.12);
+        if (edge != null) radius = Math.max(radius, distanceKm(original, originalCoordinate(edge)));
+        double zoom = Math.min(18, Math.max(13, map.getCameraPosition().zoom));
+        callbacks.nativeEvent("album-map-select",
+                new JSONArray(Arrays.asList(original.latitude, original.longitude, radius, zoom)).toString());
     }
 
     private LatLng originalCoordinate(LatLng projected) {

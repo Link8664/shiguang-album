@@ -221,7 +221,22 @@ body { background:#f5f6f1 }
 .trail-controls .trail-speed { flex-basis:52px; border-radius:999px; font-variant-numeric:tabular-nums; font-size:14px; font-weight:650; background:var(--app-control-fill); }
 .trail-controls .trail-exit { margin-inline-start:auto; }
 .trail-controls .trail-play-now { min-height:42px; padding:0 14px; border-radius:999px; background:var(--app-accent); color:var(--app-button-fg); }
-.trail-routing-progress { padding-inline:2px; color:var(--app-muted); font-size:11px; }
+.trail-preparation { display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; padding:1px 2px; color:var(--app-muted); font-size:11px; }
+.trail-road-progress { display:flex; flex:1 1 135px; gap:8px; align-items:center; white-space:nowrap; }
+.trail-road-progress progress { flex:1; min-width:24px; height:3px; accent-color:var(--app-accent); }
+.trail-road-progress small { font-variant-numeric:tabular-nums; font-size:11px; color:var(--app-accent); }
+.trail-map-wait { display:inline-flex; gap:6px; align-items:center; white-space:nowrap; }
+.trail-map-wait i { width:10px; height:10px; border-radius:50%; border:1px solid var(--app-line); border-top-color:var(--app-accent); animation:trail-tile-wait .85s linear infinite; }
+@keyframes trail-tile-wait { to { transform:rotate(360deg); } }
+@media (prefers-reduced-motion:reduce) { .trail-map-wait i { animation:none; } }
+.playback-bubble-settings { padding:0 0 6px; color:var(--app-control); font-size:13px; }
+.playback-bubble-settings summary { padding:6px 0; cursor:pointer; }
+.playback-bubble-settings .bubble-settings { margin-top:7px; }
+.replay-video-actions { display:grid; grid-template-columns:1fr 1fr; gap:6px; }
+.replay-video-actions button { display:flex; align-items:center; justify-content:center; gap:6px; min-height:35px;
+  border-radius:9px; color:var(--app-accent); background:var(--app-control-fill); font-size:12px; }
+.replay-video-actions button:disabled { opacity:.55; }
+.replay-video-notice { padding-inline:2px; color:var(--app-muted); font-size:11px; }
 .trail-speed-dialog { width:min(340px,calc(100% - 28px)); padding:16px; border:0; border-radius:24px;
   background:var(--app-surface); color:var(--app-text); box-shadow:0 16px 48px #13231b44; }
 .trail-speed-dialog::backdrop { background:#101b1666; }

@@ -3,7 +3,9 @@ import { Database, RefreshCw, X } from 'lucide-react';
 import { read } from './library';
 import type { PhotoProgress } from './CoordinateProgress';
 
-type CacheStatus = { locations: number; located: number; addresses: number; bytes: number };
+type Backfill = { state: 'idle' | 'queued' | 'scanning' | 'address-queued' | 'addresses' | 'done' | 'error';
+  done: number; total: number; weatherGroups: number };
+type CacheStatus = { locations: number; located: number; addresses: number; bytes: number; backfill?: Backfill };
 type WeatherCacheStatus = { ready: number; pending: number; failed: number; bytes: number };
 
 function fileSize(bytes: number) {
@@ -28,6 +30,15 @@ export default function CacheDialog({ path, progress, revision, working, paused,
   const [refresh, setRefresh] = useState(0);
   const [confirmAddresses, setConfirmAddresses] = useState(false);
   const [confirmWeather, setConfirmWeather] = useState(false);
+  const [backfillNotice, setBackfillNotice] = useState('');
+  useEffect(() => {
+    const queued = (event: Event) => {
+      setBackfillNotice((event as CustomEvent<boolean>).detail ? '已加入后台补全' : '后台补全需要照片位置权限');
+      setRefresh(value => value + 1);
+    };
+    window.addEventListener('album-backfill-queued', queued);
+    return () => window.removeEventListener('album-backfill-queued', queued);
+  }, []);
   useEffect(() => {
     const node = dialog.current;
     if (!node) return;
@@ -70,6 +81,8 @@ export default function CacheDialog({ path, progress, revision, working, paused,
     return () => { controller.abort(); window.clearTimeout(timer); };
   }, [path, revision, working]);
   const close = () => { if (!working) onClose(); };
+  const backfill = stats?.backfill;
+  const busy = backfill && ['queued', 'scanning', 'address-queued', 'addresses'].includes(backfill.state);
   return <dialog ref={dialog} className="cache-dialog" aria-labelledby="cache-dialog-title"
     onCancel={event => { event.preventDefault(); close(); }}
     onClick={event => { if (event.target === event.currentTarget) close(); }}>
@@ -87,6 +100,18 @@ export default function CacheDialog({ path, progress, revision, working, paused,
         <div><dt>天气查询异常</dt><dd>{weatherStats ? weatherStats.failed.toLocaleString() + ' 条' : '…'}</dd></div>
         <div><dt>天气缓存大小</dt><dd>{weatherStats ? fileSize(weatherStats.bytes) : '…'}</dd></div>
       </dl>
+      {backfill && <div className="cache-progress">
+        <div><span>后台补全照片资料</span><strong>{backfill.state === 'scanning' ? '读取位置'
+          : backfill.state === 'addresses' ? '查询附近地名' : backfill.state === 'address-queued' ? '等待联网补地名'
+            : backfill.state === 'queued' ? '等待后台运行' : backfill.state === 'done' ? '本轮已整理' : ''}</strong></div>
+        {(backfill.state === 'scanning' || backfill.state === 'addresses') && backfill.total > 0 &&
+          <progress aria-label="照片后台补全进度" value={backfill.done} max={backfill.total}/>}
+        {backfillNotice && <small role="status">{backfillNotice}</small>}
+        {backfill.state === 'error' && <small role="alert">本轮补全未完成，可重试</small>}
+        <div className="cache-actions">{busy
+          ? <a role="button" href={path + 'cancel-photo-backfill'} onClick={() => setBackfillNotice('')}>取消后台补全</a>
+          : <a role="button" href={path + 'queue-photo-backfill'}>开始后台补全</a>}</div>
+      </div>}
       {progress && progress.total > 0 && <div className="cache-progress">
         <div><span>当前相册位置解析</span><strong>{progress.resolved.toLocaleString()} / {progress.total.toLocaleString()}</strong></div>
         <progress value={progress.resolved} max={progress.total}/>

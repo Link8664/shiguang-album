@@ -26,3 +26,11 @@
 .privacy-cover-entry button, .privacy-cover-upload button, .privacy-cover-upload a { font-size: 13px; }
 .privacy-cover-upload a { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; color: var(--app-accent); }
 .privacy-cover-remove { min-height: 38px; display: inline-flex; align-items: center; color: var(--app-muted); font-size: 12px; }
+.privacy-bubble-photo { position:relative; display:block; width:100%; height:100%; overflow:hidden; border-radius:inherit; background:#254148; }
+.privacy-bubble-photo canvas { width:100%; height:100%; image-rendering:pixelated; }
+.privacy-bubble-cover { position:absolute; inset:0; }
+.privacy-bubble-mask { position:absolute; width:38%; height:38%; left:31%; top:25%; opacity:.77; border-radius:50%; overflow:hidden; }
+.privacy-bubble-label {
+  position:absolute; bottom:7%; left:50%; transform:translateX(-50%); max-width:99%; padding:0 3px;
+  border-radius:8px; background:#14262ce8; color:#f3fbfb; font-size:9px; line-height:1.35; white-space:nowrap;
+}

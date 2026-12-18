@@ -228,8 +228,11 @@ export default function NativePhotoMap({ path, photos, contextPhotos, selection,
           break;
         }
         case 'album-map-select': {
-          const [lat, lng] = data;
-          latest.current.onSelect({ lat, lng, radiusKm: 20, label: '附近照片' });
+          const [lat, lng, radiusKm, focusZoom] = data;
+          if (Number.isFinite(lat) && Number.isFinite(lng)) {
+            latest.current.onSelect({ lat, lng, radiusKm: Number.isFinite(radiusKm) ? radiusKm : 20,
+              focusZoom: Number.isFinite(focusZoom) ? focusZoom : 13, label: '附近照片' });
+          }
           break;
         }
       }
@@ -271,7 +274,7 @@ export default function NativePhotoMap({ path, photos, contextPhotos, selection,
         top: Math.round((size.top + topRail) * scale),
         width: Math.round(size.width * scale),
         height: Math.round((size.height - topRail - 10) * scale),
-        privacyCover: privacyCover && { emoji: privacyCover.emoji, imageRevision: privacyCover.imageRevision },
+        privacyCover: privacyCover && { emoji: privacyCover.emoji, imageRevision: privacyCover.imageRevision, mosaic: privacyCover.mosaic },
       });
     };
     const scheduleDisplay = () => {

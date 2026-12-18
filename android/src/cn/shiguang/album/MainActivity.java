@@ -112,6 +112,8 @@ public final class MainActivity extends Activity {
     private AlertDialog cacheResetDialog;
     private AlertDialog addressConsentDialog;
     private PosterExportBridge posterExport;
+    private ReplayRecorder replayRecorder;
+    private long replaySequence;
     private boolean activityResumed;
     private int pendingWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID;
     private AppOpsManager widgetAppOps;
@@ -244,6 +246,10 @@ public final class MainActivity extends Activity {
             if (bundled.matches("(?i)[a-f0-9]{32}")) defaultKey = bundled;
         } catch (IOException ignored) { }
         nativeMap = new NativeMap(this, content, this, defaultKey);
+        replayRecorder = new ReplayRecorder(this, browser,
+                () -> activityResumed && hasWindowFocus() && browser.isShown()
+                        && (LOCAL + "/").equals(browser.getUrl()) && !nativeMap.waitingForTrailTiles(),
+                this::replayStatus);
         if (Build.VERSION.SDK_INT >= 30) {
             getWindow().setDecorFitsSystemWindows(false);
             content.setOnApplyWindowInsetsListener((v, insets) -> {
@@ -264,6 +270,7 @@ public final class MainActivity extends Activity {
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
         browser.addJavascriptInterface(posterExport, PosterExportBridge.JS_NAME);
+        browser.addJavascriptInterface(new ReplayControls(), "AlbumReplay");
         browser.setWebViewClient(new LocalClient());
         if (Build.VERSION.SDK_INT >= 33) {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
@@ -390,13 +397,18 @@ public final class MainActivity extends Activity {
     }
 
     private boolean hasAddressConsent() {
-        return getSharedPreferences(PRIVACY_PREFERENCES, MODE_PRIVATE)
+        return hasAddressConsent(this);
+    }
+
+    static boolean hasAddressConsent(android.content.Context context) {
+        return context.getSharedPreferences(PRIVACY_PREFERENCES, MODE_PRIVATE)
                 .getBoolean(ADDRESS_CONSENT, false);
     }
 
     private void setAddressConsent(boolean enabled) {
         SharedPreferences preferences = getSharedPreferences(PRIVACY_PREFERENCES, MODE_PRIVATE);
         preferences.edit().putBoolean(ADDRESS_CONSENT, enabled).apply();
+        if (!enabled) PhotoBackfillJobService.cancel(this, true);
         nativeEvent("album-address-preference", "{\"enabled\":" + enabled + "}");
     }
 
@@ -767,6 +779,8 @@ public final class MainActivity extends Activity {
         }
         Session old = session;
         posterExport.setTrusted(false);
+        replayRecorder.reset();
+        replaySequence = 0;
         posterExport.setTrusted(true);
         Session fresh = new Session();
         session = fresh;
@@ -831,6 +845,7 @@ public final class MainActivity extends Activity {
         backgrounded = false;
         photoTrash.resume(this, REQUEST_TRASH_PHOTO);
         nativeMap.setResumed(true);
+        replayRecorder.setResumed(true);
         PhotoWidgetProvider.refreshAll(this);
         weather.resume();
         contextPreference(true, null);
@@ -838,6 +853,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onPause() {
         activityResumed = false;
+        replayRecorder.setResumed(false);
         boolean locating = deviceLocation.active();
         deviceLocation.cancel();
         if (locating) nativeEvent("album-device-position-error", JSONObject.quote("定位已暂停"));
@@ -884,8 +900,10 @@ public final class MainActivity extends Activity {
             roadNetwork = null;
         }
         nativeMap.destroy();
+        replayRecorder.close();
         posterExport.close();
         browser.removeJavascriptInterface(PosterExportBridge.JS_NAME);
+        browser.removeJavascriptInterface("AlbumReplay");
         browser.destroy();
         super.onDestroy();
     }
@@ -893,6 +911,8 @@ public final class MainActivity extends Activity {
     private final class LocalClient extends WebViewClient {
         @Override public void onPageStarted(WebView view, String url, Bitmap favicon) {
             posterExport.setTrusted(false);
+            replayRecorder.reset();
+            replaySequence = 0;
         }
 
         @Override public void onPageFinished(WebView view, String url) {
@@ -915,6 +935,7 @@ public final class MainActivity extends Activity {
                     resolvePhotoAddress(current, url.substring(addressPrefix.length()));
                 }
                 if (url.equals(LOCAL + current.path + "clear-photo-addresses")) {
+                    PhotoBackfillJobService.cancel(MainActivity.this, true);
                     photoAddressLookup.clear();
                     nativeEvent("album-photo-address-cleared", "true");
                 }
@@ -922,6 +943,11 @@ public final class MainActivity extends Activity {
                     configureAddressConsent();
                 }
                 if (url.equals(LOCAL + current.path + "weather-toggle")) toggleWeather();
+                if (url.equals(LOCAL + current.path + "queue-photo-backfill")) {
+                    boolean queued = PhotoBackfillJobService.schedule(MainActivity.this);
+                    nativeEvent("album-backfill-queued", queued ? "true" : "false");
+                }
+                if (url.equals(LOCAL + current.path + "cancel-photo-backfill")) PhotoBackfillJobService.cancel(MainActivity.this, false);
                 if (url.equals(LOCAL + current.path + "birthday-toggle")) toggleBirthdays();
                 if (url.equals(LOCAL + current.path + "weather-source")) {
                     try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://open-meteo.com/en/license"))); }
@@ -1035,6 +1061,38 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void replayStatus(long id, String status, String message) {
+        try {
+            nativeEvent("album-replay-video", new JSONObject().put("id", id).put("status", status)
+                    .put("message", message).toString());
+        } catch (Exception ignored) { }
+    }
+
+    public final class ReplayControls {
+        private boolean valid(String path) {
+            Session current = session;
+            return current != null && current.path.equals(path) && !cacheResetting
+                    && current.permissions == permissionState() && (LOCAL + "/").equals(browser.getUrl());
+        }
+
+        @android.webkit.JavascriptInterface public void update(String path, long id, long sequence, String state) {
+            runOnUiThread(() -> {
+                if (!valid(path) || sequence <= replaySequence) return;
+                replaySequence = sequence;
+                replayRecorder.update(id, state);
+            });
+        }
+
+        @android.webkit.JavascriptInterface public void exportMovie(String path, long id, String action) {
+            runOnUiThread(() -> {
+                File movie = valid(path) && activityResumed && hasWindowFocus() ? replayRecorder.movie(id) : null;
+                if (movie == null) nativeEvent("album-export-result", PosterExportBridge.result("replay-" + id,
+                        action, "error", "回放视频已失效，请重新播放", null));
+                else posterExport.exportReplay(id, movie, action);
+            });
+        }
+    }
+
     void nativeEvent(String name, String detailJson) {
         runOnUiThread(() -> {
             if (session != null && (LOCAL + "/").equals(browser.getUrl())) {
@@ -1070,7 +1128,7 @@ public final class MainActivity extends Activity {
                         .putExtra(Intent.EXTRA_STREAM, uri)
                         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 send.setClipData(ClipData.newRawUri(name, uri));
-                Intent chooser = Intent.createChooser(send, "分享拾光海报");
+                Intent chooser = Intent.createChooser(send, mime.startsWith("video/") ? "分享拾光视频" : "分享拾光海报");
                 chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 startActivity(chooser);
                 nativeEvent("album-export-result", PosterExportBridge.result(id, "share", "success",
@@ -1130,6 +1188,8 @@ public final class MainActivity extends Activity {
             PhotoWidgetProvider.clearPlaceOptions(this);
         }
         PhotoWidgetProvider.invalidateSnapshots(this);
+        PhotoBackfillJobService.cancel(this, false);
+        replayRecorder.reset();
         cacheStatusEvent("working", rebuild ? "正在清理并重建位置索引" : "正在清理位置索引");
         expected.library.retire();
         photoAddressLookup.cancel();
@@ -1181,7 +1241,7 @@ public final class MainActivity extends Activity {
         recordMapFailure("原生 SDK · " + error.getClass().getSimpleName() + (match.find() ? " · " + match.group() : ""));
     }
 
-    Bitmap mapThumbnail(String id, String sample) throws Exception {
+    Bitmap mapThumbnail(String id, String sample, boolean wide) throws Exception {
         byte[] image;
         if (id.matches("demo-[0-9]{2}") && sample.matches("(kyoto-(temple|street)|fuji-(lake|town)|tokyo-(night|street))")) {
             image = asset("demo-photos/" + sample + ".webp");
@@ -1189,11 +1249,11 @@ public final class MainActivity extends Activity {
             Session active = session;
             if (active == null || (active.permissions & 3) == 0 || active.permissions != permissionState()
                     || !DeviceLibrary.isPhotoId(id)) return null;
-            image = active.library.image(id, false);
+            image = wide ? active.library.image(id, true, 768) : active.library.image(id, false);
             if (active != session || active.permissions != permissionState()) return null;
         }
         BitmapFactory.Options options = new BitmapFactory.Options();
-        options.inSampleSize = 2;
+        options.inSampleSize = wide ? 1 : 2;
         return BitmapFactory.decodeByteArray(image, 0, image.length, options);
     }
 
@@ -1490,6 +1550,7 @@ public final class MainActivity extends Activity {
                     .put("locations", status.locations)
                     .put("located", status.located)
                     .put("addresses", photoAddressLookup.count())
+                    .put("backfill", PhotoBackfillJobService.status(this))
                     .put("bytes", status.bytes).toString());
         }
         if (route.equals("map-preference/online") || route.equals("map-preference/offline")) {
@@ -1522,7 +1583,10 @@ public final class MainActivity extends Activity {
             JSONObject position = active.library.addressPosition(parts[1]);
             String address = "gps".equals(position.optString("status"))
                     ? photoAddressLookup.cached(position.getDouble("lat"), position.getDouble("lng")) : null;
+            String area = "gps".equals(position.optString("status")) && hasAddressConsent()
+                    ? photoAddressLookup.cachedArea(position.getDouble("lat"), position.getDouble("lng")) : null;
             return json(new JSONObject().put("address", address == null ? JSONObject.NULL : address)
+                    .put("area", area == null ? JSONObject.NULL : area)
                     .put("enabled", PhotoAddressLookup.available()).toString());
         }
         return failure(404);

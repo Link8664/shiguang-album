@@ -228,7 +228,7 @@ export function festivalsForDate(date: string): Celebration[] {
 
 /** Creates a stable 0.1-degree/day weather cache key only from real photo facts. */
 export function weatherTarget(photo: Photo): WeatherTarget | undefined {
-  if (photo.source !== 'local' || !validPosition(photo)) return undefined;
+  if (photo.source !== 'local' || photo.positionEstimated || !validPosition(photo)) return undefined;
   const time = capturedAt(photo);
   if (time === undefined) return undefined;
   const zone = timezoneAt(photo);

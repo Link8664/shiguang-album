@@ -1,23 +1,40 @@
-import { useContext } from 'react';
+import { useContext, useState, type CSSProperties } from 'react';
 import type { Photo } from '../data';
-import { DEFAULT_BUBBLE_STYLE, type BubbleStyle } from '../../android/web/bubbleSettings';
-import PrivacyCoverArtwork, { PrivacyCoverContext } from '../../android/web/PrivacyCoverArtwork';
+import { DEFAULT_BUBBLE_STYLE, wideBubble, type BubbleStyle } from '../../android/web/bubbleSettings';
+import { PrivacyCoverContext } from '../../android/web/PrivacyCoverArtwork';
+import PrivacyPhotoBubble from '../../android/web/PrivacyPhotoBubble';
+import { sizedPreviewUrl } from '../../android/web/library';
 import '../../android/web/bubbleSettings.css';
 
-export default function PhotoBubble({ photo, x, y, compact, bubbleStyle = DEFAULT_BUBBLE_STYLE, onOpen }: {
+export default function PhotoBubble({ photo, x, y, compact, area, bubbleStyle = DEFAULT_BUBBLE_STYLE, onOpen }: {
   photo: Photo;
   x: number;
   y: number;
   compact?: boolean;
+  area?: { width: number; height: number };
   bubbleStyle?: BubbleStyle;
   onOpen?: (photo: Photo) => void;
 }) {
   const privacyCover = useContext(PrivacyCoverContext);
+  const [failed, setFailed] = useState('');
   if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
-  const className = `map-photo-bubble map-photo-bubble--shape-${bubbleStyle.shape} map-photo-bubble--size-${bubbleStyle.size}`
+  let className = `map-photo-bubble map-photo-bubble--shape-${bubbleStyle.shape} map-photo-bubble--size-${bubbleStyle.size}`
     + (compact ? ' map-photo-bubble--compact' : '');
-  return <button className={className} style={{ left: x, top: y }}
+  const wide = wideBubble(bubbleStyle.size);
+  let style: CSSProperties = { left: x, top: y };
+  if (area && wide) {
+    const scenic = bubbleStyle.size === 'scenic';
+    const size = Math.round(Math.min(area.width * (scenic ? .60 : .43), area.height * .50, scenic ? 355 : 252));
+    const left = Math.max(8, Math.min(area.width - size - 8, x - size / 2));
+    const below = y - size - 22 < 8 && y + size + 22 < area.height - 8;
+    const top = Math.max(8, Math.min(area.height - size - 30, below ? y + 22 : y - size - 14));
+    style = { left, top, width: size, '--bubble-pointer': `${Math.max(12, Math.min(size - 12, x - left))}px` } as CSSProperties;
+    className += ' map-photo-bubble--framed' + (below ? ' map-photo-bubble--below' : '');
+  }
+  const photoSource = wide && photo.src && failed !== photo.src ? sizedPreviewUrl(photo.src, 768) : photo.thumbnail;
+  return <button className={className} style={style}
     aria-label={privacyCover ? '查看已遮盖的地图照片' : '查看地图上的照片'} onClick={() => onOpen?.(photo)} type="button">
-    {privacyCover ? <PrivacyCoverArtwork cover={privacyCover}/> : <img alt="" src={photo.thumbnail} decoding="async" />}
+    {privacyCover ? <PrivacyPhotoBubble key={photo.id} photo={photo} cover={privacyCover}/> : <img alt="" src={photoSource} decoding="async"
+      onError={() => { if (wide && failed !== photo.src) setFailed(photo.src); }}/>}
   </button>;
 }

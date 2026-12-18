@@ -15,6 +15,9 @@ export type Photo = {
   source: 'demo' | 'local';
   timeSource?: 'exif' | 'file' | 'media';
   metadataPending?: boolean;
+  gpsStatus?: 'gps' | 'no-gps' | 'denied' | 'error';
+  captureGroup?: string;
+  positionEstimated?: boolean;
   /** Stable MediaStore identity for locally saved analysis results. */
   assetKey?: string;
 };

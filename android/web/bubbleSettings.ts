@@ -1,5 +1,6 @@
 export type BubbleShape = 'circle' | 'rounded' | 'square';
-export type BubbleSize = 'small' | 'medium' | 'large';
+export const BUBBLE_SIZES = ['small', 'medium', 'large', 'xlarge', 'scenic'] as const;
+export type BubbleSize = typeof BUBBLE_SIZES[number];
 
 export type BubbleStyle = {
   shape: BubbleShape;
@@ -9,7 +10,9 @@ export type BubbleStyle = {
 export const DEFAULT_BUBBLE_STYLE: BubbleStyle = { shape: 'circle', size: 'medium' };
 
 const shapes = new Set<BubbleShape>(['circle', 'rounded', 'square']);
-const sizes = new Set<BubbleSize>(['small', 'medium', 'large']);
+const sizes = new Set<BubbleSize>(BUBBLE_SIZES);
+
+export function wideBubble(size: BubbleSize) { return size === 'xlarge' || size === 'scenic'; }
 
 export function readBubbleStyle(raw?: string | null): BubbleStyle {
   if (!raw) return DEFAULT_BUBBLE_STYLE;

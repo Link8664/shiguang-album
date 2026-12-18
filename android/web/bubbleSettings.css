@@ -33,6 +33,8 @@
 
 .bubble-settings__preview--small { width: 44px; height: 44px; }
 .bubble-settings__preview--large { width: 64px; height: 64px; }
+.bubble-settings__preview--xlarge { width: 69px; height: 69px; }
+.bubble-settings__preview--scenic { width: 76px; height: 76px; }
 .bubble-settings__preview--circle { border-radius: 50%; }
 .bubble-settings__preview--rounded { border-radius: 24%; }
 .bubble-settings__preview--square { border-radius: 0; }
@@ -64,6 +66,8 @@
   background: transparent;
   font: 500 12px/1.2 ui-sans-serif, system-ui, sans-serif;
 }
+.bubble-settings__group--size { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.bubble-settings__group--size button { padding-inline: 2px; white-space: nowrap; }
 
 .bubble-settings__group button[aria-pressed='true'] {
   color: var(--app-button-fg);
@@ -84,9 +88,14 @@
 .map-photo-bubble--compact.map-photo-bubble--size-small { width: 36px; }
 .map-photo-bubble--compact.map-photo-bubble--size-medium { width: 48px; }
 .map-photo-bubble--compact.map-photo-bubble--size-large { width: 60px; }
+.map-photo-bubble.map-photo-bubble--framed { transform: none; }
+.map-photo-bubble--framed::after, .map-photo-bubble--framed::before { left: var(--bubble-pointer, 50%); }
+.map-photo-bubble--below::before { top: -8px; bottom: auto; border-top: 0; border-bottom: 8px solid white; }
+.map-photo-bubble--below::after { top: -21px; bottom: auto; }
 
 @media (max-width: 360px) {
   .bubble-settings__row { gap: 10px; }
   .bubble-settings__preview--large { width: 58px; height: 58px; }
+  .bubble-settings__preview--xlarge, .bubble-settings__preview--scenic { width: 62px; height: 62px; }
   .bubble-settings__group button { padding-inline: 4px; }
 }

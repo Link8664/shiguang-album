@@ -11,6 +11,8 @@ const sizes: { value: BubbleSize; label: string }[] = [
   { value: 'small', label: '小' },
   { value: 'medium', label: '中' },
   { value: 'large', label: '大' },
+  { value: 'xlarge', label: '特大' },
+  { value: 'scenic', label: '风景' },
 ];
 
 export default function BubbleSettings({ value, onChange }: {

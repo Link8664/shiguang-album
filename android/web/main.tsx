@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ArrowLeft, Check, Images, Image as ImageIcon, CalendarDays, CloudSun, Search, Play, Pause, Maximize2, Minimize2, X, Database, ChevronRight, Settings, Share2, PanelsTopLeft, Pin, Map, Train, MoreHorizontal } from 'lucide-react';
+import { ArrowLeft, Check, Download, Images, Image as ImageIcon, CalendarDays, CloudSun, Search, Play, Pause, Maximize2, Minimize2, X, Database, ChevronRight, Settings, Share2, PanelsTopLeft, Pin, Map, Train, MoreHorizontal } from 'lucide-react';
 import { demoAlbums, type Photo } from '../../src/data';
 import { localDemoPhotos } from '../../src/localExamples';
 import { filterPhotos, formatPhotoDate, haversineKm } from '../../src/lib/photos';
@@ -28,6 +28,11 @@ import TrailProgress from './TrailProgress';
 import AlbumBottomSheet from './AlbumBottomSheet';
 import FestivalPicker from './FestivalPicker';
 import MapTextSettings from './MapTextSettings';
+import CaptureLight from './CaptureLight';
+import { estimatePhotoLocations } from './photoLocationEstimates';
+import usePlaybackVideo from './usePlaybackVideo';
+import ExportPrivacyReview from './ExportPrivacyReview';
+import type { ExportAction } from './nativePosterExport';
 import TrailStyleSettings from './TrailStyleSettings';
 import { readTrailStyle, TRAIL_STYLE_STORAGE_KEY } from './trailStyle';
 import PrivacyCoverArtwork, { PrivacyCoverContext } from './PrivacyCoverArtwork';
@@ -104,6 +109,7 @@ type StopPlayback = {
   edges?: readonly TripEdge[];
   /** Stable preparation token, independent from redraws and emoji edits. */
   tripId?: number;
+  recordingId?: number;
   step: number;
   seek: number;
 };
@@ -203,6 +209,11 @@ function App() {
   const [seekThumbnailStep, setSeekThumbnailStep] = useState<number>();
   const lastSeekPreview = useRef(0);
   const [trailFrameDelivered, setTrailFrameDelivered] = useState<{route:number;step:number;seek:number}>();
+  const [mapWait, setMapWait] = useState<{ route: number; step: number }>();
+  const [showCaptureLight, setShowCaptureLight] = useState(() => localStorage.getItem('shiguang-show-capture-light') !== 'false');
+  const [showEstimatedLocations, setShowEstimatedLocations] = useState(() => localStorage.getItem('shiguang-estimated-locations') !== 'false');
+  const [recordPlayback, setRecordPlayback] = useState(() => localStorage.getItem('shiguang-record-playback') !== 'false');
+  const [replayReview, setReplayReview] = useState<ExportAction>();
   const [devicePosition, setDevicePosition] = useState<DevicePosition>();
   const [locating, setLocating] = useState(false);
   const [locateNotice, setLocateNotice] = useState('');
@@ -407,8 +418,16 @@ function App() {
   const stopPlayback = () => {
     setPlaybackOptionsOpen(false);
     setConnectionsOpen(false);
-    setPlayback(null); setSeekDraft(null); setPlaybackMessage(''); setSpeedPicker(false);
+    setPlayback(null); setSeekDraft(null); setPlaybackMessage(''); setSpeedPicker(false); setMapWait(undefined); setReplayReview(undefined);
   };
+  useEffect(() => {
+    const listen = (event: Event) => {
+      const [route, step, waiting] = (event as CustomEvent<[number, number, boolean]>).detail;
+      setMapWait(current => waiting ? { route, step } : current?.route === route && current.step === step ? undefined : current);
+    };
+    window.addEventListener('album-map-trail-wait', listen);
+    return () => window.removeEventListener('album-map-trail-wait', listen);
+  }, []);
   const pauseScan = (paused: boolean) => {
     setScanPaused(paused);
     localStorage.setItem('shiguang-pause-position-scan', String(paused));
@@ -794,6 +813,13 @@ function App() {
   }, [path, geoEnabled, access?.partial, discoveryBusy, discoveryReadError, geoSyncReady, geoState.loading, geoState.analyzing, geoState.albums]);
   const geoAlbum = geoAlbumId ? geoState.albums.find(item => item.id === geoAlbumId) : undefined;
   const availablePhotos = geoAlbumId ? geoAlbum?.photos ?? emptyPhotos : photos;
+  const inferredLocations = useMemo(() => showEstimatedLocations && access?.location
+    ? estimatePhotoLocations(reader.current ? photos.map(reader.current.lookup) : photos) : new globalThis.Map<string, Photo>(),
+  [showEstimatedLocations, access?.location, photos, heatRevision]);
+  const photoPosition = useMemo(() => (photo: Photo) => {
+    const original = reader.current?.lookup(photo) ?? photo;
+    return original.gpsStatus === 'no-gps' ? inferredLocations.get(original.id) ?? original : original;
+  }, [inferredLocations]);
   const anniversaryModel = useMemo(() => anniversary ? buildAnniversaryModel(availablePhotos, anniversary) : null,
     [availablePhotos, anniversary?.month, anniversary?.day]);
   const anniversaryItems = useMemo(() => anniversaryModel && anniversary ? [...anniversaryPhotos(anniversaryModel, anniversary.year)].sort((a,b) => Date.parse(b.takenAt) - Date.parse(a.takenAt)) : null,
@@ -841,9 +867,8 @@ function App() {
     return () => window.clearTimeout(timer);
   }, [revision, photos.length]);
   const located = useMemo(() => {
-    const current = reader.current;
-    return (current ? timePhotos.map(current.lookup) : timePhotos).filter(p => p.lat !== undefined && p.lng !== undefined);
-  }, [timePhotos, heatRevision]);
+    return timePhotos.map(photoPosition).filter(p => p.lat !== undefined && p.lng !== undefined);
+  }, [timePhotos, heatRevision, photoPosition]);
   const shown = useMemo(() => {
     if (place) return filterPhotos(located, { near: place });
     if (bounds) return located.filter(p => inViewport(p, bounds));
@@ -878,7 +903,7 @@ function App() {
   }, [overviewFit, anniversary, range, loading, located, pending, scanPaused, positionError]);
   const scanning = Boolean((place || bounds || target?.filterViewport) && pending && !positionError && !scanPaused && !cacheWorking);
   const selectedPhoto = opened ? shown.find(photo => photo.id === opened) ?? timePhotos.find(photo => photo.id === opened) : undefined;
-  const preview = selectedPhoto && (reader.current?.lookup(selectedPhoto) ?? selectedPhoto);
+  const preview = selectedPhoto && photoPosition(selectedPhoto);
   const previewPhotos = opened && shown.some(photo => photo.id === opened) ? shown : timePhotos;
   const previewId = preview?.id;
   const previewLat = preview?.lat, previewLng = preview?.lng;
@@ -890,16 +915,17 @@ function App() {
     const id = previewId;
     const epoch = addressEpoch.current;
     // Both of these reads are local. Only the explicit preview action invokes the system address service.
-    void read<{address:string|null;enabled:boolean}>(path + 'photo-address/' + id, signal).then(value => {
+    void (async () => {
+      const value = preview.positionEstimated ? undefined
+        : await read<{address:string|null;area?:string|null;enabled:boolean}>(path + 'photo-address/' + id, signal).catch(() => undefined);
+      if (signal.aborted) return;
+      const approximate = value?.area || await nearbyCity(previewLat, previewLng).catch(() => '');
       if (!signal.aborted && epoch === addressEpoch.current) setAddresses(current => ({
-        ...current, [id]: { ...current[id], enabled:value.enabled, address:value.address ?? undefined }
+        ...current, [id]: { ...current[id], enabled: value?.enabled, address: value?.address ?? undefined, approximate },
       }));
-    }).catch(() => {});
-    void nearbyCity(previewLat,previewLng).then(approximate => {
-      if (!signal.aborted) setAddresses(current => ({ ...current, [id]:{ ...current[id], approximate } }));
-    }).catch(() => {});
+    })();
     return () => controller.abort();
-  }, [path, previewId, previewLat, previewLng, preview?.source]);
+  }, [path, previewId, previewLat, previewLng, preview?.source, preview?.positionEstimated]);
   useEffect(() => {
     if (!resolvingAddress) return;
     const timer = window.setTimeout(() => {
@@ -929,12 +955,12 @@ function App() {
   };
   const following = follow.photo;
   const pendingPhoto = !playback && !panel && !opened && !searching && !calendarOpen && following
-    ? reader.current?.lookup(following) ?? following : undefined;
+    ? photoPosition(following) : undefined;
   const mapped = useMemo(() => {
-    const photos = reader.current ? visible.map(reader.current.lookup) : visible;
+    const photos = visible.map(photoPosition);
     const candidates = pendingPhoto ? [pendingPhoto, ...photos.filter(photo => photo.id !== pendingPhoto.id)] : photos;
     return usingWeatherFilter ? filterPhotosByWeather(candidates, weatherIndex.index, weatherFilter) : candidates;
-  }, [visible, revision, pendingPhoto, usingWeatherFilter, weatherIndex.index, weatherFilter]);
+  }, [visible, revision, pendingPhoto, usingWeatherFilter, weatherIndex.index, weatherFilter, photoPosition]);
   const playbackScopePhotos = usingWeatherFilter ? timePhotos : dateScopePhotos;
   const browseDates = useMemo(() => playbackDates(range, playbackScopePhotos), [range, playbackScopePhotos]);
   const coordinateProgress = reader.current?.progress() ?? (access?.location || (album && samples.some(item => item.id === album.id))
@@ -949,7 +975,7 @@ function App() {
   const trackPending = useMemo(() => playbackPhotos.some(photo =>
     (reader.current?.lookup(photo) ?? photo).metadataPending), [playbackPhotos, heatRevision]);
   const readyTrail = (area: { bounds: Viewport | null; place: MapSelection | null }) => {
-    return photoTrail(playbackPhotos.map(entry => reader.current?.lookup(entry) ?? entry)
+    return photoTrail(playbackPhotos.map(photoPosition)
       .filter(photo => insidePlaybackArea(photo, area)));
   };
   const needsScan = !scanPaused && !cacheWorking && !discoverySeparate && Boolean(place || bounds || target || anniversary || cacheOpen || discoveryOpen || geoAlbumId || (!panel && !searching && !opened && !calendarOpen));
@@ -985,7 +1011,7 @@ function App() {
       return;
     }
     const tripId = ++nextTarget;
-    setPlayback({ id: tripId, tripId, status: 'playing', dates: selectedPlaybackDates, area, stops,
+    setPlayback({ id: tripId, tripId, recordingId: tripId, status: 'playing', dates: selectedPlaybackDates, area, stops,
       points: trailPoints(stops), breaks: trailBreaks(stops), edges: buildTripEdges(stops), step: 0, seek: 0 });
   };
 
@@ -1059,9 +1085,10 @@ function App() {
   const intervalMs = roadMoveMs ? Math.max(baseIntervalMs, roadMoveMs + 100) : baseIntervalMs;
   const deliveryReady = Boolean(playback && trailFrameDelivered?.route === playback.id
     && trailFrameDelivered.step === playback.step && trailFrameDelivered.seek === playback.seek);
+  const waitingForBasemap = online && Boolean(playback && (mapWait?.route === playback.id && mapWait.step === playback.step || !mapReady));
   useEffect(() => {
     if (playback?.status !== 'playing' || roadMatching || choiceOpen || playbackOptionsOpen || mapTextSettingsOpen || trailStyleOpen || privacyCoverOpen || seekDraft !== null || !activePage || startup || panel || discoveryOpen || albumPickerOpen || opened || searching || calendarOpen || weatherFilterOpen || iconPicker || speedPicker || cacheOpen || roadOpen || connectionsOpen || shareSource
-        || !deliveryReady || (online && !mapReady)) return;
+        || !deliveryReady || waitingForBasemap) return;
     const advance = () => setPlayback(current => {
       if (!current || current.status !== 'playing') return current;
       if (current.step + 1 >= current.stops.length) return { ...current, status: 'finished' };
@@ -1069,7 +1096,7 @@ function App() {
     });
     const timer = window.setTimeout(advance, intervalMs);
     return () => window.clearTimeout(timer);
-  }, [playback?.id, playback?.step, playback?.seek, playback?.status, roadMatching, choiceOpen, playbackOptionsOpen, mapTextSettingsOpen, trailStyleOpen, privacyCoverOpen, seekDraft !== null, deliveryReady, activePage, startup, panel, discoveryOpen, albumPickerOpen, opened, searching, calendarOpen, weatherFilterOpen, iconPicker, speedPicker, cacheOpen, roadOpen, connectionsOpen, shareSource, online, mapReady, intervalMs]);
+  }, [playback?.id, playback?.step, playback?.seek, playback?.status, roadMatching, choiceOpen, playbackOptionsOpen, mapTextSettingsOpen, trailStyleOpen, privacyCoverOpen, seekDraft !== null, deliveryReady, activePage, startup, panel, discoveryOpen, albumPickerOpen, opened, searching, calendarOpen, weatherFilterOpen, iconPicker, speedPicker, cacheOpen, roadOpen, connectionsOpen, shareSource, waitingForBasemap, intervalMs]);
 
   const activeStop = playback?.stops[playback.step];
   const showPlaybackPlace = Boolean(activeStop && mapText.placeEnabled);
@@ -1149,6 +1176,8 @@ function App() {
       ? `沿道路 ${playbackRoutes.plan?.edges.filter(edge => edge.kind === 'road').length ?? 0} 段 · 照片连线 ${playbackRoutes.plan?.edges.filter(edge => edge.kind === 'local').length ?? 0} 段`
       : playbackRoutes.status === 'unavailable' ? '离线路网不足，使用照片连线' : '当前路线使用照片连线';
   const seekSynchronizing = seekDraft === null && Boolean(playback && playback.seek > 0 && trailFrameDelivered?.seek !== playback.seek);
+  const routeProgressPercent = playbackRoutes.progress && playbackRoutes.progress.total > 0
+    ? Math.min(100, Math.round(playbackRoutes.progress.done / playbackRoutes.progress.total * 100)) : undefined;
   const summaryStop = seekDraft === null ? activeStop : playback?.stops[seekThumbnailStep ?? playback.step];
   const previewSeek = (step: number) => {
     setSeekDraft(step);
@@ -1175,7 +1204,15 @@ function App() {
     }
     return false;
   }, [playback?.status, playbackArea, playbackPhotos, heatRevision]);
-  const isMapCovered = startup || panel || discoveryOpen || albumPickerOpen || searching || calendarOpen || weatherFilterOpen || iconPicker || speedPicker || cacheOpen || roadOpen || connectionsOpen || choiceOpen || playbackOptionsOpen || mapTextSettingsOpen || trailStyleOpen || privacyCoverOpen || Boolean(opened || shareSource);
+  const isMapCovered = startup || panel || discoveryOpen || albumPickerOpen || searching || calendarOpen || weatherFilterOpen || iconPicker || speedPicker || cacheOpen || roadOpen || connectionsOpen || choiceOpen || playbackOptionsOpen || mapTextSettingsOpen || trailStyleOpen || privacyCoverOpen || Boolean(opened || shareSource || replayReview);
+  const replay = usePlaybackVideo({ path, id: playback?.recordingId, enabled: recordPlayback,
+    finished: playback?.status === 'finished', ready: deliveryReady && (!online || mapReady),
+    playing: playback?.status === 'playing' && activePage && !isMapCovered && !roadMatching && !waitingForBasemap && seekDraft === null,
+    privacy: activePrivacyCover ? JSON.stringify(activePrivacyCover) : 'original' });
+  const toggleRecording = (enabled: boolean) => {
+    setRecordPlayback(enabled);
+    localStorage.setItem('shiguang-record-playback', String(enabled));
+  };
   const trailContext: TrailMapContext | undefined = seekDraft === null && (mapReadouts.length || mapWeather) ? {
     readouts: mapReadouts,
     language: mapText.language,
@@ -1186,7 +1223,7 @@ function App() {
   } : undefined;
   const trail = useMemo(() => playback && activeStop ? {
     id: playback.id, tripId: playback.tripId, points: playback.points, step: playback.step, seek: playback.seek, photo: activeStop.photo, showLine: showTrailLine,
-    showPhoto: showTrailPhoto, photoWaitMs: privacyEnabled ? 0 : Math.min(700, Math.round(700 / playbackSpeed)),
+    showPhoto: showTrailPhoto, photoWaitMs: privacyEnabled && !activePrivacyCover?.mosaic ? 0 : Math.min(700, Math.round(700 / playbackSpeed)),
     waitForMap: online && waitForPlaybackMap && playback.status === 'playing',
     cameraMotion: cameraMotion && currentEdge?.kind !== 'road' && !roadMatching && !reducedMotion && activePage && !isMapCovered && playback.status === 'playing', cameraSpeed,
     roadFollow: followsRoad && !roadMatching && !reducedMotion && activePage && !isMapCovered && playback.status === 'playing',
@@ -1199,7 +1236,7 @@ function App() {
       avatar: trailIcon.kind === 'photo' && !privacyEnabled ? avatarUrl : undefined,
       animatedBaby: trailIcon.kind === 'animatedBaby',
     },
-  } : undefined, [playback, activeStop, showTrailLine, showTrailPhoto, privacyEnabled, playbackSpeed, online, waitForPlaybackMap, cameraMotion, cameraSpeed, roadMatching, reducedMotion, activePage, isMapCovered, baseIntervalMs, currentEdge, followsRoad, roadMoveMs, trailIcon, avatarUrl]);
+  } : undefined, [playback, activeStop, showTrailLine, showTrailPhoto, privacyEnabled, activePrivacyCover?.mosaic, playbackSpeed, online, waitForPlaybackMap, cameraMotion, cameraSpeed, roadMatching, reducedMotion, activePage, isMapCovered, baseIntervalMs, currentEdge, followsRoad, roadMoveMs, trailIcon, avatarUrl]);
   const togglePlayback = () => {
     if (playback?.status === 'playing' || playback?.status === 'paused') {
       setPlayback({ ...playback, status: playback.status === 'playing' ? 'paused' : 'playing' });
@@ -1207,7 +1244,7 @@ function App() {
       stopPlayback();
     } else if (playback?.status === 'finished' && playback.stops.length) {
       setSeekDraft(null);
-      setPlayback({ ...playback, step: 0, seek: playback.seek + 1, status: 'playing' });
+      setPlayback({ ...playback, recordingId: ++nextTarget, step: 0, seek: playback.seek + 1, status: 'playing' });
     } else { follow.reset(); startTrail(true); }
   };
   const openSearch = () => { follow.reset(); stopPlayback(); setSearching(true); };
@@ -1296,7 +1333,7 @@ function App() {
   };
   const shareCurrent = () => {
     const source = playback?.stops.length ? playback.stops.map(stop => stop.photo)
-      : (place || bounds ? shown : timePhotos).map(photo => reader.current?.lookup(photo) ?? photo);
+      : (place || bounds ? shown : timePhotos).map(photoPosition);
     if (!source.length) return;
     const label = geoAlbum?.name || targetLabel;
     const kind = playback ? 'route' : geoAlbumId ? 'city' : wholeYearPlayback ? 'year' : anniversary ? 'memory' : 'route';
@@ -1365,12 +1402,21 @@ function App() {
     onSelect: (selection: MapSelection) => {
       if (isMapCovered) return;
       stopPlayback(); clearArea(); setPlace(selection);
+      if (selection.focusZoom !== undefined) {
+        const { lat, lng, focusZoom: zoom, label: name } = selection;
+        const point: PlaceResult = { name, lat, lng, zoom, coordinateSystem: 'wgs84' };
+        setVisible([]); setOpened(undefined); setMapExpanded(false);
+        gallery.current?.scrollTo(0, 0);
+        setTarget({ request: ++nextTarget, place: point }); setOfflineTarget(point);
+      }
     },
     pendingCount: mapped.filter(p => p.metadataPending).length,
   };
   useEffect(() => {
     window.albumBack = () => {
       if (closeChoiceSelect()) return true;
+      const privacyReview = document.querySelector<HTMLElement>('dialog[open] [data-close-privacy-review]');
+      if (privacyReview) { privacyReview.click(); return true; }
       const roadDialog = document.querySelector<HTMLElement>('.road-network-dialog[open] [aria-label="关闭离线路网"]');
       if (roadDialog) roadDialog.click();
       else if (connectionsOpen) setConnectionsOpen(false);
@@ -1485,6 +1531,15 @@ function App() {
     </div>}
     <div className="settings-options">
       <BubbleSettings value={bubbleStyle} onChange={chooseBubbleStyle}/>
+      {replay.supported && <label className="native-setting-row"><span>回放时同步生成视频</span>
+        <input type="checkbox" checked={recordPlayback} onChange={event => toggleRecording(event.target.checked)}/>
+      </label>}
+      <label className="native-setting-row"><span>显示相近照片的推测位置</span>
+        <input type="checkbox" checked={showEstimatedLocations} onChange={event => {
+          stopPlayback(); follow.reset(); setShowEstimatedLocations(event.target.checked);
+          localStorage.setItem('shiguang-estimated-locations', String(event.target.checked));
+        }}/>
+      </label>
       <button className="native-setting-row settings-entry" type="button" onClick={() => setTrailStyleOpen(true)}>
         <span>轨迹线样式</span><ChevronRight size={18}/>
       </button>
@@ -1620,24 +1675,38 @@ function App() {
           {displayStop ? formatPhotoDate(displayStop.photo) : playbackMessage
             || (trackPending ? '正在准备当前范围的拍摄位置' : '正在等待地图加载')}
         </div>
-        {displayStop && (displayCelebration || displayWeather.display || localDay) &&
+        {displayStop && (displayCelebration || displayWeather.display || localDay || displayStop.photo.positionEstimated) &&
           <div className="trail-context-summary">
             {displayCelebration && <span className="trail-current-holiday">{displayCelebration}</span>}
             {displayWeather.display && <WeatherReading weather={{ ...displayWeather.display,
               label: mapTextLanguage(displayWeather.display.label, mapText.language) }}/>}
             {localDay && <small>当地 {localDay}</small>}
+            {displayStop.photo.positionEstimated && <small>推测位置</small>}
           </div>}
       </div>
       {displayStop && playback && <small className="route-counter">
         {(displayStep + 1).toLocaleString()} / {playback.stops.length.toLocaleString()}
       </small>}
     </div>
+    {showCaptureLight && displayStop && <CaptureLight photo={displayStop.photo}/>}
+    {(roadMatching || waitingForBasemap) && <div className="trail-preparation" role="status">
+      {roadMatching && <div className="trail-road-progress">
+        <span>准备路线</span><progress aria-label="路线准备进度" max={100} value={routeProgressPercent}/>
+        {routeProgressPercent !== undefined && <small>{routeProgressPercent}%</small>}
+      </div>}
+      {waitingForBasemap && <span className="trail-map-wait"><i aria-hidden="true"/>底图加载中</span>}
+    </div>}
     {activeStop && playback && <TrailProgress key={playback.id} total={playback.stops.length} step={displayStep}
       first={contextDay(playback.stops[0].photo)?.date ?? playback.stops[0].photo.takenAt.slice(0, 10)}
       last={contextDay(playback.stops.at(-1)!.photo)?.date ?? playback.stops.at(-1)!.photo.takenAt.slice(0, 10)}
-      waiting={seekSynchronizing} milestones={milestones} currentDate={displayDay}
+      waiting={seekSynchronizing && !waitingForBasemap} milestones={milestones} currentDate={displayDay}
       onPreview={previewSeek} onCommit={seekTo} onCancel={() => setSeekDraft(null)}/>}
-    {roadMatching && routeNotice && <small className="trail-routing-progress" role="status">{routeNotice}</small>}
+    {playback?.status === 'finished' && replay.video?.status === 'ready' && <div className="replay-video-actions">
+      <button type="button" disabled={Boolean(replay.exporting)} onClick={() => setReplayReview('save')}><Download size={16}/>保存回放视频</button>
+      <button type="button" disabled={Boolean(replay.exporting)} onClick={() => setReplayReview('share')}><Share2 size={16}/>分享回放视频</button>
+    </div>}
+    {(replay.notice || replay.video?.status === 'finalizing' || replay.video?.status === 'error') &&
+      <small className="replay-video-notice" role="status">{replay.notice || replay.video?.message || '正在封装回放视频…'}</small>}
     <div className="trail-controls">
       {playback?.status === 'loading' && <button type="button" className="trail-play-now"
         onClick={() => startTrail(false)} title="播放当前已解析位置的照片"
@@ -1689,6 +1758,9 @@ function App() {
       <span>照片气泡</span><input type="checkbox" checked={showTrailPhoto}
         onChange={event => toggleTrailPhoto(event.target.checked)}/>
     </label>
+    {showTrailPhoto && <details className="playback-bubble-settings">
+      <summary>气泡大小与形状</summary><BubbleSettings value={bubbleStyle} onChange={chooseBubbleStyle}/>
+    </details>}
     <label className="playback-option-row">
       <span>隐私演示</span><input type="checkbox" checked={privacyEnabled}
         onChange={event => togglePrivacy(event.target.checked)}/>
@@ -1709,6 +1781,15 @@ function App() {
       <span>显示省市地名</span><input type="checkbox" checked={mapText.placeEnabled}
         onChange={event => setMapText({ ...mapText, placeEnabled: event.target.checked })}/>
     </label>
+    <label className="playback-option-row">
+      <span>显示拍摄时段</span><input type="checkbox" checked={showCaptureLight} onChange={event => {
+        setShowCaptureLight(event.target.checked);
+        localStorage.setItem('shiguang-show-capture-light', String(event.target.checked));
+      }}/>
+    </label>
+    {replay.supported && <label className="playback-option-row"><span>回放时同步生成视频</span>
+      <input type="checkbox" checked={recordPlayback} onChange={event => toggleRecording(event.target.checked)}/>
+    </label>}
     <button className="playback-option-row" type="button" onClick={() => {
       setPlaybackOptionsOpen(false); setMapTextSettingsOpen(true);
     }}><span>地图文字样式</span><ChevronRight size={18}/></button>
@@ -1786,7 +1867,7 @@ function App() {
               onScrubStart={follow.reset}
               onPassPhotos={(passed, current) => {
                 if (playback) return;
-                const locatePhotos = (items: Photo[]) => items.map(photo => reader.current?.lookup(photo) ?? photo);
+                const locatePhotos = (items: Photo[]) => items.map(photoPosition);
                 const passedLocated = locatePhotos(passed).filter(photo => photo.lat !== undefined && photo.lng !== undefined);
                 const currentLocated = locatePhotos(current).filter(photo => photo.lat !== undefined && photo.lng !== undefined);
                 const passedPhoto = passedLocated.at(-1);
@@ -1810,8 +1891,8 @@ function App() {
       deleteUrl={geoAlbumId ? undefined : path + 'trash-photo/' + preview.id}
       onDelete={geoAlbumId ? undefined : queueDelete} deletePending={Boolean(pendingDelete) || removingGeoPhoto}
       onRemoveFromGeoAlbum={geoAlbumId ? removeFromGeoAlbum : undefined}
-      address={cachedAddress?.address} approximateAddress={cachedAddress?.approximate} addressError={cachedAddress?.error}
-      addressEnabled={cachedAddress?.enabled !== false && preview.source === 'local' && previewLat !== undefined && previewLng !== undefined}
+      address={preview.positionEstimated ? undefined : cachedAddress?.address} approximateAddress={cachedAddress?.approximate} addressError={cachedAddress?.error}
+      addressEnabled={!preview.positionEstimated && cachedAddress?.enabled !== false && preview.source === 'local' && previewLat !== undefined && previewLng !== undefined}
       addressRequestUrl={path + 'resolve-photo-address/' + preview.id}
       resolvingAddress={resolvingAddress === preview.id}
       onResolveAddress={() => {
@@ -1835,6 +1916,10 @@ function App() {
         : { href: path + 'request', label: '申请照片位置权限' }}
       onRetry={weatherIndex.retry} onApply={applyWeatherFilter} onClose={() => setWeatherFilterOpen(false)}/>}
     {playbackOptions}
+    {replayReview && replay.video?.status === 'ready' && <ExportPrivacyReview action={replayReview}
+      exposure={{ photo: activePrivacyCover ? activePrivacyCover.mosaic ? 'mosaic' : 'cover' : 'original', location: 'precise' }}
+      onConfirm={event => { event.preventDefault(); replay.exportMovie(replayReview); setReplayReview(undefined); }}
+      onClose={() => setReplayReview(undefined)}/>}
     {cacheDialog}
     {roadDialog}
     {connectionsDialog}

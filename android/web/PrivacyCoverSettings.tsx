@@ -19,7 +19,7 @@ export default function PrivacyCoverSettings({ path, choice, revision, error, on
   const [invalid, setInvalid] = useState(false);
   const cover = resolvePrivacyCover(choice, path, revision);
   const useEmoji = (emoji: string) => {
-    onChoose({ kind: 'emoji', emoji });
+    onChoose({ ...choice, kind: 'emoji', emoji });
     setCustom(emoji);
     setInvalid(false);
   };
@@ -27,8 +27,11 @@ export default function PrivacyCoverSettings({ path, choice, revision, error, on
     <div className="privacy-cover-settings">
       <div className="privacy-cover-sample">
         <PrivacyCoverArtwork cover={cover}/>
-        <p>开启隐私演示后，照片气泡、相册预览和导出的照片会显示这张封面。</p>
+        <p>相册预览用演示封面。气泡可保留随照片变化的马赛克色块。</p>
       </div>
+      <label className="playback-option-row"><span>气泡显示照片马赛克</span>
+        <input type="checkbox" checked={choice.mosaic} onChange={event => onChoose({ ...choice, mosaic: event.target.checked })}/>
+      </label>
       <div className="privacy-cover-presets" role="group" aria-label="Emoji 封面">
         {presets.map(emoji => <button type="button" key={emoji} aria-pressed={choice.kind === 'emoji' && choice.emoji === emoji}
           onClick={() => useEmoji(emoji)}>{emoji}</button>)}

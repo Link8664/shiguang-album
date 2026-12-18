@@ -17,6 +17,7 @@ import java.util.Iterator;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.BooleanSupplier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.json.JSONObject;
@@ -262,7 +263,8 @@ public final class PosterExportBridge {
                 host.share(transfer.id, transfer.file, transfer.mime, transfer.name,
                         transfer.generation);
             } else {
-                Uri saved = saveToGallery(transfer);
+                Uri saved = saveToGallery(transfer.file, transfer.mime, transfer.name,
+                        () -> !cancelled(transfer), () -> claimCommit(transfer));
                 transfer.file.delete();
                 succeed(transfer, saved.toString(), "已保存到系统相册");
             }
@@ -271,14 +273,41 @@ public final class PosterExportBridge {
         }
     }
 
-    private Uri saveToGallery(Transfer transfer) throws IOException {
+    synchronized void exportReplay(long replay, File source, String action) {
+        if (closed || !trusted || source == null || !("save".equals(action) || "share".equals(action))) return;
+        long expected = generation;
+        String id = "replay-" + replay;
+        String name = "拾光回放-" + System.currentTimeMillis() + ".mp4";
+        worker.execute(() -> {
+            File copy = null;
+            try {
+                if (!isCurrentGeneration(expected)) throw new IOException("Replay is stale");
+                if ("share".equals(action)) {
+                    if (!directory.isDirectory() && !directory.mkdirs()) throw new IOException("Share directory unavailable");
+                    copy = File.createTempFile("shared-replay-", ".mp4", directory);
+                    java.nio.file.Files.copy(source.toPath(), copy.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                    host.share(id, copy, "video/mp4", name, expected);
+                } else {
+                    Uri saved = saveToGallery(source, "video/mp4", name,
+                            () -> isCurrentGeneration(expected), () -> isCurrentGeneration(expected));
+                    host.event(result(id, action, "success", "已保存回放视频到相册", saved.toString()));
+                }
+            } catch (IOException | RuntimeException failure) {
+                if (copy != null) copy.delete();
+                host.event(result(id, action, "error", "回放视频暂时无法导出", null));
+            }
+        });
+    }
+
+    private Uri saveToGallery(File source, String mime, String name, BooleanSupplier copyAllowed,
+            BooleanSupplier claim) throws IOException {
         ContentResolver resolver = context.getContentResolver();
-        boolean video = transfer.mime.startsWith("video/");
+        boolean video = mime.startsWith("video/");
         Uri collection = video ? MediaStore.Video.Media.EXTERNAL_CONTENT_URI
                 : MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
         ContentValues values = new ContentValues();
-        values.put(MediaStore.MediaColumns.DISPLAY_NAME, transfer.name);
-        values.put(MediaStore.MediaColumns.MIME_TYPE, transfer.mime);
+        values.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+        values.put(MediaStore.MediaColumns.MIME_TYPE, mime);
         values.put(MediaStore.MediaColumns.RELATIVE_PATH,
                 (video ? "Movies/" : "Pictures/") + "拾光");
         values.put(MediaStore.MediaColumns.IS_PENDING, 1);
@@ -287,17 +316,17 @@ public final class PosterExportBridge {
         try {
             target = resolver.insert(collection, values);
             if (target == null) throw new IOException("insert failed");
-            try (FileInputStream input = new FileInputStream(transfer.file);
+            try (FileInputStream input = new FileInputStream(source);
                     OutputStream output = resolver.openOutputStream(target, "w")) {
                 if (output == null) throw new IOException("open failed");
                 byte[] buffer = new byte[32 * 1024];
                 int count;
                 while ((count = input.read(buffer)) != -1) {
-                    if (cancelled(transfer)) throw new IOException("cancelled");
+                    if (!copyAllowed.getAsBoolean()) throw new IOException("cancelled");
                     output.write(buffer, 0, count);
                 }
             }
-            if (!claimCommit(transfer)) throw new IOException("cancelled");
+            if (!claim.getAsBoolean()) throw new IOException("cancelled");
             ContentValues ready = new ContentValues();
             ready.put(MediaStore.MediaColumns.IS_PENDING, 0);
             if (resolver.update(target, ready, null, null) != 1) {
