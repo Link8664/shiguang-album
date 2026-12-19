@@ -579,9 +579,8 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
             WeatherAttempt attempt = new WeatherAttempt();
             try {
                 Weather weather = fetch(entry, expectedGeneration, attempt);
-                if (storeSuccess(entry, weather, expectedGeneration)) {
-                    recordDiagnostic(attempt.describe("已写入缓存"));
-                }
+                String outcome = storeSuccess(entry, weather, expectedGeneration);
+                if (outcome != null) recordDiagnostic(attempt.describe(outcome));
             } catch (PermanentWeatherException failure) {
                 markPermanent(entry, expectedGeneration);
                 recordDiagnostic(attempt.describe("服务不受理此项 · 已跳过"));
@@ -632,10 +631,12 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
         long now = System.currentTimeMillis();
         synchronized (databaseLock) {
             SQLiteDatabase database = getReadableDatabase();
+            // rawQuery binds strings, and COALESCE does not inherit the column's integer affinity.
             String sql = "SELECT q.cache_key,q.lat_cell,q.lng_cell,q.zone,q.local_date,"
                     + "q.photo_uri,q.captured_at,q.change_token "
                     + "FROM queue q LEFT JOIN weather w ON w.cache_key=q.cache_key "
-                    + "WHERE COALESCE(w.retry_at,0)<=?" + workFilter() + " ORDER BY q.urgent DESC,q.created_at LIMIT 1";
+                    + "WHERE COALESCE(w.retry_at,0)<=CAST(? AS INTEGER)"
+                    + workFilter() + " ORDER BY q.urgent DESC,q.created_at LIMIT 1";
             try (Cursor cursor = database.rawQuery(sql, new String[] {Long.toString(now)})) {
                 if (!cursor.moveToFirst()) return null;
                 return new QueueEntry(cursor.getString(0), cursor.getInt(1), cursor.getInt(2),
@@ -794,14 +795,14 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
         return output.toByteArray();
     }
 
-    private boolean storeSuccess(QueueEntry entry, Weather weather, long expectedGeneration) {
+    private String storeSuccess(QueueEntry entry, Weather weather, long expectedGeneration) {
         if (!representativeUsable(entry, expectedGeneration)) {
             markUnavailable(entry, expectedGeneration);
-            return false;
+            return null;
         }
         synchronized (databaseLock) {
             if (!enabled() || generation != expectedGeneration
-                    || !representativeCurrentLocked(entry)) return false;
+                    || !representativeCurrentLocked(entry)) return null;
             ContentValues values = new ContentValues();
             values.put("cache_key", entry.key);
             values.put("payload", weather.payload.toString());
@@ -815,7 +816,10 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
             SQLiteDatabase database = getWritableDatabase();
             database.beginTransaction();
             try {
-                database.insertWithOnConflict("weather", null, values, SQLiteDatabase.CONFLICT_REPLACE);
+                String outcome = cacheWriteOutcome(database, entry.key);
+                if (database.insertWithOnConflict("weather", null, values, SQLiteDatabase.CONFLICT_REPLACE) < 0L) {
+                    throw new IllegalStateException("Unable to store photo weather");
+                }
                 if (weather.provisional) {
                     ContentValues queueValues = new ContentValues();
                     queueValues.put("urgent", 0);
@@ -826,11 +830,26 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
                             representativeArguments(entry));
                 }
                 database.setTransactionSuccessful();
+                return outcome;
             } finally {
                 database.endTransaction();
             }
         }
-        return true;
+    }
+
+    private static String cacheWriteOutcome(SQLiteDatabase database, String key) {
+        try (Cursor cursor = database.rawQuery(
+                "SELECT w.state, COALESCE(t.photo_count,0) FROM queue q"
+                        + " LEFT JOIN weather w ON w.cache_key=q.cache_key"
+                        + " LEFT JOIN weather_backfill t ON t.cache_key=q.cache_key WHERE q.cache_key=?",
+                new String[] {key})) {
+            if (cursor.moveToFirst()) {
+                if ("ready".equals(cursor.getString(0))) return "已更新天气缓存";
+                int photos = cursor.getInt(1);
+                if (photos > 0) return "已补全 " + photos + " 张照片";
+            }
+        }
+        return "已写入缓存";
     }
 
     private long storeFailure(QueueEntry entry, long expectedGeneration) {
