@@ -3,8 +3,8 @@ import { Database, RefreshCw, X } from 'lucide-react';
 import { read } from './library';
 import type { PhotoProgress } from './CoordinateProgress';
 
-type Backfill = { state: 'idle' | 'queued' | 'scanning' | 'address-queued' | 'addresses' | 'done' | 'error';
-  done: number; total: number; weatherGroups: number };
+type BackfillWork = { state: string; done: number; total: number; remaining: number; skipped: number; missingTiles?: string[] };
+type Backfill = { scan?: BackfillWork; weather?: BackfillWork; address?: BackfillWork; route?: BackfillWork };
 type CacheStatus = { locations: number; located: number; addresses: number; bytes: number; backfill?: Backfill };
 type WeatherCacheStatus = { ready: number; pending: number; failed: number; bytes: number };
 
@@ -14,13 +14,41 @@ function fileSize(bytes: number) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export default function CacheDialog({ path, progress, revision, working, paused, onPause, onClose }: {
+const workLabels: Record<string, string> = {
+  idle: '未开始', preparing: '准备中', queued: '等待后台运行', running: '处理中', done: '本轮完成',
+  disabled: '未开启', missing: '缺少离线路网', paused: '已停止', error: '可重试',
+};
+
+function BackfillRow({ title, work, waiting, onRoadNetwork }: {
+  title: string;
+  work?: BackfillWork;
+  waiting?: string;
+  onRoadNetwork?: () => void;
+}) {
+  const state = work?.state ?? 'idle';
+  const label = state === 'queued' && waiting ? waiting : workLabels[state] ?? workLabels.idle;
+  return <div className="cache-backfill-row">
+    <div className="cache-backfill-title"><span>{title}</span><small>{label}</small></div>
+    {work && work.total > 0 && <>
+      <progress aria-label={title + '处理进度'} max={work.total} value={work.done + work.skipped}/>
+      <small className="cache-backfill-count">
+        <span>已处理 {work.done.toLocaleString()} / {work.total.toLocaleString()} 张</span>
+        <strong>剩余 {work.remaining.toLocaleString()} 张</strong>
+      </small>
+    </>}
+    {work && work.skipped > 0 && <small>{work.skipped.toLocaleString()} 张本轮无结果</small>}
+    {state === 'missing' && onRoadNetwork && <button type="button" onClick={onRoadNetwork}>查看并下载离线路网</button>}
+  </div>;
+}
+
+export default function CacheDialog({ path, progress, revision, working, paused, onPause, onRoadNetwork, onClose }: {
   path: string;
   progress: PhotoProgress | null;
   revision: number;
   working: boolean;
   paused: boolean;
   onPause: (value: boolean) => void;
+  onRoadNetwork: () => void;
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -82,7 +110,9 @@ export default function CacheDialog({ path, progress, revision, working, paused,
   }, [path, revision, working]);
   const close = () => { if (!working) onClose(); };
   const backfill = stats?.backfill;
-  const busy = backfill && ['queued', 'scanning', 'address-queued', 'addresses'].includes(backfill.state);
+  const busy = backfill && [backfill.scan, backfill.weather, backfill.address, backfill.route]
+    .some(task => task && ['queued', 'preparing', 'running'].includes(task.state));
+  const routeBusy = [backfill?.scan, backfill?.route].some(task => task && ['queued', 'preparing', 'running'].includes(task.state));
   return <dialog ref={dialog} className="cache-dialog" aria-labelledby="cache-dialog-title"
     onCancel={event => { event.preventDefault(); close(); }}
     onClick={event => { if (event.target === event.currentTarget) close(); }}>
@@ -100,18 +130,21 @@ export default function CacheDialog({ path, progress, revision, working, paused,
         <div><dt>天气查询异常</dt><dd>{weatherStats ? weatherStats.failed.toLocaleString() + ' 条' : '…'}</dd></div>
         <div><dt>天气缓存大小</dt><dd>{weatherStats ? fileSize(weatherStats.bytes) : '…'}</dd></div>
       </dl>
-      {backfill && <div className="cache-progress">
-        <div><span>后台补全照片资料</span><strong>{backfill.state === 'scanning' ? '读取位置'
-          : backfill.state === 'addresses' ? '查询附近地名' : backfill.state === 'address-queued' ? '等待联网补地名'
-            : backfill.state === 'queued' ? '等待后台运行' : backfill.state === 'done' ? '本轮已整理' : ''}</strong></div>
-        {(backfill.state === 'scanning' || backfill.state === 'addresses') && backfill.total > 0 &&
-          <progress aria-label="照片后台补全进度" value={backfill.done} max={backfill.total}/>}
+      <section className="cache-backfill" aria-label="后台补全">
+        <h3>后台补全</h3>
+        {backfill?.scan?.state === 'running' && <div className="cache-backfill-scan" role="status">
+          <span>读取拍摄位置</span><span>{backfill.scan.done.toLocaleString()} / {backfill.scan.total.toLocaleString()} 张</span>
+        </div>}
+        <BackfillRow title="天气" work={backfill?.weather}/>
+        <BackfillRow title="地址" work={backfill?.address} waiting="等待网络与后台调度"/>
+        <BackfillRow title="步行路线" work={backfill?.route} onRoadNetwork={onRoadNetwork}/>
         {backfillNotice && <small role="status">{backfillNotice}</small>}
-        {backfill.state === 'error' && <small role="alert">本轮补全未完成，可重试</small>}
         <div className="cache-actions">{busy
           ? <a role="button" href={path + 'cancel-photo-backfill'} onClick={() => setBackfillNotice('')}>取消后台补全</a>
-          : <a role="button" href={path + 'queue-photo-backfill'}>开始后台补全</a>}</div>
-      </div>}
+          : <a role="button" href={path + 'queue-photo-backfill'}>开始后台补全</a>}
+          {!routeBusy && <a role="button" href={path + 'queue-route-backfill'}>只匹配步行路线</a>}
+        </div>
+      </section>
       {progress && progress.total > 0 && <div className="cache-progress">
         <div><span>当前相册位置解析</span><strong>{progress.resolved.toLocaleString()} / {progress.total.toLocaleString()}</strong></div>
         <progress value={progress.resolved} max={progress.total}/>

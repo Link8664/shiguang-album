@@ -167,6 +167,34 @@ test('道路匹配在回放和分享之间复用，路线方式和路网版本�
   } finally { globalThis.fetch = originalFetch; }
 });
 
+test('长行程批量读取已有步行缓存，只提交缺少的路段', async () => {
+  const stops = Array.from({ length: 46 }, (_, index) => stop(
+    photo(String(index), 30.2 + index * .001, 120.3, '2024-01-01T00:00:00Z'),
+  ));
+  const original = globalThis.fetch;
+  let reads = 0, submissions = 0;
+  globalThis.fetch = (async (input: string) => {
+    if (input.includes('road-cached/')) {
+      const data = JSON.parse(Buffer.from(input.split('/').at(-1)!, 'base64url').toString('utf8'));
+      assert.equal(data.profile, 'foot');
+      assert.ok(data.pairs.length <= 40);
+      const miss = reads++ === 0;
+      return Response.json({ revision: 'warmed', routes: data.pairs.map((points: unknown, index: number) =>
+        miss && index === 0 ? null : { status: 'ready', points }) });
+    }
+    const route = routePayload(input);
+    submissions++;
+    assert.equal(route.profile, 'foot');
+    return Response.json({ id: route.id, status: 'ready', points: [route.from, route.to] });
+  }) as typeof fetch;
+  try {
+    const edges = await resolveTripEdges('/background-warmed/', stops, { profile: 'foot', roadRevision: 'warmed' });
+    assert.equal(edges.filter(edge => edge.kind === 'road').length, 45);
+    assert.equal(reads, 2);
+    assert.equal(submissions, 1);
+  } finally { globalThis.fetch = original; }
+});
+
 test('旧协议估算完整折线路程，新协议保留最多256个详细路线点', async () => {
   const start = photo('start', 30, 120, '2024-01-01T00:00:00Z');
   const end = photo('end', 30.0255, 120.0255, '2024-01-01T01:00:00Z');

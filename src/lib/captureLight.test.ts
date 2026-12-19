@@ -23,7 +23,7 @@ test('回放按拍摄地时钟与对应日期的日落判断时段', () => {
   assert.equal(sunriseAndSunset('2026-12-18', 87, 15, 'Europe/Oslo'), undefined);
 });
 
-test('近时段位置只在同相册有效、冲突时跳过、推测点不进入天气队列', () => {
+test('近时段位置优先同相册、冲突时跳过、推测点不进入天气队列', () => {
   const before = photo('before', '2025-10-01T10:00:00+08:00', 31.21, 121.45);
   const after = photo('after', '2025-10-01T10:10:00+08:00', 31.22, 121.46);
   const unknown = photo('unknown', '2025-10-01T10:03:00+08:00');
@@ -37,4 +37,14 @@ test('近时段位置只在同相册有效、冲突时跳过、推测点不进�
   assert.equal(unknown.lat, undefined);
   assert.equal(contextWeatherTarget(estimate), undefined);
   assert.equal(estimatePhotoLocations([before, { ...after, lat: 33 }, unknown]).size, 0);
+});
+
+test('缺少拍摄时间的无定位照片能参考短时间内位置一致的相机照片', () => {
+  const a = photo('a', '2025-10-01T10:00:00+08:00', 31.23, 121.47);
+  const b = photo('b', '2025-10-01T10:06:00+08:00', 31.231, 121.471);
+  const screenshot = { ...photo('screen', '2025-10-01T10:04:00+08:00', undefined, undefined, 'screenshots'),
+    capturedAtMs: undefined, indexedAtMs: Date.parse('2025-10-01T10:04:00+08:00'), timeSource: 'file' as const };
+  assert.equal(estimatePhotoLocations([a, b, screenshot]).get(screenshot.id)?.positionEstimated, true);
+  assert.equal(estimatePhotoLocations([a, { ...b, lng: 123 }, screenshot]).size, 0);
+  assert.equal(estimatePhotoLocations([a, b, { ...screenshot, gpsStatus: 'denied' }]).size, 0);
 });

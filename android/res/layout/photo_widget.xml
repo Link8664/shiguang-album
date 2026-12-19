@@ -75,7 +75,7 @@
         android:layout_gravity="bottom"
         android:layout_marginStart="11dp"
         android:layout_marginEnd="10dp"
-        android:layout_marginBottom="7dp"
+        android:layout_marginBottom="20dp"
         android:gravity="center_vertical"
         android:orientation="horizontal">
 
@@ -118,4 +118,17 @@
             android:textSize="11sp"
             android:visibility="gone" />
     </LinearLayout>
+    <ProgressBar
+        android:id="@+id/widget_timeline"
+        style="?android:attr/progressBarStyleHorizontal"
+        android:layout_width="match_parent"
+        android:layout_height="4dp"
+        android:layout_gravity="bottom"
+        android:layout_marginStart="12dp"
+        android:layout_marginEnd="12dp"
+        android:layout_marginBottom="14dp"
+        android:maxHeight="4dp"
+        android:minHeight="4dp"
+        android:progressTint="@color/widget_text_primary"
+        android:visibility="gone" />
 </FrameLayout>

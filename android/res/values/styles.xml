@@ -7,12 +7,4 @@
         <item name="android:forceDarkAllowed">false</item>
         <item name="android:colorAccent">#315D47</item>
     </style>
-    <style name="WidgetMapTheme" parent="AlbumTheme">
-        <item name="android:windowIsFloating">true</item>
-        <item name="android:windowBackground">@android:color/transparent</item>
-        <item name="android:backgroundDimEnabled">true</item>
-        <item name="android:windowCloseOnTouchOutside">true</item>
-        <item name="android:windowMinWidthMajor">0dp</item>
-        <item name="android:windowMinWidthMinor">0dp</item>
-    </style>
 </resources>

@@ -36,21 +36,26 @@ import java.io.BufferedReader;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
+import java.util.function.Function;
 
 /** Offline home-screen summary. It uses only identity-validated cached locations. */
 public final class PhotoWidgetProvider extends AppWidgetProvider {
@@ -72,6 +77,7 @@ public final class PhotoWidgetProvider extends AppWidgetProvider {
     public static final String VIEWPORT_WORLD = "world";
     static final String ACTION_OPEN_WIDGET_MAP = "cn.shiguang.album.action.OPEN_WIDGET_MAP";
     static final String ACTION_PLAY_WIDGET_MAP = "cn.shiguang.album.action.PLAY_WIDGET_MAP";
+    static final String ACTION_STOP_WIDGET_MAP = "cn.shiguang.album.action.STOP_WIDGET_MAP";
 
     private static final String ACTION_REFRESH = "cn.shiguang.album.action.REFRESH_WIDGET";
     private static final String PREFS = "photo_widget_settings";
@@ -86,12 +92,22 @@ public final class PhotoWidgetProvider extends AppWidgetProvider {
     private static final AtomicLong LAST_REFRESH = new AtomicLong();
     private static final Object PUBLICATION_LOCK = new Object();
     private static long publicationGeneration;
+    private static int playingWidget = AppWidgetManager.INVALID_APPWIDGET_ID;
+    private static long playbackGeneration;
+    private static int playbackPhotoAccess;
     private static final Object QUEUE_LOCK = new Object();
     private static final Set<Integer> QUEUED_IDS = new HashSet<Integer>();
     private static final List<PendingResult> QUEUED_RESULTS = new ArrayList<PendingResult>();
     private static boolean workerQueued;
     private static volatile List<GeoRing> countryRings;
     private static volatile List<GeoRing> waterRings;
+    private static final AtomicBoolean WARMING = new AtomicBoolean();
+    private static final AtomicLong CAPTURE_REQUEST = new AtomicLong();
+    private static final ExecutorService BASEMAP_WORKER = Executors.newSingleThreadExecutor(task -> {
+        Thread thread = new Thread(task, "widget-basemap");
+        thread.setDaemon(true);
+        return thread;
+    });
     private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor(
             new ThreadFactory() {
                 @Override public Thread newThread(Runnable runnable) {
@@ -117,13 +133,24 @@ public final class PhotoWidgetProvider extends AppWidgetProvider {
                     .remove(albumKey(id)).remove(albumNameKey(id))
                     .remove(placeIdKey(id)).remove(placeNameKey(id)).remove(placeBoundsKey(id))
                     .remove(viewportKey(id)).remove(zoomKey(id));
+            WidgetMapImage.delete(context, id);
+            stopPlayback(id);
         }
         editor.apply();
     }
 
     @Override public void onReceive(final Context context, Intent intent) {
         String action = intent.getAction();
+        if (ACTION_STOP_WIDGET_MAP.equals(action)) {
+            int id = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID);
+            if (ownsWidget(context, id)) {
+                if (stopPlayback(id)) context.stopService(new Intent(context, PhotoWidgetPlaybackService.class));
+                refreshOne(context, id);
+            }
+            return;
+        }
         if (ACTION_REFRESH.equals(action)
+                || Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)
                 || AppWidgetManager.ACTION_APPWIDGET_UPDATE.equals(action)
                 || AppWidgetManager.ACTION_APPWIDGET_OPTIONS_CHANGED.equals(action)) {
             int[] ids = intent.getIntArrayExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS);
@@ -163,6 +190,8 @@ public final class PhotoWidgetProvider extends AppWidgetProvider {
     static void invalidateSnapshots(Context context) {
         synchronized (PUBLICATION_LOCK) {
             publicationGeneration++;
+            playingWidget = AppWidgetManager.INVALID_APPWIDGET_ID;
+            playbackGeneration++;
             publishPermissionPlaceholders(context, widgetIds(context));
         }
     }
@@ -192,6 +221,7 @@ public final class PhotoWidgetProvider extends AppWidgetProvider {
     }
 
     static void saveConfig(Context context, int id, WidgetConfig config) {
+        stopPlayback(id);
         SharedPreferences.Editor editor = preferences(context).edit()
                 .putString(periodKey(id), sanitizePeriod(config.period))
                 .putString(modeKey(id), sanitizeMode(config.mode))
@@ -461,6 +491,7 @@ public final class PhotoWidgetProvider extends AppWidgetProvider {
         try {
             for (int id : ids) {
                 if (!active.getAsBoolean()) return;
+                synchronized (PUBLICATION_LOCK) { if (id == playingWidget) continue; }
                 try {
                     RemoteViews views = buildViews(context, manager, id, library, snapshots);
                     synchronized (PUBLICATION_LOCK) {
@@ -469,7 +500,7 @@ public final class PhotoWidgetProvider extends AppWidgetProvider {
                             publishPermissionPlaceholders(context, ids);
                             return;
                         }
-                        manager.updateAppWidget(id, views);
+                        if (id != playingWidget) manager.updateAppWidget(id, views);
                     }
                 } catch (RuntimeException ignored) {
                     // One removed or launcher-rejected widget must not block the rest.
@@ -499,9 +530,7 @@ public final class PhotoWidgetProvider extends AppWidgetProvider {
                 views.setTextViewText(subtitleId, "已选地点不可用 · 请重新设置");
                 return views;
             }
-            WidgetConfig effectiveConfig = new WidgetConfig(config.period, config.albumId,
-                    config.albumName, selectedPlace.id, selectedPlace.shortName,
-                    selectedPlace.bounds, config.viewportMode, config.zoomScale, config.mode);
+            WidgetConfig effectiveConfig = configuredPlace(config, selectedPlace);
             views.setTextViewText(resource(context, "id", "widget_title"), widgetTitle(effectiveConfig,
                     hasFullPhotoLocationPermissions(context)));
             String boundsKey = selectedPlace.bounds == null ? "" : encodeBounds(selectedPlace.bounds);
@@ -525,8 +554,9 @@ public final class PhotoWidgetProvider extends AppWidgetProvider {
                 views.setTextViewText(subtitleId,
                         snapshot.photoCount == 0 ? "当前筛选范围还没有照片" : "暂无已缓存的位置 · 打开拾光生成");
             } else {
-                views.setImageViewBitmap(mapId,
-                        renderMap(context, size, snapshot, effectiveConfig));
+                try (MapLayer layer = prepareMap(context, id, size, snapshot, effectiveConfig)) {
+                    views.setImageViewBitmap(mapId, layer.frame(1d, false));
+                }
                 views.setTextViewText(subtitleId, snapshot.locatedCount == snapshot.photoCount
                         ? String.format(Locale.CHINA, "%,d 张照片", snapshot.photoCount)
                         : String.format(Locale.CHINA, "%,d / %,d 张有位置", snapshot.locatedCount, snapshot.photoCount));
@@ -560,12 +590,12 @@ public final class PhotoWidgetProvider extends AppWidgetProvider {
         int detail = resource(context, "id", "widget_detail");
         views.setTextViewText(detail, periodLabel(config.period) + " · " + modeLabel(config.mode));
         views.setViewVisibility(detail, size.compact ? View.GONE : View.VISIBLE);
-        PendingIntent open = openMapIntent(context, id, false);
+        PendingIntent open = openMapIntent(context, id);
         views.setOnClickPendingIntent(resource(context, "id", "widget_map"), open);
         views.setOnClickPendingIntent(resource(context, "id", "widget_heading"), open);
         views.setOnClickPendingIntent(resource(context, "id", "widget_subtitle"), open);
         int play = resource(context, "id", "widget_play");
-        views.setOnClickPendingIntent(play, openMapIntent(context, id, true));
+        views.setOnClickPendingIntent(play, playbackIntent(context, id, false));
         views.setViewVisibility(play, View.GONE);
         views.setOnClickPendingIntent(resource(context, "id", "widget_settings"),
                 settingsIntent(context, id));
@@ -603,7 +633,7 @@ public final class PhotoWidgetProvider extends AppWidgetProvider {
         }
     }
 
-    private static boolean hasRequiredPermissions(Context context) {
+    static boolean hasRequiredPermissions(Context context) {
         return widgetPhotoAccess(context) != 0;
     }
 
@@ -732,7 +762,208 @@ public final class PhotoWidgetProvider extends AppWidgetProvider {
         return bitmap;
     }
 
-    private static Bitmap renderMap(Context context, WidgetSize size,
+    private static WidgetConfig configuredPlace(WidgetConfig config, PlaceOption place) {
+        return new WidgetConfig(config.period, config.albumId, config.albumName, place.id, place.shortName,
+                place.bounds, config.viewportMode, config.zoomScale, config.mode);
+    }
+
+    interface BasemapCapture {
+        void capture(int widget, WidgetProjection view, BooleanSupplier active) throws Exception;
+    }
+
+    static boolean warmBasemaps(Context source, BasemapCapture capture, BooleanSupplier active) {
+        Context context = source.getApplicationContext();
+        int[] ids = widgetIds(context);
+        if (ids.length == 0 || !hasRequiredPermissions(context)) return true;
+        if (!WARMING.compareAndSet(false, true)) return false;
+        BASEMAP_WORKER.execute(() -> {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+            PhotoLocationCache cache = new PhotoLocationCache(context);
+            DeviceLibrary library = new DeviceLibrary(context, cache);
+            int access = widgetPhotoAccess(context);
+            try {
+                for (int id : ids) {
+                    if (!active.getAsBoolean() || widgetPhotoAccess(context) != access) break;
+                    try {
+                        WidgetConfig saved = loadConfig(context, id);
+                        PlaceOption place = selectedPlaceOption(context, saved);
+                        if (place == null || VIEWPORT_WORLD.equals(saved.viewportMode)) continue;
+                        WidgetConfig config = configuredPlace(saved, place);
+                        WidgetSize size = widgetSize(context, AppWidgetManager.getInstance(context).getAppWidgetOptions(id));
+                        DeviceLibrary.WidgetSnapshot snapshot = readSnapshot(library, config);
+                        if (snapshot.routePoints.isEmpty() && snapshot.heatPoints.isEmpty()) continue;
+                        WidgetProjection view = new WidgetProjection(projector(size, snapshot, config), size, snapshot, isNightMode(context));
+                        if (WidgetMapImage.fresh(context, id, view.key)) continue;
+                        capture.capture(id, view, () -> active.getAsBoolean() && ownsWidget(context, id)
+                                && access != 0 && widgetPhotoAccess(context) == access);
+                        refreshOne(context, id);
+                    } catch (Exception ignored) {
+                        // A failed online capture leaves the widget's offline base available.
+                    }
+                }
+            } finally {
+                library.retire();
+                cache.shutdown();
+                WARMING.set(false);
+            }
+        });
+        return true;
+    }
+
+    private static DeviceLibrary.WidgetSnapshot readSnapshot(DeviceLibrary library, WidgetConfig config) throws Exception {
+        long[] period = range(config.period);
+        return library.widgetSnapshot(config.albumId, period[0], period[1], config.placeBounds, 480);
+    }
+
+    static long beginPlayback(Context context, int id) {
+        synchronized (PUBLICATION_LOCK) {
+            playingWidget = id;
+            playbackPhotoAccess = widgetPhotoAccess(context);
+            return ++playbackGeneration;
+        }
+    }
+
+    static boolean playbackActive(Context context, int id, long token) {
+        synchronized (PUBLICATION_LOCK) {
+            return token == playbackGeneration && id == playingWidget && playbackPhotoAccess != 0
+                    && playbackPhotoAccess == widgetPhotoAccess(context) && ownsWidget(context, id);
+        }
+    }
+
+    static boolean stopPlayback(int id) {
+        synchronized (PUBLICATION_LOCK) {
+            if (playingWidget == id) {
+                playingWidget = AppWidgetManager.INVALID_APPWIDGET_ID;
+                playbackGeneration++;
+                return true;
+            }
+            return false;
+        }
+    }
+
+    static Playback loadPlayback(Context context, int id) throws Exception {
+        WidgetConfig saved = loadConfig(context, id);
+        PlaceOption place = selectedPlaceOption(context, saved);
+        if (place == null) return null;
+        WidgetConfig config = configuredPlace(saved, place);
+        PhotoLocationCache cache = new PhotoLocationCache(context);
+        DeviceLibrary library = new DeviceLibrary(context, cache);
+        try {
+            DeviceLibrary.WidgetSnapshot snapshot = readSnapshot(library, config);
+            if (snapshot.routePoints.isEmpty()) return null;
+            WidgetSize size = widgetSize(context, AppWidgetManager.getInstance(context).getAppWidgetOptions(id));
+            return new Playback(prepareMap(context, id, size, snapshot, config), config);
+        } finally {
+            library.retire();
+            cache.shutdown();
+        }
+    }
+
+    static final class Playback implements AutoCloseable {
+        private final MapLayer layer;
+        private final WidgetConfig config;
+        private final SimpleDateFormat date = new SimpleDateFormat("yyyy.MM.dd", Locale.CHINA);
+
+        Playback(MapLayer layer, WidgetConfig config) { this.layer = layer; this.config = config; }
+
+        int frameCount() { return Math.min(32, Math.max(8, layer.route.size() * 3)); }
+
+        boolean publish(Context context, int id, long token, int index) {
+            double progress = index / (double) (frameCount() - 1);
+            Bitmap frame = layer.frame(progress, true);
+            try {
+                RemoteViews views = index == 0 ? widgetViews(context, id, config, layer.size)
+                        : new RemoteViews(context.getPackageName(), resource(context, "layout", "photo_widget"));
+                views.setImageViewBitmap(resource(context, "id", "widget_map"), frame);
+                int play = resource(context, "id", "widget_play");
+                views.setViewVisibility(play, View.VISIBLE);
+                views.setTextViewText(play, context.getString(resource(context, "string", "widget_stop")));
+                views.setTextViewCompoundDrawablesRelative(play, resource(context, "drawable", "ic_widget_stop"), 0, 0, 0);
+                views.setContentDescription(play, "停止桌面足迹回放");
+                views.setOnClickPendingIntent(play, playbackIntent(context, id, true));
+                views.setTextViewText(resource(context, "id", "widget_title"), widgetTitle(config, hasFullPhotoLocationPermissions(context)));
+                int routeIndex = (int) Math.floor(progress * (layer.route.size() - 1));
+                views.setTextViewText(resource(context, "id", "widget_subtitle"),
+                        date.format(new Date(layer.route.get(routeIndex).takenAt)));
+                int timeline = resource(context, "id", "widget_timeline");
+                views.setViewVisibility(timeline, View.VISIBLE);
+                views.setProgressBar(timeline, frameCount() - 1, index, false);
+                synchronized (PUBLICATION_LOCK) {
+                    if (!playbackActive(context, id, token)) return false;
+                    AppWidgetManager manager = AppWidgetManager.getInstance(context);
+                    if (index == 0) manager.updateAppWidget(id, views);
+                    else manager.partiallyUpdateAppWidget(id, views);
+                }
+                return true;
+            } finally { frame.recycle(); }
+        }
+
+        @Override public void close() { layer.close(); }
+    }
+
+    private static long widgetCoordinateKey(DeviceLibrary.WidgetPoint point) {
+        return (Math.round(point.latitude * 1_000_000d) << 32) | (Math.round(point.longitude * 1_000_000d) & 0xffffffffL);
+    }
+
+    static final class WidgetProjection {
+        final TreeMap<Long, DeviceLibrary.WidgetPoint> coordinates = new TreeMap<>();
+        final JSONObject request;
+        final String key;
+
+        WidgetProjection(Projector projector, WidgetSize size, DeviceLibrary.WidgetSnapshot snapshot, boolean dark) throws Exception {
+            for (DeviceLibrary.WidgetPoint point : snapshot.routePoints) coordinates.put(widgetCoordinateKey(point), point);
+            for (DeviceLibrary.WidgetPoint point : snapshot.heatPoints) coordinates.put(widgetCoordinateKey(point), point);
+            JSONArray points = new JSONArray();
+            for (DeviceLibrary.WidgetPoint point : coordinates.values()) {
+                points.put(new JSONArray().put(point.latitude).put(wrapLongitude(point.longitude)));
+            }
+            double lat = projector.centerLatitude + (projector.centerY - size.height / 2d) / projector.scale;
+            request = new JSONObject().put("width", size.width).put("height", size.height)
+                    .put("lat", Math.max(-85d, Math.min(85d, lat))).put("lng", wrapLongitude(projector.centerLongitude))
+                    .put("pixelsPerDegree", projector.scale * projector.longitudeScale).put("points", points);
+            key = WidgetMapImage.key(request.toString() + "|" + dark + "|" + Locale.getDefault().toLanguageTag());
+            long serial = CAPTURE_REQUEST.incrementAndGet();
+            request.put("id", serial).put("generation", serial);
+        }
+
+        Map<Long, float[]> projected(WidgetMapImage image, WidgetSize size) throws Exception {
+            Map<Long, float[]> result = new HashMap<>();
+            double dx = size.width / (double) image.bitmap.getWidth(), dy = size.height / (double) image.bitmap.getHeight();
+            int index = 0;
+            for (long point : coordinates.keySet()) {
+                JSONArray xy = image.points.getJSONArray(index++);
+                result.put(point, new float[]{(float) (xy.getDouble(0) * dx), (float) (xy.getDouble(1) * dy)});
+            }
+            return result;
+        }
+
+        private static double wrapLongitude(double longitude) {
+            return longitude - 360d * Math.floor((longitude + 180d) / 360d);
+        }
+    }
+
+    private static void drawMapApproval(Canvas canvas, Paint paint, WidgetSize size, boolean dark, String approval) {
+        if (approval.isEmpty()) return;
+        paint.setStyle(Paint.Style.FILL);
+        paint.setTextAlign(Paint.Align.RIGHT);
+        paint.setTextSize(7 * size.density);
+        paint.setColor(dark ? 0xffe8f0f3 : 0xff223c44);
+        paint.setShadowLayer(1.5f * size.density, 0, 0, dark ? 0xff152832 : 0xfff5fbf8);
+        canvas.drawText(approval, size.width - 7 * size.density, size.height - 4 * size.density, paint);
+        paint.clearShadowLayer();
+    }
+
+    private static Projector projector(WidgetSize size, DeviceLibrary.WidgetSnapshot snapshot, WidgetConfig config) {
+        List<DeviceLibrary.WidgetPoint> points = snapshot.routePoints;
+        if (MODE_HEAT.equals(config.mode)) points = snapshot.heatPoints;
+        else if (MODE_BOTH.equals(config.mode)) {
+            points = new ArrayList<>(snapshot.routePoints);
+            points.addAll(snapshot.heatPoints);
+        }
+        return new Projector(points, fixedViewportBounds(config), config.zoomScale, size);
+    }
+
+    private static MapLayer prepareMap(Context context, int id, WidgetSize size,
             DeviceLibrary.WidgetSnapshot snapshot, WidgetConfig config) throws Exception {
         boolean dark = isNightMode(context);
         int width = size.width, height = size.height;
@@ -740,25 +971,26 @@ public final class PhotoWidgetProvider extends AppWidgetProvider {
         Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(bitmap);
         Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        List<DeviceLibrary.WidgetPoint> framePoints;
-        if (MODE_ROUTE.equals(config.mode)) {
-            framePoints = snapshot.routePoints;
-        } else if (MODE_BOTH.equals(config.mode)) {
-            framePoints = new ArrayList<DeviceLibrary.WidgetPoint>(
-                    snapshot.routePoints.size() + snapshot.heatPoints.size());
-            framePoints.addAll(snapshot.routePoints);
-            framePoints.addAll(snapshot.heatPoints);
+        Projector projector = projector(size, snapshot, config);
+        Function<DeviceLibrary.WidgetPoint, float[]> project = point -> projector.point(point.latitude, point.longitude);
+        WidgetProjection nativeView = WidgetMapImage.enabled(context) ? new WidgetProjection(projector, size, snapshot, dark) : null;
+        WidgetMapImage image = nativeView == null ? null : WidgetMapImage.load(context, id, nativeView.key);
+        boolean hasNativeMap = image != null && image.points.length() == nativeView.coordinates.size();
+        if (hasNativeMap) {
+            paint.setFilterBitmap(true);
+            canvas.drawBitmap(image.bitmap, null, new Rect(0, 0, width, height), paint);
+            Map<Long, float[]> projected = nativeView.projected(image, size);
+            project = point -> projected.get(widgetCoordinateKey(point));
+            drawMapApproval(canvas, paint, size, dark, image.approval);
         } else {
-            framePoints = snapshot.heatPoints;
+            canvas.drawColor(dark ? 0xff1c394b : 0xffc9e1e8);
+            drawGeography(canvas, projector, loadGeoRings(context, false), dark ? 0xff293e44 : 0xffe9eee1,
+                    dark ? 0xff4a6269 : 0xffb8cdc7, .65f * density);
+            drawGeography(canvas, projector, loadGeoRings(context, true), dark ? 0xff1c394b : 0xffc5e0e7,
+                    dark ? 0xff456f86 : 0xff91c1d3, 1.25f * density);
+            drawGrid(canvas, paint, projector, size, dark);
         }
-        double[] fixedBounds = fixedViewportBounds(config);
-        Projector projector = new Projector(framePoints, fixedBounds, config.zoomScale, size);
-        canvas.drawColor(dark ? 0xff1c394b : 0xffc9e1e8);
-        drawGeography(canvas, projector, loadGeoRings(context, false), dark ? 0xff293e44 : 0xffe9eee1,
-                dark ? 0xff4a6269 : 0xffb8cdc7, .65f * density);
-        drawGeography(canvas, projector, loadGeoRings(context, true), dark ? 0xff1c394b : 0xffc5e0e7,
-                dark ? 0xff456f86 : 0xff91c1d3, 1.25f * density);
-        drawGrid(canvas, paint, projector, size, dark);
+        if (image != null) image.bitmap.recycle();
         boolean drawHeat = MODE_HEAT.equals(config.mode) || MODE_BOTH.equals(config.mode);
         boolean drawRoute = MODE_ROUTE.equals(config.mode) || MODE_BOTH.equals(config.mode);
         if (drawHeat && !snapshot.heatPoints.isEmpty()) {
@@ -767,7 +999,7 @@ public final class PhotoWidgetProvider extends AppWidgetProvider {
             Map<Long, Integer> cells = new HashMap<Long, Integer>();
             int cellSize = Math.max(1, Math.round(5 * density));
             for (DeviceLibrary.WidgetPoint point : snapshot.heatPoints) {
-                float[] projected = projector.point(point.latitude, point.longitude);
+                float[] projected = project.apply(point);
                 int x = Math.round(projected[0]);
                 int y = Math.round(projected[1]);
                 if (x < 0 || x >= width || y < 0 || y >= height) continue;
@@ -789,24 +1021,54 @@ public final class PhotoWidgetProvider extends AppWidgetProvider {
             paint.setAlpha(255);
             heat.recycle();
         }
-        if (drawRoute && !snapshot.routePoints.isEmpty()) {
-            drawWidgetRoute(canvas, paint, projector, snapshot.routePoints, size.density, dark);
-        }
-        drawChromeShade(canvas, size, dark);
-        if (!size.compact) drawScale(canvas, paint, projector, size, dark);
-        return bitmap;
+        drawChromeShade(canvas, size, dark, hasNativeMap);
+        if (!size.compact && !hasNativeMap) drawScale(canvas, paint, projector, size, dark);
+        return new MapLayer(bitmap, size, snapshot.routePoints, project, drawRoute, dark,
+                hasNativeMap ? Double.POSITIVE_INFINITY : 180d * projector.longitudeScale * projector.scale);
     }
 
-    private static void drawWidgetRoute(Canvas canvas, Paint paint, Projector projector,
-            List<DeviceLibrary.WidgetPoint> points, float density, boolean dark) {
+    private static final class MapLayer implements AutoCloseable {
+        final Bitmap base;
+        final WidgetSize size;
+        final List<DeviceLibrary.WidgetPoint> route;
+        final Function<DeviceLibrary.WidgetPoint, float[]> project;
+        final boolean showsRoute, dark;
+        final double seam;
+
+        MapLayer(Bitmap base, WidgetSize size, List<DeviceLibrary.WidgetPoint> route,
+                Function<DeviceLibrary.WidgetPoint, float[]> project, boolean showsRoute, boolean dark, double seam) {
+            this.base = base; this.size = size; this.route = route; this.project = project;
+            this.showsRoute = showsRoute; this.dark = dark; this.seam = seam;
+        }
+
+        Bitmap frame(double progress, boolean playing) {
+            Bitmap output = base.copy(Bitmap.Config.ARGB_8888, true);
+            if ((showsRoute || playing) && !route.isEmpty()) {
+                drawWidgetRoute(new Canvas(output), new Paint(Paint.ANTI_ALIAS_FLAG), project,
+                        route, size.density, dark, progress, seam);
+            }
+            return output;
+        }
+
+        @Override public void close() { base.recycle(); }
+    }
+
+    private static void drawWidgetRoute(Canvas canvas, Paint paint, Function<DeviceLibrary.WidgetPoint, float[]> project,
+            List<DeviceLibrary.WidgetPoint> points, float density, boolean dark, double progress, double seam) {
         Path tracks = new Path(), transfers = new Path();
         DeviceLibrary.WidgetPoint first = points.get(0), previous = first;
-        float[] start = projector.point(first.latitude, first.longitude), from = start;
-        for (int index = 1; index < points.size(); index++) {
+        float[] start = project.apply(first), from = start;
+        double step = progress * (points.size() - 1);
+        for (int index = 1; index <= Math.ceil(step); index++) {
             DeviceLibrary.WidgetPoint point = points.get(index);
-            float[] to = projector.point(point.latitude, point.longitude);
+            float[] to = project.apply(point);
             double distance = haversineKm(previous, point);
-            if (Math.abs(from[0] - to[0]) < 180d * projector.longitudeScale * projector.scale && distance > 0d) {
+            boolean contiguous = Math.abs(from[0] - to[0]) < seam;
+            float fraction = (float) Math.min(1d, step - index + 1);
+            if (fraction < 1f && contiguous) {
+                to = new float[]{from[0] + (to[0] - from[0]) * fraction, from[1] + (to[1] - from[1]) * fraction};
+            }
+            if (contiguous && distance > 0d) {
                 boolean jump = distance > 50d
                         || distance > 15d && point.takenAt - previous.takenAt > 12L * 60L * 60L * 1000L;
                 Path target = jump ? transfers : tracks;
@@ -891,12 +1153,13 @@ public final class PhotoWidgetProvider extends AppWidgetProvider {
         canvas.drawText(label, right, y - 5 * density, paint);
     }
 
-    private static void drawChromeShade(Canvas canvas, WidgetSize size, boolean dark) {
+    private static void drawChromeShade(Canvas canvas, WidgetSize size, boolean dark, boolean online) {
         int edge = dark ? 0xcf152832 : 0xcfeef3eb, clear = edge & 0x00ffffff;
         Paint fade = new Paint();
         float top = (size.compact ? 32 : 43) * size.density, bottom = size.height - 41 * size.density;
         fade.setShader(new LinearGradient(0, 0, 0, top, edge, clear, Shader.TileMode.CLAMP));
         canvas.drawRect(0, 0, size.width, top, fade);
+        if (online) return;
         fade.setShader(new LinearGradient(0, bottom, 0, size.height, clear, edge, Shader.TileMode.CLAMP));
         canvas.drawRect(0, bottom, size.width, size.height, fade);
     }
@@ -1134,14 +1397,24 @@ public final class PhotoWidgetProvider extends AppWidgetProvider {
         }
     }
 
-    private static PendingIntent openMapIntent(Context context, int id, boolean play) {
-        Intent intent = new Intent(context, PhotoWidgetMapActivity.class)
-                .setAction(play ? ACTION_PLAY_WIDGET_MAP : ACTION_OPEN_WIDGET_MAP)
+    private static PendingIntent openMapIntent(Context context, int id) {
+        Intent intent = new Intent(context, MainActivity.class)
+                .setAction(ACTION_OPEN_WIDGET_MAP)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id);
-        intent.setData(Uri.parse("shiguang://widget/" + (play ? "play/" : "map/") + id));
-        return PendingIntent.getActivity(context, id * 10 + (play ? 4 : 1), intent,
+        intent.setData(Uri.parse("shiguang://widget/map/" + id));
+        return PendingIntent.getActivity(context, id * 10 + 1, intent,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    static PendingIntent playbackIntent(Context context, int id, boolean stop) {
+        Intent intent = new Intent(context, stop ? PhotoWidgetProvider.class : PhotoWidgetPlaybackService.class)
+                .setAction(stop ? ACTION_STOP_WIDGET_MAP : ACTION_PLAY_WIDGET_MAP)
+                .setData(Uri.parse("shiguang://widget/" + (stop ? "stop/" : "play/") + id))
+                .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
+        return stop ? PendingIntent.getBroadcast(context, id * 10 + 5, intent, flags)
+                : PendingIntent.getForegroundService(context, id * 10 + 4, intent, flags);
     }
 
     private static PendingIntent settingsIntent(Context context, int id) {

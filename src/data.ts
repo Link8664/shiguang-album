@@ -10,6 +10,8 @@ export type Photo = {
   takenAt: string;
   /** Original MediaStore capture instant, before the Android gallery's wall-time formatting. */
   capturedAtMs?: number;
+  /** MediaStore index time, including its fallback for images without a capture timestamp. */
+  indexedAtMs?: number;
   lat?: number;
   lng?: number;
   source: 'demo' | 'local';

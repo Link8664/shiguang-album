@@ -68,6 +68,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 
@@ -92,6 +93,7 @@ final class NativeMap {
     private final CoordinateConverter converter;
     private final PlaceLookup places;
     private final PosterMapCapture posterCapture;
+    private final PosterMapCapture widgetCapture;
     private Map<Long, HeatLocation> hotspots = new LinkedHashMap<>();
     private TextureMapView view;
     private AMap map;
@@ -121,6 +123,7 @@ final class NativeMap {
     private int readyTrailHeight;
     private boolean loggedHeat;
     private final Runnable renderLayer = this::renderPhotoLayer;
+    private final Runnable refreshWidgets = this::captureWidgetBasemaps;
     private final AtomicInteger download304 = new AtomicInteger();
     private Position current;
     private String scope;
@@ -129,8 +132,8 @@ final class NativeMap {
     private boolean fingerDown;
     private boolean cameraSettled;
     private boolean firstPosition = true;
-    private boolean resumed;
-    private boolean loaded;
+    private volatile boolean resumed;
+    private volatile boolean loaded;
     private boolean darkMode;
     private AlertDialog consentDialog;
     private Runnable consentAction;
@@ -323,6 +326,7 @@ final class NativeMap {
         this.converter = new CoordinateConverter(activity).from(CoordinateConverter.CoordType.GPS);
         this.places = new PlaceLookup(activity.getApplicationContext());
         this.posterCapture = new PosterMapCapture(activity, host, this);
+        this.widgetCapture = new PosterMapCapture(activity, host, this);
     }
 
     private String key() {
@@ -337,6 +341,7 @@ final class NativeMap {
         this.darkMode = darkMode;
         readyTrailCamera = null;
         posterCapture.setDarkMode(darkMode);
+        widgetCapture.setDarkMode(darkMode);
         if (keyDialog != null && keyDialog.isShowing()) {
             String draft = keyInput.getText().toString();
             keyDialog.dismiss();
@@ -449,6 +454,7 @@ final class NativeMap {
     void setResumed(boolean resumed) {
         this.resumed = resumed;
         posterCapture.setResumed(resumed);
+        widgetCapture.setResumed(resumed);
         if (!resumed) {
             cancelTrailMapWait();
             finishTrailAnimation();
@@ -456,7 +462,13 @@ final class NativeMap {
         }
         if (layer != null) layer.setTrailAnimationsEnabled(resumed);
         if (view == null) return;
-        if (resumed) view.onResume(); else view.onPause();
+        if (resumed) {
+            view.onResume();
+            refreshWidgetBasemaps();
+        } else {
+            handler.removeCallbacks(refreshWidgets);
+            view.onPause();
+        }
     }
 
     private boolean arrive(long instance) {
@@ -610,6 +622,7 @@ final class NativeMap {
             scheduleRender();
             callbacks.recordMapFailure("高德原生底图完成 · " + (SystemClock.elapsedRealtime() - startedAt) + " ms");
             callbacks.nativeEvent("album-map-ready", "true");
+            refreshWidgetBasemaps();
         }));
         map.setOnMapTouchListener(event -> {
             if (generation != mapGeneration || map != activeMap) return;
@@ -665,6 +678,24 @@ final class NativeMap {
     CompletableFuture<PosterMapCapture.Result> capturePosterMap(PosterMapCapture.Request request,
             BooleanSupplier sessionGuard) {
         return posterCapture.capture(request, sessionGuard);
+    }
+
+    void refreshWidgetBasemaps() {
+        handler.removeCallbacks(refreshWidgets);
+        handler.postDelayed(refreshWidgets, 900L);
+    }
+
+    private void captureWidgetBasemaps() {
+        if (!loaded || !posterCaptureAvailable() || view == null || !view.isShown() || trailId != 0L) return;
+        boolean accepted = PhotoWidgetProvider.warmBasemaps(activity, (id, plan, active) -> {
+            PosterMapCapture.Request request = PosterMapCapture.Request.parse(plan.request);
+            try {
+                PosterMapCapture.Result result = widgetCapture.capture(request, active).get(46L, TimeUnit.SECONDS);
+                byte[] image = widgetCapture.takeImage(request.generation, request.id);
+                if (active.getAsBoolean()) WidgetMapImage.save(activity, id, plan.key, result, image);
+            } finally { handler.post(widgetCapture::close); }
+        }, () -> loaded && posterCaptureAvailable());
+        if (!accepted) handler.postDelayed(refreshWidgets, 2_000L);
     }
 
     PosterMapCapture.Result posterMapStatus(long generation, long id) throws PosterMapCapture.Failure {
@@ -2381,6 +2412,8 @@ final class NativeMap {
     }
 
     void hide() {
+        handler.removeCallbacks(refreshWidgets);
+        widgetCapture.close();
         requested = false;
         handler.removeCallbacks(slowLoadNotice);
         cancelTrailMapWait();
@@ -2411,6 +2444,8 @@ final class NativeMap {
 
     void close() {
         requested = false;
+        handler.removeCallbacks(refreshWidgets);
+        widgetCapture.close();
         posterCapture.close();
         mapGeneration++;
         pendingTarget = 0;

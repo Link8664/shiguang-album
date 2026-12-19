@@ -32,8 +32,8 @@ export function photoTrail(photos: readonly Photo[]): TrailStop[] {
   const ordered: TrailStop[] = [];
   for (const photo of photos) {
     const { lat, lng } = photo;
-    const time = typeof photo.capturedAtMs === 'number' && Number.isFinite(photo.capturedAtMs)
-      ? photo.capturedAtMs : Date.parse(photo.takenAt);
+    const indexed = Number.isFinite(photo.capturedAtMs) ? photo.capturedAtMs : photo.indexedAtMs;
+    const time = indexed !== undefined && Number.isFinite(indexed) ? indexed : Date.parse(photo.takenAt);
     if (lat === undefined || lng === undefined || !Number.isFinite(lat) || !Number.isFinite(lng) ||
         Math.abs(lat) > 90 || Math.abs(lng) > 180 || !Number.isFinite(time)) continue;
     ordered.push({ photo, lat, lng, time, startsSegment: false });

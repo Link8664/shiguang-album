@@ -49,7 +49,7 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
     static final int JOB_ID = 0x53475731;
 
     private static final String DATABASE = "photo-weather.db";
-    private static final int VERSION = 1;
+    private static final int VERSION = 2;
     private static final String PREFS = "photo-weather";
     private static final String PREF_ENABLED = "enabled";
     private static final String ARCHIVE = "https://archive-api.open-meteo.com/v1/archive";
@@ -123,12 +123,16 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
                 + "captured_at INTEGER NOT NULL, change_token TEXT NOT NULL, urgent INTEGER NOT NULL, "
                 + "created_at INTEGER NOT NULL)");
         database.execSQL("CREATE INDEX queue_ready ON queue(urgent DESC, created_at)");
+        createBackfillTable(database);
     }
 
     @Override public void onUpgrade(SQLiteDatabase database, int oldVersion, int newVersion) {
-        database.execSQL("DROP TABLE IF EXISTS queue");
-        database.execSQL("DROP TABLE IF EXISTS weather");
-        onCreate(database);
+        if (oldVersion < 2) createBackfillTable(database);
+    }
+
+    private static void createBackfillTable(SQLiteDatabase database) {
+        database.execSQL("CREATE TABLE weather_backfill (cache_key TEXT PRIMARY KEY,"
+                + "photo_count INTEGER NOT NULL, new_request INTEGER NOT NULL)");
     }
 
     boolean enabled() {
@@ -152,7 +156,9 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
         invalidateNetwork();
         cancelJob();
         synchronized (databaseLock) {
-            getWritableDatabase().delete("queue", null, null);
+            SQLiteDatabase database = getWritableDatabase();
+            database.delete("queue", null, null);
+            database.delete("weather_backfill", null, null);
         }
     }
 
@@ -185,11 +191,62 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
             try {
                 database.delete("queue", null, null);
                 database.delete("weather", null, null);
+                database.delete("weather_backfill", null, null);
                 database.setTransactionSuccessful();
             } finally {
                 database.endTransaction();
             }
         }
+    }
+
+    void trackBackfill(Map<String, Integer> weights) {
+        synchronized (databaseLock) {
+            SQLiteDatabase database = getWritableDatabase();
+            database.beginTransaction();
+            try {
+                database.delete("weather_backfill", null, null);
+                try (android.database.sqlite.SQLiteStatement insert = database.compileStatement(
+                        "INSERT INTO weather_backfill(cache_key,photo_count,new_request)"
+                                + " VALUES(?,?,CASE WHEN EXISTS(SELECT 1 FROM queue WHERE cache_key=?) THEN 0 ELSE 1 END)")) {
+                    for (Map.Entry<String, Integer> entry : weights.entrySet()) {
+                        insert.bindString(1, entry.getKey());
+                        insert.bindLong(2, entry.getValue());
+                        insert.bindString(3, entry.getKey());
+                        insert.executeInsert();
+                    }
+                }
+                database.setTransactionSuccessful();
+            } finally {
+                database.endTransaction();
+            }
+        }
+    }
+
+    void cancelBackfill() {
+        synchronized (databaseLock) {
+            SQLiteDatabase database = getWritableDatabase();
+            database.delete("queue", "urgent=0 AND cache_key IN (SELECT cache_key FROM weather_backfill WHERE new_request=1)", null);
+        }
+    }
+
+    JSONObject backfillProgress() {
+        JSONObject result = new JSONObject();
+        long total = 0, ready = 0, failed = 0;
+        synchronized (databaseLock) {
+            try (Cursor cursor = getReadableDatabase().rawQuery(
+                    "SELECT COALESCE(SUM(t.photo_count),0),"
+                    + " COALESCE(SUM(CASE WHEN w.state='ready' THEN t.photo_count ELSE 0 END),0),"
+                    + " COALESCE(SUM(CASE WHEN COALESCE(w.state,'')!='ready' AND q.cache_key IS NULL THEN t.photo_count ELSE 0 END),0)"
+                    + " FROM weather_backfill t LEFT JOIN weather w ON t.cache_key=w.cache_key"
+                    + " LEFT JOIN queue q ON t.cache_key=q.cache_key", null)) {
+                if (cursor.moveToFirst()) { total = cursor.getLong(0); ready = cursor.getLong(1); failed = cursor.getLong(2); }
+            }
+        }
+        put(result, "total", total);
+        put(result, "done", ready);
+        put(result, "skipped", failed);
+        put(result, "remaining", total - ready - failed);
+        return result;
     }
 
     JSONObject status() {

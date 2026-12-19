@@ -207,8 +207,9 @@ export default function PhotoViewer({
         </div>
         <div className="photo-viewer__location">
           <MapPin aria-hidden="true" />
-          <span>{photo.positionEstimated && <small className="photo-viewer__approximate">推测位置</small>}
-            {resolvedAddress || rawLocation}{!resolvedAddress && approximateAddress && <small className="photo-viewer__approximate">{approximateAddress}</small>}</span>
+          <span>{photo.positionEstimated && <small className="photo-viewer__estimate-badge">推测位置</small>}
+            {resolvedAddress || (photo.positionEstimated && approximateAddress) || rawLocation}
+            {!resolvedAddress && !photo.positionEstimated && approximateAddress && <small className="photo-viewer__approximate">{approximateAddress}</small>}</span>
           {canResolveAddress && (
             <a href={addressRequestUrl} role="button" aria-disabled={resolvingAddress} onClick={event => {
               if (!addressRequestUrl || resolvingAddress) event.preventDefault();

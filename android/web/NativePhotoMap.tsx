@@ -39,7 +39,7 @@ function clipped(value: string, maximum: number) {
 }
 
 export default function NativePhotoMap({ path, photos, contextPhotos, selection, viewKey, onSelect, holdCenter, followOutside, onViewportChange, onBrowseViewport,
-  onOpenPhoto, onFailure, onMenu, onAlbums, onDiscovery, onShare, shareAvailable, topInset = 0, compactMap = false, covered, lookup, onSearch, target, onPlaceArea, trail, onReadyChange,
+  onOpenPhoto, onFailure, onMenu, onAlbums, onDiscovery, onShare, shareAvailable, topInset = 0, covered, lookup, onSearch, target, onPlaceArea, trail, onReadyChange,
   devicePosition, onLocateDevice, locateDeviceUrl, locating, progress, onTrailFrame, onInspectProgress, loading, bubbleStyle, trailContext, privacyCover,
   trailStyle = DEFAULT_TRAIL_STYLE, waitingForTiles }: PhotoMapProps & {
   path: string;
@@ -53,7 +53,6 @@ export default function NativePhotoMap({ path, photos, contextPhotos, selection,
   onShare: () => void;
   shareAvailable: boolean;
   topInset?: number;
-  compactMap?: boolean;
   lookup: Lookup | null;
   target: { request: number; place: PlaceResult } | null;
   onSearch: () => void;
@@ -278,8 +277,7 @@ export default function NativePhotoMap({ path, photos, contextPhotos, selection,
     const display = () => {
       const size = element.getBoundingClientRect();
       const scale = window.devicePixelRatio;
-      const topRail = compactMap ? 0 : 52 + topInset;
-      const bottomInset = compactMap ? 0 : 10;
+      const topRail = 52 + topInset;
       if (size.height <= topRail + 26 || size.width < 1) {
         command(path, instance, { type: 'hide' });
         return;
@@ -289,7 +287,7 @@ export default function NativePhotoMap({ path, photos, contextPhotos, selection,
         left: Math.round(size.left * scale),
         top: Math.round((size.top + topRail) * scale),
         width: Math.round(size.width * scale),
-        height: Math.round((size.height - topRail - bottomInset) * scale),
+        height: Math.round((size.height - topRail - 10) * scale),
         privacyCover: privacyCover && { emoji: privacyCover.emoji, imageRevision: privacyCover.imageRevision, mosaic: privacyCover.mosaic },
       });
     };
@@ -301,7 +299,7 @@ export default function NativePhotoMap({ path, photos, contextPhotos, selection,
     observer.observe(element);
     display();
     return () => { observer.disconnect(); cancelAnimationFrame(frame); };
-  }, [path, instance, covered, topInset, compactMap, privacyCover]);
+  }, [path, instance, covered, topInset, privacyCover]);
 
   useEffect(() => {
     if (!ready) return;
@@ -398,7 +396,7 @@ export default function NativePhotoMap({ path, photos, contextPhotos, selection,
   }, [path, instance, active, selection, viewKey, ready, holdCenter, followOutside, covered]);
 
   return <section ref={host} className="photo-map native-map" aria-label="高德原生地图">
-    {!compactMap && <div className="native-map-tools">
+    <div className="native-map-tools">
       <button onClick={onAlbums} aria-label="选择相册"><Images size={20}/></button>
       <a className="native-locate" href={locateDeviceUrl} role="button" aria-label="定位到当前位置" aria-disabled={locating}
         onClick={event => { if (locating) event.preventDefault(); else onLocateDevice?.(); }}><LocateFixed size={20}/></a>
@@ -407,6 +405,6 @@ export default function NativePhotoMap({ path, photos, contextPhotos, selection,
       <button onClick={onSearch} aria-label="搜索地名"><Search size={20}/></button>
       <button className="map-share-button" type="button" aria-label="制作分享海报" onClick={onShare} disabled={!shareAvailable}><Share2 size={20}/></button>
       <button onClick={onMenu} aria-label="设置"><Settings size={20}/></button>
-    </div>}
+    </div>
   </section>;
 }

@@ -344,7 +344,7 @@ final class DeviceLibrary {
     }
 
     interface BackfillVisitor {
-        void photo(double lat, double lng, long capturedAt, String uri, String changeToken);
+        void photo(double lat, double lng, long takenAt, boolean captured, String uri, String changeToken);
         void progress(int done, int total);
     }
 
@@ -365,11 +365,11 @@ final class DeviceLibrary {
                 PhotoLocationCache.Location position = cached.get(photo.identity.key());
                 if (position != null) {
                     if (position.hasGps) visitor.photo(position.latitude, position.longitude,
-                            photo.captured ? photo.takenAt : 0, photo.uri.toString(), photo.identity.changeToken);
+                            photo.takenAt, photo.captured, photo.uri.toString(), photo.identity.changeToken);
                 } else {
                     JSONObject reading = readLocation(photo, true, requestGeneration, discovered);
                     if ("gps".equals(reading.optString("status"))) visitor.photo(reading.getDouble("lat"), reading.getDouble("lng"),
-                            photo.captured ? photo.takenAt : 0, photo.uri.toString(), photo.identity.changeToken);
+                            photo.takenAt, photo.captured, photo.uri.toString(), photo.identity.changeToken);
                 }
             }
             locationCache.writeBackfillBatch(discovered, allowed);

@@ -76,6 +76,10 @@ export function positionReader(path: string, album: string, index: Photo[],
   };
   return {
     lookup: (photo: Photo) => cache.get(photo.id) ?? photo,
+    neighbors(photo: Photo) {
+      const offset = offsets.get(photo.id);
+      return offset === undefined ? [photo] : index.slice(Math.max(0, offset - 16), offset + 17);
+    },
     progress: () => ({ total: index.length, resolved, located, revision }),
     focus(urgent: Photo[], nearby?: Photo[]) {
       priority = urgent;

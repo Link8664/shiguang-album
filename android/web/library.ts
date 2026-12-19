@@ -27,6 +27,7 @@ function asPhoto(path: string, item: Entry, location: boolean): Photo {
     thumbnail: path + 'thumb/' + item.id, src: path + 'preview/' + item.id,
     takenAt: local.toISOString(), timeSource: item.captured ? 'media' : 'file',
     capturedAtMs: item.captured ? item.takenAt : undefined,
+    indexedAtMs: item.takenAt,
     assetKey: item.assetKey, captureGroup: item.captureGroup,
     metadataPending: location, location: location ? '正在读取位置' : '未授权照片位置',
   };

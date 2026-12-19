@@ -37,7 +37,6 @@ export type ShareSource = {
   initialBounds?: PosterViewport;
   pending?: boolean;
   tripEdges?: readonly TripEdge[];
-  roadProfile?: RoadProfile;
 };
 
 const TEMPLATES: ReadonlyArray<{ id: SharePosterTemplate; name: string; tone: string }> = [
@@ -171,7 +170,7 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
     [classifiedEdges, approximateTripEdges, source.tripEdges]);
   const [tripEdges, setTripEdges] = useState<TripEdge[]>(photoTripEdges);
   const [routeGeometry, setRouteGeometry] = useState<'photo' | 'road'>(native ? 'road' : 'photo');
-  const [roadProfile, setRoadProfile] = useState<RoadProfile>(source.roadProfile ?? 'car');
+  const [roadProfile, setRoadProfile] = useState<RoadProfile>('foot');
   const [routeStatus, setRouteStatus] = useState<'approximate' | 'resolved'>('approximate');
   const [missingRoadTile, setMissingRoadTile] = useState<string>();
   const [routeProgress, setRouteProgress] = useState<{ query: object; done: number; total: number }>();

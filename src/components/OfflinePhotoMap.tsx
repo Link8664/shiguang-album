@@ -66,7 +66,6 @@ export type PhotoMapProps = {
     appearance: TrailAppearance;
   };
   scanLocations?: boolean;
-  detailedBasemap?: boolean;
   bubbleStyle?: BubbleStyle;
   trailContext?: TrailMapContext;
   trailStyle?: TrailStyle;
@@ -238,7 +237,6 @@ export default function PhotoMap({
   onTrailFrame,
   trail,
   scanLocations = false,
-  detailedBasemap = false,
   bubbleStyle,
   trailContext,
   trailStyle = DEFAULT_TRAIL_STYLE,
@@ -842,7 +840,7 @@ export default function PhotoMap({
     map.attributionControl.addAttribution('Natural Earth (public domain)');
 
     const basemapAbortController = new AbortController();
-    let countriesLayer: L.GeoJSON | undefined, waterLayer: L.GeoJSON | undefined;
+    let countriesLayer: L.GeoJSON | undefined;
     const basemapStyle = () => ({
       color: mapColor(mapElement, '--map-border', '#c4cfbf'),
       fillColor: mapColor(mapElement, '--map-land', '#eef0e2'),
@@ -853,15 +851,8 @@ export default function PhotoMap({
       color: mapColor(mapElement, '--map-selection', '#557b61'),
       fillColor: mapColor(mapElement, '--map-selection-fill', '#8db49a'),
     });
-    const waterStyle = () => ({
-      color: mapColor(mapElement, '--map-river', '#7da4b2'),
-      fillColor: mapColor(mapElement, '--map-water', '#c4dfe3'),
-      fillOpacity: 1,
-      weight: 1.7,
-    });
     const refreshMapColors = () => {
       countriesLayer?.setStyle(basemapStyle());
-      waterLayer?.setStyle(waterStyle());
       selectionLayerRef.current?.setStyle(selectionStyle());
       refreshTrailPaint.current();
     };
@@ -885,19 +876,6 @@ export default function PhotoMap({
           setBasemapFailed(true);
         }
       });
-    if (detailedBasemap) {
-      const waterPane = map.createPane('offlineWater');
-      waterPane.style.zIndex = '201';
-      waterPane.style.pointerEvents = 'none';
-      void fetch('/poster-water.geojson', { signal: basemapAbortController.signal }).then(async response => {
-        if (!response.ok) return;
-        const water: GeoJsonObject = await response.json();
-        if (cancelled) return;
-        waterLayer = L.geoJSON(water, {
-          pane: 'offlineWater', interactive: false, style: waterStyle(),
-        }).addTo(map);
-      }).catch(() => {});
-    }
 
     renderSelectionRef.current = (nextSelection) => {
       if (selectionLayerRef.current) {
