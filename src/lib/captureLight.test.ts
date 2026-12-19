@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Photo } from '../data.ts';
 import { captureLight, capturePeriod, sunriseAndSunset, SUN_ARC, sunArcPoint } from '../../android/web/captureLight.ts';
-import { estimatePhotoLocations } from '../../android/web/photoLocationEstimates.ts';
+import { estimateFromReferences, estimatePhotoLocations } from '../../android/web/photoLocationEstimates.ts';
 import { contextWeatherTarget } from '../../android/web/weatherDisplay.ts';
 
 const photo = (id: string, wall: string, lat?: number, lng?: number, group = 'camera'): Photo => ({
@@ -47,4 +47,13 @@ test('缺少拍摄时间的无定位照片能参考短时间内位置一致的�
   assert.equal(estimatePhotoLocations([a, b, screenshot]).get(screenshot.id)?.positionEstimated, true);
   assert.equal(estimatePhotoLocations([a, { ...b, lng: 123 }, screenshot]).size, 0);
   assert.equal(estimatePhotoLocations([a, b, { ...screenshot, gpsStatus: 'denied' }]).size, 0);
+});
+
+test('标记可借用其他已授权相册的邻近定位，参考点冲突时保留原状态', () => {
+  const screenshot = { ...photo('image', '2026-12-19T10:10:00+08:00', undefined, undefined, 'screenshots'),
+    gpsStatus: 'error' as const, capturedAtMs: undefined, indexedAtMs: Date.parse('2026-12-19T10:10:00+08:00') };
+  const near = { time: Date.parse('2026-12-19T10:04:00+08:00'), lat: 31.23, lng: 121.47 };
+  assert.equal(estimateFromReferences(screenshot, [near])?.positionEstimated, true);
+  assert.equal(estimateFromReferences(screenshot, [near, { time: near.time + 9 * 60_000, lat: 39.9, lng: 116.39 }]), undefined);
+  assert.equal(estimateFromReferences({ ...screenshot, gpsStatus: 'denied' }, [near]), undefined);
 });

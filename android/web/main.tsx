@@ -29,7 +29,7 @@ import AlbumBottomSheet from './AlbumBottomSheet';
 import FestivalPicker from './FestivalPicker';
 import MapTextSettings from './MapTextSettings';
 import { captureLight, captureLightReadout } from './captureLight';
-import { estimatePhotoLocations } from './photoLocationEstimates';
+import { estimateFromReferences, estimatePhotoLocations, type LocationReference } from './photoLocationEstimates';
 import usePlaybackVideo from './usePlaybackVideo';
 import ExportPrivacyReview from './ExportPrivacyReview';
 import type { ExportAction } from './nativePosterExport';
@@ -212,6 +212,7 @@ function App() {
   const [trailFrameDelivered, setTrailFrameDelivered] = useState<{route:number;step:number;seek:number}>();
   const [mapWait, setMapWait] = useState<{ route: number; step: number; seek: number; slow: boolean }>();
   const [showEstimatedLocations, setShowEstimatedLocations] = useState(() => localStorage.getItem('shiguang-estimated-locations') !== 'false');
+  const [locationReferences, setLocationReferences] = useState<{ key: string; items: LocationReference[]; error?: boolean }>();
   const [recordPlayback, setRecordPlayback] = useState(() => localStorage.getItem('shiguang-record-playback') !== 'false');
   const [replayReview, setReplayReview] = useState<ExportAction>();
   const [devicePosition, setDevicePosition] = useState<DevicePosition>();
@@ -827,7 +828,7 @@ function App() {
   [showEstimatedLocations, access?.location, photos, heatRevision]);
   const photoPosition = useMemo(() => (photo: Photo) => {
     const original = reader.current?.lookup(photo) ?? photo;
-    return original.gpsStatus === 'no-gps' ? inferredLocations.get(original.id) ?? original : original;
+    return original.gpsStatus === 'no-gps' || original.gpsStatus === 'error' ? inferredLocations.get(original.id) ?? original : original;
   }, [inferredLocations]);
   const anniversaryModel = useMemo(() => anniversary ? buildAnniversaryModel(availablePhotos, anniversary) : null,
     [availablePhotos, anniversary?.month, anniversary?.day]);
@@ -915,12 +916,34 @@ function App() {
   const selectedPosition = selectedPhoto && photoPosition(selectedPhoto);
   const previewNeighbors = useMemo(() => selectedPhoto && showEstimatedLocations && access?.location
     ? reader.current?.neighbors(selectedPhoto) : undefined, [selectedPhoto, showEstimatedLocations, access?.location]);
-  const preview = useMemo(() => {
-    if (selectedPosition?.gpsStatus !== 'no-gps' || selectedPosition.positionEstimated || !previewNeighbors || !reader.current) {
+  const localPreview = useMemo(() => {
+    if (!selectedPosition || (selectedPosition.gpsStatus !== 'no-gps' && selectedPosition.gpsStatus !== 'error')
+      || selectedPosition.positionEstimated || !previewNeighbors || !reader.current) {
       return selectedPosition;
     }
     return estimatePhotoLocations(previewNeighbors.map(reader.current.lookup)).get(selectedPosition.id) ?? selectedPosition;
   }, [selectedPosition, previewNeighbors, revision]);
+  const referenceId = showEstimatedLocations && access?.location && localPreview?.source === 'local'
+    && !localPreview.positionEstimated && (localPreview.gpsStatus === 'no-gps' || localPreview.gpsStatus === 'error')
+    ? localPreview.id : undefined;
+  const referenceKey = referenceId ? path + referenceId : '';
+  useEffect(() => {
+    if (!referenceId) return;
+    const controller = new AbortController();
+    void read<LocationReference[]>(path + 'photo-location-references/' + referenceId, controller.signal).then(items => {
+      if (!controller.signal.aborted) setLocationReferences({ key: referenceKey, items: Array.isArray(items) ? items : [] });
+    }).catch(() => {
+      if (!controller.signal.aborted) setLocationReferences({ key: referenceKey, items: [], error: true });
+    });
+    return () => controller.abort();
+  }, [path, referenceId, referenceKey]);
+  const matchingReferences = locationReferences?.key === referenceKey ? locationReferences : undefined;
+  const preview = localPreview && referenceId && matchingReferences?.items.length
+    ? estimateFromReferences(localPreview, matchingReferences.items) ?? localPreview : localPreview;
+  const estimateStatus = referenceId && !preview?.positionEstimated
+    ? !matchingReferences ? '正在查找附近时间的定位照片' : matchingReferences.error
+      ? '暂时无法读取参考位置' : '附近时间内没有合适的参考位置'
+    : undefined;
   const previewPhotos = opened && shown.some(photo => photo.id === opened) ? shown : timePhotos;
   const previewId = preview?.id;
   const previewLat = preview?.lat, previewLng = preview?.lng;
@@ -997,7 +1020,8 @@ function App() {
   };
   const needsScan = !scanPaused && !cacheWorking && !discoverySeparate && Boolean(place || bounds || target || anniversary || cacheOpen || discoveryOpen || geoAlbumId || (!panel && !searching && !opened && !calendarOpen));
   useEffect(() => {
-    if (scanPaused || cacheWorking || discoverySeparate) { reader.current?.focus([]); return; }
+    if (cacheWorking || discoverySeparate) { reader.current?.focus([]); return; }
+    if (scanPaused) { reader.current?.focus(selectedPhoto ? [selectedPhoto] : []); return; }
     reader.current?.focus(selectedPhoto ? [selectedPhoto, ...(previewNeighbors ?? []), ...visible] : visible,
       cacheOpen || discoveryOpen || geoAlbumId ? photos : needsWeatherIndex ? datePhotos
         : playback?.status === 'loading' ? playbackPhotos : needsScan ? timePhotos : undefined);
@@ -1194,14 +1218,15 @@ function App() {
   const previewCelebrations = preview ? localizedCelebrations(preview) : [];
   const previewWeather = photoWeather.stateFor(preview);
   const routeNotice = routeMode === 'photo' ? undefined : playbackRoutes.busy
-    ? playbackRoutes.status === 'resolving' && playbackRoutes.progress
-      ? `沿道路匹配 ${playbackRoutes.progress.done}/${playbackRoutes.progress.total}` : '正在准备离线路网…'
+    ? playbackRoutes.progress?.phase === 'matching'
+      ? `缓存 ${playbackRoutes.progress.cached} 段 · 待匹配 ${playbackRoutes.progress.total - playbackRoutes.progress.completed} 段`
+      : playbackRoutes.status === 'resolving' ? '正在读取路线缓存…' : '正在准备离线路网…'
     : playbackRoutes.status === 'resolved'
-      ? `沿道路 ${playbackRoutes.plan?.edges.filter(edge => edge.kind === 'road').length ?? 0} 段 · 照片连线 ${playbackRoutes.plan?.edges.filter(edge => edge.kind === 'local').length ?? 0} 段`
+      ? `沿道路 ${playbackRoutes.plan?.edges.filter(edge => edge.kind === 'road').length ?? 0} 段 · 缓存 ${playbackRoutes.progress?.cached ?? 0} 段`
       : playbackRoutes.status === 'unavailable' ? '离线路网不足，使用照片连线' : '当前路线使用照片连线';
   const seekSynchronizing = seekDraft === null && Boolean(playback && playback.seek > 0 && trailFrameDelivered?.seek !== playback.seek);
-  const routeProgressPercent = playbackRoutes.progress && playbackRoutes.progress.total > 0
-    ? Math.min(100, Math.round(playbackRoutes.progress.done / playbackRoutes.progress.total * 100)) : undefined;
+  const routeProgressPercent = playbackRoutes.progress?.phase === 'matching' && playbackRoutes.progress.total > 0
+    ? Math.min(100, Math.round(playbackRoutes.progress.completed / playbackRoutes.progress.total * 100)) : undefined;
   const summaryStop = seekDraft === null ? activeStop : playback?.stops[seekThumbnailStep ?? playback.step];
   const previewSeek = (step: number) => {
     setSeekDraft(step);
@@ -1904,6 +1929,7 @@ function App() {
         label: mapTextLanguage(previewWeather.display.label, mapText.language) }}
       weatherStatus={previewWeather.target && !previewWeather.display ? weatherStatusLabel(previewWeather.row) : undefined}
       contextDate={contextDay(preview)?.date}
+      estimateStatus={estimateStatus}
       deleteUrl={geoAlbumId ? undefined : path + 'trash-photo/' + preview.id}
       onDelete={geoAlbumId ? undefined : queueDelete} deletePending={Boolean(pendingDelete) || removingGeoPhoto}
       onRemoveFromGeoAlbum={geoAlbumId ? removeFromGeoAlbum : undefined}

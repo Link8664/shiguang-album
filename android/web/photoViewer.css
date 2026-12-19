@@ -137,6 +137,7 @@
 
 .photo-viewer__location a[aria-disabled=true] { opacity: .7; }
 .photo-viewer__approximate { display:block; font-size:12px; margin-top:3px; color:var(--viewer-muted); }
+.photo-viewer__estimate-status { display:block; font-size:11px; margin:4px 0 0 24px; color:var(--viewer-muted); }
 .photo-viewer__estimate-badge {
   display:inline-block; margin-inline-end:7px; padding:2px 6px; border:1px solid currentColor;
   border-radius:6px; font-size:10px; line-height:1.2; color:var(--viewer-muted); vertical-align:middle;

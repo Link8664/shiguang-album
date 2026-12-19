@@ -44,6 +44,9 @@ import java.util.concurrent.Semaphore;
 /** A session-scoped, permission-filtered view of the device image library. */
 final class DeviceLibrary {
     private static final int LOCATION_BATCH_SIZE = 8;
+    private static final int ESTIMATE_CANDIDATES = 768;
+    private static final int ESTIMATE_ORIGINAL_READS = 6;
+    private static final long ESTIMATE_WINDOW_MS = 90 * 60_000L;
     private static final int THUMBNAIL_SIZE = 256;
     private static final int PREVIEW_MAX_EDGE = 2048;
     private static final int MAX_JPEG_BYTES = 24 * 1024 * 1024;
@@ -341,6 +344,77 @@ final class DeviceLibrary {
         }
         ensureActive(requestGeneration);
         return result;
+    }
+
+    /** Local GPS references for an authorized photo, even when browsing a different folder. */
+    JSONArray nearbyPhotoPositions(String id) throws Exception {
+        if (!hasPermission(Manifest.permission.ACCESS_MEDIA_LOCATION)) throw new SecurityException("Photo location permission is required");
+        long requestGeneration = currentGeneration();
+        Photo target = deliveredPhoto(id, requestGeneration);
+        Album all = catalogFor(requestGeneration).albumsById.get("all");
+        JSONArray result = new JSONArray();
+        if (all == null || target.identity == null) return result;
+        List<Photo> candidates = nearbyCaptures(all.photos, target);
+        Map<String, PhotoLocationCache.Location> cached = cachedLocations(candidates);
+        List<PhotoLocationCache.Entry> discovered = new ArrayList<>();
+        int before = 0, after = 0, reads = 0;
+        boolean closeReference = false;
+        for (Photo candidate : candidates) {
+            ensureActive(requestGeneration);
+            if (!hasPermission(Manifest.permission.ACCESS_MEDIA_LOCATION)) throw new SecurityException("Photo location permission was revoked");
+            PhotoLocationCache.Location point = cached.get(candidate.identity.key());
+            if (point == null || !point.hasGps) continue;
+            putEstimateAnchor(result, target, candidate, point.latitude, point.longitude);
+            if (candidate.takenAt < target.takenAt) before++; else after++;
+            if (Math.abs(candidate.takenAt - target.takenAt) <= 8 * 60_000L) closeReference = true;
+        }
+        // The foreground viewer can fill short gaps in the location cache without scanning a second album.
+        if (!closeReference || before == 0 || after == 0) {
+            for (Photo candidate : candidates) {
+                if (reads == ESTIMATE_ORIGINAL_READS || Math.abs(candidate.takenAt - target.takenAt) > 30 * 60_000L) break;
+                if (cached.containsKey(candidate.identity.key())) continue;
+                if (closeReference && (candidate.takenAt < target.takenAt ? before > 0 : after > 0)) continue;
+                ensureActive(requestGeneration);
+                if (!hasPermission(Manifest.permission.ACCESS_MEDIA_LOCATION)) throw new SecurityException("Photo location permission was revoked");
+                reads++;
+                JSONObject point = readLocation(candidate, true, requestGeneration, discovered);
+                if ("gps".equals(point.optString("status"))) {
+                    putEstimateAnchor(result, target, candidate, point.getDouble("lat"), point.getDouble("lng"));
+                    if (candidate.takenAt < target.takenAt) before++; else after++;
+                    if (Math.abs(candidate.takenAt - target.takenAt) <= 8 * 60_000L) closeReference = true;
+                    if (closeReference && before > 0 && after > 0) break;
+                }
+            }
+        }
+        persistLocations(discovered, requestGeneration);
+        ensureActive(requestGeneration);
+        if (!hasPermission(Manifest.permission.ACCESS_MEDIA_LOCATION)) throw new SecurityException("Photo location permission was revoked");
+        return result;
+    }
+
+    private static List<Photo> nearbyCaptures(List<Photo> photos, Photo target) {
+        int low = 0, high = photos.size();
+        while (low < high) {
+            int middle = (low + high) >>> 1;
+            if (photos.get(middle).takenAt > target.takenAt) low = middle + 1;
+            else high = middle;
+        }
+        List<Photo> candidates = new ArrayList<>();
+        int left = low - 1, right = low, examined = 0;
+        while ((left >= 0 || right < photos.size()) && examined++ < ESTIMATE_CANDIDATES) {
+            long earlier = right < photos.size() ? target.takenAt - photos.get(right).takenAt : Long.MAX_VALUE;
+            long later = left >= 0 ? photos.get(left).takenAt - target.takenAt : Long.MAX_VALUE;
+            if (Math.min(earlier, later) > ESTIMATE_WINDOW_MS) break;
+            Photo candidate = earlier <= later ? photos.get(right++) : photos.get(left--);
+            if (candidate != target && !candidate.id.equals(target.id) && candidate.captured && candidate.identity != null) candidates.add(candidate);
+        }
+        return candidates;
+    }
+
+    private static void putEstimateAnchor(JSONArray result, Photo target, Photo candidate, double lat, double lng) throws Exception {
+        boolean sameAlbum = !target.path.isEmpty() && target.path.equals(candidate.path)
+                && target.identity.volume.equals(candidate.identity.volume);
+        result.put(new JSONObject().put("time", candidate.takenAt).put("lat", lat).put("lng", lng).put("sameAlbum", sameAlbum));
     }
 
     interface BackfillVisitor {

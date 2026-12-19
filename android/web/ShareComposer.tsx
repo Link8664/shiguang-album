@@ -13,7 +13,7 @@ import ExportPrivacyReview, { type ExportExposure } from './ExportPrivacyReview'
 import type { TrailStyle } from './trailStyle';
 import { prepareShareReadouts, type ShareReadoutSettings } from './sharePosterContext.ts';
 import { readCachedPhotoWeather } from './usePhotoWeather.ts';
-import { buildTripEdges, prepareTripEdges, resolveTripEdges, roadTileForCoordinate, routeDistanceMeters, type RoadStatus, type TripEdge, type RoadProfile } from './roadRoutes.ts';
+import { buildTripEdges, prepareTripEdges, resolveTripEdges, roadTileForCoordinate, routeDistanceMeters, type RoadStatus, type TripEdge, type RoadProfile, type RoutePreparationProgress } from './roadRoutes.ts';
 import { photoTrail } from './trail.ts';
 import {
   buildSharePosterModel, canExportSharePosterVideo, clearPosterPreviewImages, createSharePosterAnimation, createSharePosterVideo, exportSharePoster,
@@ -173,12 +173,13 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
   const [roadProfile, setRoadProfile] = useState<RoadProfile>('foot');
   const [routeStatus, setRouteStatus] = useState<'approximate' | 'resolved'>('approximate');
   const [missingRoadTile, setMissingRoadTile] = useState<string>();
-  const [routeProgress, setRouteProgress] = useState<{ query: object; done: number; total: number }>();
+  const [routeProgress, setRouteProgress] = useState<RoutePreparationProgress & { query: object }>();
   const [routeDetailsOpen, setRouteDetailsOpen] = useState(false);
   const [roadDialogOpen, setRoadDialogOpen] = useState(false);
   const [roadRevision, setRoadRevision] = useState(0);
   const [completedRoadQuery, setCompletedRoadQuery] = useState<object | null>(null);
   const routeResolution = useRef<AbortController | null>(null);
+  const roadCachePreview = useRef<{ query: object; edges: readonly TripEdge[] } | undefined>(undefined);
   const [includeRoute, setIncludeRoute] = useState(true);
   const [mapLayerMode, setMapLayerMode] = useState<SharePosterMapLayer>('both');
   const [showTrailLine, setShowTrailLine] = useState(true);
@@ -229,8 +230,9 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
   const closed = useRef(false);
   const roadEnabled = native && routeGeometry === 'road' && includeRoute && precise
     && mapLayerMode !== 'heat' && showTrailLine && routeStops.length > 1;
-  const roadQuery = useMemo(() => roadEnabled ? {} : null,
-    [roadEnabled, path, roadProfile, roadRevision, photoTripEdges, routeStops]);
+  const classificationReady = Boolean(source.tripEdges?.length || classifiedEdges);
+  const roadQuery = useMemo(() => roadEnabled && classificationReady ? {} : null,
+    [roadEnabled, classificationReady, path, roadProfile, roadRevision, photoTripEdges, routeStops]);
   const cityDataAvailable = source.citySummary || cities;
   const handleRoadChanged = useCallback(() => setRoadRevision(value => value + 1), []);
   const handleTripEmoji = useCallback((key: string, emoji: string) => {
@@ -240,9 +242,9 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
   useEffect(() => {
     if (source.tripEdges?.length || routeStops.length < 2) return;
     let active = true;
-    void prepareTripEdges(routeStops).then(edges => { if (active) setClassifiedEdges(edges); });
+    void prepareTripEdges(routeStops).catch(() => approximateTripEdges).then(edges => { if (active) setClassifiedEdges(edges); });
     return () => { active = false; };
-  }, [routeStops, source.tripEdges]);
+  }, [routeStops, source.tripEdges, approximateTripEdges]);
 
   useEffect(() => {
     setTripEdges(current => photoLineTripEdges(photoTripEdges, current.length ? current : photoTripEdges));
@@ -257,6 +259,7 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
     }
     const controller = new AbortController();
     routeResolution.current?.abort(); routeResolution.current = controller;
+    roadCachePreview.current = undefined;
     setTripEdges(current => photoLineTripEdges(photoTripEdges, current));
     setRouteStatus('approximate'); setRouteProgress(undefined);
     void fetch(path + 'road-status', { cache: 'no-store', signal: controller.signal }).then(async response => {
@@ -272,13 +275,15 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
         setRouteStatus('approximate');
         return;
       }
-      setRouteProgress({ query: roadQuery, done: 0, total });
       const resolved = await resolveTripEdges(path, routeStops, {
         profile: roadProfile, signal: controller.signal, timeoutMs: 27_000,
         initialEdges: photoTripEdges, availableTiles: installed, roadRevision: status.revision,
-        onUpdate: (_current, _edge, routeWork) => {
+        onCached: edges => {
+          if (!controller.signal.aborted) roadCachePreview.current = { query: roadQuery, edges };
+        },
+        onProgress: routeWork => {
           if (controller.signal.aborted) return;
-          setRouteProgress({ query: roadQuery, done: routeWork.completed, total: routeWork.total });
+          setRouteProgress({ ...routeWork, query: roadQuery });
         },
       });
       if (controller.signal.aborted) return;
@@ -323,8 +328,20 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
   const photoPageCount = Math.max(1, Math.ceil(eligiblePhotos.length / MAX_PICKER_CANDIDATES));
   const candidatePhotos = useMemo(() => pickCandidatePhotos(eligiblePhotos, eligiblePhotoById, selectedPhotoIds, photoPage), [eligiblePhotos, eligiblePhotoById, selectedPhotoIds, photoPage]);
   const useNativeMap = onlineMap && mapSource === 'amap' && includeRoute && model.points.length > 0;
-  const matchingRoads = roadQuery !== null && roadQuery !== completedRoadQuery;
+  const matchingRoads = roadEnabled && (!classificationReady || roadQuery !== completedRoadQuery);
   const matchingProgress = routeProgress?.query === roadQuery ? routeProgress : undefined;
+  const matchingRemaining = matchingProgress && matchingProgress.phase === 'matching'
+    ? Math.max(0, matchingProgress.total - matchingProgress.completed) : undefined;
+  const canUseCachedRoads = Boolean(roadQuery && roadCachePreview.current?.query === roadQuery && matchingProgress?.cached);
+  const finishRoutePreparation = () => {
+    routeResolution.current?.abort();
+    const cached = roadCachePreview.current;
+    if (roadQuery && cached?.query === roadQuery) {
+      setTripEdges(edges => mergeTripEdges(edges, cached.edges));
+      setRouteStatus('resolved');
+      setCompletedRoadQuery(roadQuery);
+    } else setRouteGeometry('photo');
+  };
   const ready = renderedModel === model && renderedNativeMap === useNativeMap && !previewPending && !previewError && !matchingRoads;
   const maskingPreview = Boolean(outputPrivacyCover && renderedModel?.spec.privacyCover !== outputPrivacyCover);
   const motionAvailable = (includeRoute && model.points.length > 1) || (includePhotos && model.coverPhotos.length > 1);
@@ -657,12 +674,12 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
       <div className="share-matching-row">
         <div className="share-matching-body">
           <div className="share-matching-caption" role="status">
-            <strong>{matchingProgress ? '正在匹配行程' : '正在检查离线路网'}</strong>
-            {matchingProgress && <span>{matchingProgress.done.toLocaleString()} / {matchingProgress.total.toLocaleString()} 段 · <b>{Math.floor(matchingProgress.done / matchingProgress.total * 100)}%</b></span>}
+            <strong>{matchingProgress?.phase === 'matching' ? '正在匹配剩余路线' : matchingProgress ? '正在读取路线缓存' : '正在整理行程地点'}</strong>
+            {matchingRemaining !== undefined && matchingProgress && <span>已用缓存 {matchingProgress.cached.toLocaleString()} 段 · 待匹配 {matchingRemaining.toLocaleString()} 段</span>}
           </div>
-          <progress aria-label="行程连接进度" max={matchingProgress?.total} value={matchingProgress?.done}/>
+          <progress aria-label="行程连接进度" max={matchingProgress?.total} value={matchingProgress?.phase === 'matching' ? matchingProgress.completed : undefined}/>
         </div>
-        <button type="button" onClick={() => { routeResolution.current?.abort(); setRouteGeometry('photo'); }}>取消匹配</button>
+        <button type="button" onClick={finishRoutePreparation}>{canUseCachedRoads ? '使用已有路线' : '取消匹配'}</button>
       </div>
     </div>}
       <div className="share-composer-body" ref={scrollBody}>
@@ -826,7 +843,9 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
             {tripEdges.length > 0 && <div className="share-route-card">
               <div className="share-route-card-head">
                 <button type="button" className="share-route-summary" aria-expanded={routeDetailsOpen} onClick={() => setRouteDetailsOpen(value => !value)}>
-                  <span><strong>行程连接</strong><small>{matchingRoads ? '正在准备道路路线' : routeStatus === 'resolved' ? `已匹配 ${tripEdges.filter(edge => edge.kind === 'road').length} 段道路` : '当前使用照片连线'}</small></span>
+                  <span><strong>行程连接</strong><small>{matchingRoads ? '正在准备道路路线' : routeStatus === 'resolved'
+                    ? `已匹配 ${tripEdges.filter(edge => edge.kind === 'road').length} 段道路${matchingProgress?.cached ? ` · 缓存 ${matchingProgress.cached} 段` : ''}`
+                    : '当前使用照片连线'}</small></span>
                   <ChevronDown size={17}/>
                 </button>
                 {!matchingRoads && routeGeometry === 'road' && <button type="button" onClick={() => setRoadRevision(value => value + 1)} disabled={progress !== undefined}>重新匹配</button>}

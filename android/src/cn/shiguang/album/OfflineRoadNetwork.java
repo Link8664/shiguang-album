@@ -60,6 +60,7 @@ final class OfflineRoadNetwork implements AutoCloseable {
     private static final long MIN_TILE_BYTES = 200L;
     private static final int LOOKUP_VERSION = 11;
     private static final long ROUTE_TIMEOUT_MS = 25_000L;
+    private static final long UNAVAILABLE_ROUTE_TTL_MS = 60L * 60_000L;
     private static final double MAX_ROUTE_METERS = 100_000d;
     private static final int MAX_ROUTE_POINTS = 256;
     private static final int MAX_RESULTS = 64;
@@ -213,11 +214,18 @@ final class OfflineRoadNetwork implements AutoCloseable {
         String revision = revision(null);
         JSONArray results = new JSONArray();
         if (revision.equals(payload.optString("revision"))) {
+            List<RouteRequest> requests = new ArrayList<>(pairs.length());
+            List<String> keys = new ArrayList<>(pairs.length());
             for (int index = 0; index < pairs.length(); index++) {
                 JSONArray pair = pairs.getJSONArray(index);
                 RouteRequest route = new RouteRequest(index + 1L, RouteRequest.coordinate(pair.getJSONArray(0)),
                         RouteRequest.coordinate(pair.getJSONArray(1)), profile);
-                String text = cache.get(route.key, revision);
+                requests.add(route);
+                keys.add(route.key);
+            }
+            Map<String, String> cached = cache.getMany(keys, revision);
+            for (RouteRequest route : requests) {
+                String text = cached.get(route.key);
                 results.put(text == null ? JSONObject.NULL : RouteJob.cached(route, text, routeGeneration, cacheEpoch).json());
             }
         }
@@ -333,6 +341,11 @@ final class OfflineRoadNetwork implements AutoCloseable {
             if (!job.active.getAsBoolean() || job.cancelled || job.generation != currentGeneration()) throw new Cancelled();
             RouteRequest request = job.request;
             if (request == null) throw new Cancelled();
+            String existing = cache.get(request.key, revision);
+            if (existing != null) {
+                job.useCache(existing);
+                return;
+            }
             RoutingContext routing = new RoutingContext();
             routing.localFunction = new File(profileDir,
                     "foot".equals(request.profile) ? FOOT_PROFILE : CAR_PROFILE).getAbsolutePath();
@@ -350,12 +363,12 @@ final class OfflineRoadNetwork implements AutoCloseable {
             if (error != null) {
                 List<String> missing = missingFromError(error);
                 if (!missing.isEmpty()) job.missing(missing);
-                else job.unavailable(cleanEngineMessage(error));
+                else job.rememberUnavailable(cleanEngineMessage(error));
                 return;
             }
             OsmTrack track = engine.getFoundTrack();
             if (track == null || track.nodes == null || track.nodes.size() < 2) {
-                job.unavailable("没有找到可用的离线路线");
+                job.rememberUnavailable("没有找到可用的离线路线");
                 return;
             }
             List<double[]> routedPoints = new ArrayList<>();
@@ -376,7 +389,7 @@ final class OfflineRoadNetwork implements AutoCloseable {
             double snapLimit = "foot".equals(request.profile) ? 1_000d : 2_000d;
             if (haversine(request.from[0], request.from[1], routedPoints.get(0)[0], routedPoints.get(0)[1]) > snapLimit
                     || haversine(request.to[0], request.to[1], routedPoints.get(routedPoints.size() - 1)[0], routedPoints.get(routedPoints.size() - 1)[1]) > snapLimit) {
-                job.unavailable("起点或终点距离可通行路网过远");
+                job.rememberUnavailable("起点或终点距离可通行路网过远");
                 return;
             }
             List<double[]> points = new ArrayList<>();
@@ -387,7 +400,7 @@ final class OfflineRoadNetwork implements AutoCloseable {
             double routed = polylineLength(points);
             double direct = haversine(request.from[0], request.from[1], request.to[0], request.to[1]);
             if (routed > Math.max(direct * 8d, direct + 100_000d)) {
-                job.unavailable("离线路线绕行距离异常");
+                job.rememberUnavailable("离线路线绕行距离异常");
                 return;
             }
             points = simplify(points, MAX_ROUTE_POINTS);
@@ -407,6 +420,16 @@ final class OfflineRoadNetwork implements AutoCloseable {
         } catch (Throwable failure) {
             job.unavailable(safeMessage(failure, "离线路线计算失败"));
         } finally {
+            if (job.saveUnavailable && !job.cancelled && job.active.getAsBoolean()) {
+                try {
+                    synchronized (this) {
+                        if (!closed && job.cacheEpoch == cacheEpoch && job.generation == routeGeneration) {
+                            String result = new JSONObject().put("status", "unavailable").put("message", job.message).toString();
+                            cache.put(job.key, revision, result, System.currentTimeMillis() + UNAVAILABLE_ROUTE_TTL_MS);
+                        }
+                    }
+                } catch (Exception ignored) { }
+            }
             job.engine = null;
             job.clearCoordinates();
             if (locked) ROUTING_ENGINE.unlock();
@@ -426,7 +449,8 @@ final class OfflineRoadNetwork implements AutoCloseable {
         String match(double[] from, double[] to, Set<String> missing, BooleanSupplier active) throws Exception {
             if (!active.getAsBoolean() || roadRevision != cache.roadRevision()) return "interrupted";
             RouteRequest request = new RouteRequest(0, from, to, "foot");
-            if (cache.get(request.key, revision) != null) return "ready";
+            String cached = cache.get(request.key, revision);
+            if (cached != null) return routeCacheStatus(cached);
             List<String> absent = missingTiles(from, to);
             if (!absent.isEmpty()) {
                 missing.addAll(absent);
@@ -442,6 +466,10 @@ final class OfflineRoadNetwork implements AutoCloseable {
             }
             return job.status;
         }
+    }
+
+    private static String routeCacheStatus(String value) throws Exception {
+        return value.startsWith("{\"status\":") ? new JSONObject(value).optString("status", "ready") : "ready";
     }
 
     private synchronized long currentGeneration() { return routeGeneration; }
@@ -852,6 +880,7 @@ final class OfflineRoadNetwork implements AutoCloseable {
         volatile boolean cancelled;
         volatile RoutingEngine engine;
         BooleanSupplier active = () -> true;
+        boolean saveUnavailable;
 
         RouteJob(RouteRequest request, long generation, long cacheEpoch) {
             this.id = request.id; this.key = request.key; this.request = request;
@@ -859,11 +888,21 @@ final class OfflineRoadNetwork implements AutoCloseable {
         }
         static RouteJob cached(RouteRequest request, String encoded, long generation, long cacheEpoch) throws Exception {
             RouteJob job = new RouteJob(request, generation, cacheEpoch);
+            job.useCache(encoded);
+            job.clearCoordinates();
+            return job;
+        }
+        void useCache(String encoded) throws Exception {
             String value = encoded.trim();
             JSONArray points;
             double distance;
             if (value.startsWith("{")) {
                 JSONObject result = new JSONObject(value);
+                if ("unavailable".equals(result.optString("status"))) {
+                    unavailable(result.optString("message"));
+                    cached = true;
+                    return;
+                }
                 points = result.getJSONArray("points");
                 distance = result.optDouble("distanceMeters", Double.NaN);
             } else {
@@ -871,15 +910,14 @@ final class OfflineRoadNetwork implements AutoCloseable {
                 distance = Double.NaN;
             }
             if (!Double.isFinite(distance) || distance <= 0d) distance = encodedPolylineLength(points);
-            job.ready(points, distance, true);
-            job.clearCoordinates();
-            return job;
+            ready(points, distance, true);
         }
         void ready(JSONArray value, double distance, boolean fromCache) {
             points = value; distanceMeters = distance; cached = fromCache; status = "ready";
         }
         void missing(List<String> names) { missing = new JSONArray(names); status = "missing"; }
         void unavailable(String detail) { message = detail; status = "unavailable"; }
+        void rememberUnavailable(String detail) { unavailable(detail); saveUnavailable = true; }
         void cancelled() { status = "unavailable"; message = "路线计算已取消"; }
         void cancel() { cancelled = true; RoutingEngine running = engine; if (running != null) running.terminate(); cancelled(); }
         void clearCoordinates() { if (request != null) { request.from = null; request.to = null; request = null; } }
@@ -891,7 +929,7 @@ final class OfflineRoadNetwork implements AutoCloseable {
                 if (Double.isFinite(distanceMeters) && distanceMeters > 0d) value.put("distanceMeters", distanceMeters);
                 if (missing != null) value.put("missing", missing);
                 if (message != null) value.put("message", message);
-                if ("ready".equals(status)) value.put("cached", cached);
+                if (cached || "ready".equals(status)) value.put("cached", cached);
                 return value;
             } catch (Exception impossible) { return OfflineRoadNetwork.unavailable(id, "路线结果编码失败"); }
         }
@@ -900,29 +938,48 @@ final class OfflineRoadNetwork implements AutoCloseable {
     private static final class RouteCache extends SQLiteOpenHelper {
         private static final int MAX_CACHED_ROUTES = 24_000;
         private int writes;
-        RouteCache(Context context) { super(context, "offline-route-cache.db", null, 1); }
+        RouteCache(Context context) { super(context, "offline-route-cache.db", null, 2); }
         @Override public void onCreate(SQLiteDatabase db) {
-            db.execSQL("CREATE TABLE routes (route_key TEXT NOT NULL, revision TEXT NOT NULL, points TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY(route_key,revision))");
+            db.execSQL("CREATE TABLE routes (route_key TEXT NOT NULL, revision TEXT NOT NULL, points TEXT NOT NULL, updated_at INTEGER NOT NULL,"
+                    + " expires_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(route_key,revision))");
             db.execSQL("CREATE INDEX routes_updated ON routes(updated_at)");
             db.execSQL("CREATE TABLE metadata (name TEXT PRIMARY KEY, value INTEGER NOT NULL)");
             db.execSQL("INSERT INTO metadata(name,value) VALUES('road_revision',1)");
         }
         @Override public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
-            db.execSQL("DROP TABLE IF EXISTS routes");
-            db.execSQL("DROP TABLE IF EXISTS metadata");
-            onCreate(db);
+            if (oldVersion < 2) db.execSQL("ALTER TABLE routes ADD COLUMN expires_at INTEGER NOT NULL DEFAULT 0");
         }
         synchronized String get(String key, String revision) {
             try (Cursor cursor = getReadableDatabase().query("routes", new String[]{"points"},
-                    "route_key=? AND revision=?", new String[]{key, revision}, null, null, null, "1")) {
+                    "route_key=? AND revision=? AND (expires_at=0 OR expires_at>?)",
+                    new String[]{key, revision, Long.toString(System.currentTimeMillis())}, null, null, null, "1")) {
                 return cursor.moveToFirst() ? cursor.getString(0) : null;
             }
         }
+        synchronized Map<String, String> getMany(List<String> keys, String revision) {
+            Map<String, String> result = new HashMap<>();
+            if (keys.isEmpty()) return result;
+            List<String> arguments = new ArrayList<>(keys.size() + 2);
+            arguments.add(revision);
+            arguments.add(Long.toString(System.currentTimeMillis()));
+            arguments.addAll(keys);
+            String placeholders = String.join(",", Collections.nCopies(keys.size(), "?"));
+            try (Cursor cursor = getReadableDatabase().query("routes", new String[]{"route_key", "points"},
+                    "revision=? AND (expires_at=0 OR expires_at>?) AND route_key IN (" + placeholders + ")",
+                    arguments.toArray(new String[0]), null, null, null)) {
+                while (cursor.moveToNext()) result.put(cursor.getString(0), cursor.getString(1));
+            }
+            return result;
+        }
         synchronized void put(String key, String revision, String points) {
+            put(key, revision, points, 0L);
+        }
+        synchronized void put(String key, String revision, String points, long expiresAt) {
             SQLiteDatabase db = getWritableDatabase();
             ContentValues values = new ContentValues();
             values.put("route_key", key); values.put("revision", revision); values.put("points", points);
             values.put("updated_at", System.currentTimeMillis());
+            values.put("expires_at", expiresAt);
             db.insertWithOnConflict("routes", null, values, SQLiteDatabase.CONFLICT_REPLACE);
             if (++writes % 128 == 0) {
                 db.execSQL("DELETE FROM routes WHERE rowid IN (SELECT rowid FROM routes ORDER BY updated_at DESC LIMIT -1 OFFSET ?)",
@@ -941,7 +998,9 @@ final class OfflineRoadNetwork implements AutoCloseable {
                     "UPDATE metadata SET value=value+1 WHERE name='road_revision'");
         }
         synchronized Status status() {
-            try (Cursor cursor = getReadableDatabase().rawQuery("SELECT COUNT(*), COALESCE(SUM(LENGTH(points)),0) FROM routes", null)) {
+            try (Cursor cursor = getReadableDatabase().rawQuery(
+                    "SELECT COUNT(*), COALESCE(SUM(LENGTH(points)),0) FROM routes WHERE expires_at=0 OR expires_at>?",
+                    new String[]{Long.toString(System.currentTimeMillis())})) {
                 cursor.moveToFirst(); return new Status(cursor.getLong(0), cursor.getLong(1));
             }
         }

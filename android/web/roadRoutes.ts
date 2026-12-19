@@ -30,6 +30,14 @@ export type RoadStatus = {
 
 type StopLike = Pick<TrailStop, 'photo' | 'lat' | 'lng' | 'time'> & Partial<Pick<TrailStop, 'startsSegment'>>;
 export type BuildTripEdgeOptions = { cityIndex?: CityIndex; cityRadiusKm?: number; arcSamples?: number };
+export type RoutePreparationProgress = {
+  phase: 'cache' | 'matching';
+  total: number;
+  completed: number;
+  cached: number;
+  cachedUnavailable: number;
+  attempted: number;
+};
 export type ResolveTripEdgeOptions = {
   profile?: RoadProfile;
   signal?: AbortSignal;
@@ -45,6 +53,8 @@ export type ResolveTripEdgeOptions = {
   availableTiles?: readonly string[] | ReadonlySet<string>;
   /** Native road-data and cache revision shared by playback and sharing. */
   roadRevision?: string;
+  onProgress?: (progress: RoutePreparationProgress) => void;
+  onCached?: (edges: readonly TripEdge[]) => void;
   onUpdate?: (edges: readonly TripEdge[], edge: TripEdge, progress: { attempted: number; completed: number; total: number }) => void;
 };
 
@@ -299,9 +309,15 @@ function rememberRoadGeometry(key: string, entry: ResolvedGeometry) {
 
 async function loadRoadCache(path: string, candidates: ReadonlyMap<string, TripEdge>, profile: RoadProfile,
   roadRevision: string | undefined, signal?: AbortSignal) {
-  const ready = new Map<string, ResolvedGeometry>();
-  if (!roadRevision || candidates.size < 24) return ready;
-  const entries = [...candidates];
+  const ready = new Map<string, ResolvedGeometry | undefined>();
+  if (!roadRevision) return ready;
+  const entries: [string, TripEdge][] = [];
+  const cacheKey = (key: string) => [path, roadRevision, key].join('\u0000');
+  for (const [key, edge] of candidates) {
+    const remembered = recallRoadGeometry(cacheKey(key));
+    if (remembered) ready.set(key, remembered);
+    else entries.push([key, edge]);
+  }
   for (let offset = 0; offset < entries.length; offset += 40) {
     signal?.throwIfAborted();
     const batch = entries.slice(offset, offset + 40);
@@ -310,12 +326,16 @@ async function loadRoadCache(path: string, candidates: ReadonlyMap<string, TripE
       const response = await fetch(path + 'road-cached/' + encodeRequest({ profile, revision: roadRevision, pairs }),
         { cache: 'no-store', credentials: 'same-origin', signal });
       if (!response.ok) break;
-      const reply = await response.json() as { revision?: string; routes?: Array<RouteReply | null> };
+      const reply = await response.json() as { revision?: string; routes?: Array<(RouteReply & { cached?: boolean }) | null> };
       if (reply.revision !== roadRevision || !Array.isArray(reply.routes) || reply.routes.length !== batch.length) break;
       for (const [index, route] of reply.routes.entries()) {
         if (!route || typeof route !== 'object') continue;
         const geometry = parsedGeometry(route);
-        if (geometry) ready.set(batch[index][0], geometry);
+        const [key] = batch[index];
+        if (geometry) {
+          ready.set(key, geometry);
+          rememberRoadGeometry(cacheKey(key), geometry);
+        } else if (route.cached && route.status === 'unavailable') ready.set(key, undefined);
       }
     } catch (error) {
       if (signal?.aborted) throw error;
@@ -370,71 +390,87 @@ async function resolveOne(path: string, edge: TripEdge, profile: RoadProfile, ti
   }
 }
 
-/**
- * Explicit opt-in road enrichment. Requests are globally serialized because the
- * native BRouter engine owns one task; missing tiles leave the honest local line.
- */
+function queueRoute<T>(request: () => Promise<T>) {
+  const next = nativeQueue.then(request, request);
+  nativeQueue = next.then(() => {}, () => {});
+  return next;
+}
+
+function roadEdge(edge: TripEdge, geometry: ResolvedGeometry): TripEdge {
+  return { ...edge, kind: 'road', points: geometry.points, distanceMeters: geometry.distanceMeters };
+}
+
+/** Reads cached paths independently of BRouter's single calculation queue. */
 export async function resolveTripEdges(
   path: string, stops: readonly StopLike[], options: ResolveTripEdgeOptions = {},
 ): Promise<TripEdge[]> {
   const edges = options.initialEdges ? options.initialEdges.map(edge => ({ ...edge })) : buildTripEdges(stops);
-  const run = async () => {
-    const installed = options.availableTiles instanceof Set ? options.availableTiles
-      : options.availableTiles ? new Set(options.availableTiles) : undefined;
-    const limit = Math.max(0, options.maxSegments ?? options.maxEdges ?? Number.POSITIVE_INFINITY);
-    const candidates: number[] = [];
-    const profile = options.profile ?? 'car';
-    const plannedGeometry = new Map<string, TripEdge>();
-    for (let index = 0; index < edges.length; index += 1) {
-      const edge = edges[index];
-      if (edge.kind !== 'local' || segmentKm(edge.points[0], edge.points.at(-1)!) * 1000 < (options.minDistanceMeters ?? 50)) continue;
-      if (installed && (!installed.has(roadTileForCoordinate(edge.points[0])) || !installed.has(roadTileForCoordinate(edge.points.at(-1)!)))) continue;
-      const geometryKey = geometryRequestKey(edge, profile);
-      if (!plannedGeometry.has(geometryKey) && plannedGeometry.size >= limit) continue;
-      plannedGeometry.set(geometryKey, edge);
-      candidates.push(index);
+  options.signal?.throwIfAborted();
+  const installed = options.availableTiles instanceof Set ? options.availableTiles
+    : options.availableTiles ? new Set(options.availableTiles) : undefined;
+  const limit = Math.max(0, options.maxSegments ?? options.maxEdges ?? Number.POSITIVE_INFINITY);
+  const candidates: { index: number; key: string }[] = [];
+  const profile = options.profile ?? 'car';
+  const plannedGeometry = new Map<string, TripEdge>();
+  for (let index = 0; index < edges.length; index += 1) {
+    const edge = edges[index];
+    if (edge.kind !== 'local' || segmentKm(edge.points[0], edge.points.at(-1)!) * 1000 < (options.minDistanceMeters ?? 50)) continue;
+    if (installed && (!installed.has(roadTileForCoordinate(edge.points[0])) || !installed.has(roadTileForCoordinate(edge.points.at(-1)!)))) continue;
+    const geometryKey = geometryRequestKey(edge, profile);
+    if (!plannedGeometry.has(geometryKey) && plannedGeometry.size >= limit) continue;
+    plannedGeometry.set(geometryKey, edge);
+    candidates.push({ index, key: geometryKey });
+  }
+  options.onProgress?.({ phase: 'cache', total: candidates.length, completed: 0, cached: 0, cachedUnavailable: 0, attempted: 0 });
+  const readyResults = await loadRoadCache(path, plannedGeometry, profile, options.roadRevision, options.signal);
+  const geometries = new Map(readyResults);
+  let attempted = 0, completed = 0, calculated = 0, cached = 0, cachedUnavailable = 0;
+  for (const { index, key } of candidates) {
+    const route = readyResults.get(key);
+    if (route) {
+      cached++;
+      edges[index] = roadEdge(edges[index], route);
     }
-    const geometries = new Map<string, ResolvedGeometry | undefined>(
-      await loadRoadCache(path, plannedGeometry, profile, options.roadRevision, options.signal),
-    );
-    let attempted = 0, completed = 0;
-    for (const index of candidates) {
-      options.signal?.throwIfAborted();
-      const edge = edges[index];
-      const geometryKey = geometryRequestKey(edge, profile);
-      try {
-        let geometry = geometries.get(geometryKey);
-        if (!geometries.has(geometryKey)) {
-          const cacheKey = options.roadRevision ? `${path}\u0000${options.roadRevision}\u0000${geometryKey}` : undefined;
-          geometry = cacheKey ? recallRoadGeometry(cacheKey) : undefined;
-          if (!geometry) {
-            attempted += 1;
-            geometry = await resolveOne(path, edge, profile, options.timeoutMs ?? 20_000, options.signal);
-            options.signal?.throwIfAborted();
-            if (cacheKey && geometry) rememberRoadGeometry(cacheKey, geometry);
-          }
-          geometries.set(geometryKey, geometry);
-        }
-        if (geometry) {
-          const updated = {
-            ...edge,
-            kind: 'road' as const,
-            points: geometry.points,
-            distanceMeters: geometry.distanceMeters,
-          };
-          edges[index] = updated;
-        }
-      } catch (error) {
-        if (options.signal?.aborted) throw error;
-        // Missing tiles, native unavailability and individual timeouts keep a local line.
-      }
-      completed += 1;
-      options.onUpdate?.(edges, edges[index], { attempted, completed, total: candidates.length });
-    }
+    else if (readyResults.has(key)) cachedUnavailable++;
+  }
+  if (cached) options.onCached?.(edges.slice());
+  const found = cached + cachedUnavailable;
+  let lastReport = 0;
+  const report = (force = false) => {
+    const now = performance.now();
+    if (!force && now - lastReport < 100) return;
+    lastReport = now;
+    options.onProgress?.({ phase: 'matching', total: candidates.length, completed: found + calculated,
+      cached, cachedUnavailable, attempted });
   };
-  const queued = nativeQueue.then(run, run);
-  nativeQueue = queued.then(() => {}, () => {});
-  await queued;
+  report(true);
+  for (const { index, key: geometryKey } of candidates) {
+    options.signal?.throwIfAborted();
+    const edge = edges[index];
+    try {
+      let geometry = geometries.get(geometryKey);
+      if (!geometries.has(geometryKey)) {
+        const cacheKey = options.roadRevision ? `${path}\u0000${options.roadRevision}\u0000${geometryKey}` : undefined;
+        geometry = cacheKey ? recallRoadGeometry(cacheKey) : undefined;
+        if (!geometry) {
+          attempted += 1;
+          geometry = await queueRoute(() => resolveOne(path, edge, profile, options.timeoutMs ?? 20_000, options.signal));
+          options.signal?.throwIfAborted();
+          if (cacheKey && geometry) rememberRoadGeometry(cacheKey, geometry);
+        }
+        geometries.set(geometryKey, geometry);
+      }
+      if (geometry && edge.kind !== 'road') edges[index] = roadEdge(edge, geometry);
+    } catch (error) {
+      if (options.signal?.aborted) throw error;
+      // Missing tiles, native unavailability and individual timeouts keep a local line.
+    }
+    completed += 1;
+    if (!readyResults.has(geometryKey)) calculated++;
+    options.onUpdate?.(edges, edges[index], { attempted, completed, total: candidates.length });
+    if (!readyResults.has(geometryKey)) report();
+  }
+  report(true);
   return edges;
 }
 

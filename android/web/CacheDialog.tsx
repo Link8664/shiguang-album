@@ -3,8 +3,8 @@ import { Database, RefreshCw, X } from 'lucide-react';
 import { read } from './library';
 import type { PhotoProgress } from './CoordinateProgress';
 
-type BackfillWork = { state: string; done: number; total: number; remaining: number; skipped: number; missingTiles?: string[] };
-type Backfill = { scan?: BackfillWork; weather?: BackfillWork; address?: BackfillWork; route?: BackfillWork };
+type BackfillWork = { state: string; done: number; total: number; remaining: number; skipped: number; retryAt?: number; missingTiles?: string[] };
+type Backfill = { scan?: BackfillWork; weather?: BackfillWork; address?: BackfillWork; route?: BackfillWork; canResume?: boolean };
 type CacheStatus = { locations: number; located: number; addresses: number; bytes: number; backfill?: Backfill };
 type WeatherCacheStatus = { ready: number; pending: number; failed: number; bytes: number };
 
@@ -16,17 +16,18 @@ function fileSize(bytes: number) {
 
 const workLabels: Record<string, string> = {
   idle: '未开始', preparing: '准备中', queued: '等待后台运行', running: '处理中', done: '本轮完成',
-  disabled: '未开启', missing: '缺少离线路网', paused: '已停止', error: '可重试',
+  disabled: '未开启', missing: '缺少离线路网', paused: '已暂停', error: '可重试',
+  retry: '等待重试', network: '等待联网', battery: '等待电量恢复', interrupted: '可继续',
 };
+const waitingStates = new Set(['queued', 'preparing', 'running', 'retry', 'network', 'battery']);
 
-function BackfillRow({ title, work, waiting, onRoadNetwork }: {
+function BackfillRow({ title, work, onRoadNetwork }: {
   title: string;
   work?: BackfillWork;
-  waiting?: string;
   onRoadNetwork?: () => void;
 }) {
   const state = work?.state ?? 'idle';
-  const label = state === 'queued' && waiting ? waiting : workLabels[state] ?? workLabels.idle;
+  const label = workLabels[state] ?? workLabels.idle;
   return <div className="cache-backfill-row">
     <div className="cache-backfill-title"><span>{title}</span><small>{label}</small></div>
     {work && work.total > 0 && <>
@@ -37,6 +38,8 @@ function BackfillRow({ title, work, waiting, onRoadNetwork }: {
       </small>
     </>}
     {work && work.skipped > 0 && <small>{work.skipped.toLocaleString()} 张本轮无结果</small>}
+    {work?.retryAt && <small>预计 {new Date(work.retryAt).toLocaleString('zh-CN',
+      { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })} 后重试</small>}
     {state === 'missing' && onRoadNetwork && <button type="button" onClick={onRoadNetwork}>查看并下载离线路网</button>}
   </div>;
 }
@@ -111,8 +114,8 @@ export default function CacheDialog({ path, progress, revision, working, paused,
   const close = () => { if (!working) onClose(); };
   const backfill = stats?.backfill;
   const busy = backfill && [backfill.scan, backfill.weather, backfill.address, backfill.route]
-    .some(task => task && ['queued', 'preparing', 'running'].includes(task.state));
-  const routeBusy = [backfill?.scan, backfill?.route].some(task => task && ['queued', 'preparing', 'running'].includes(task.state));
+    .some(task => task && waitingStates.has(task.state));
+  const routeBusy = [backfill?.scan, backfill?.route].some(task => task && waitingStates.has(task.state));
   return <dialog ref={dialog} className="cache-dialog" aria-labelledby="cache-dialog-title"
     onCancel={event => { event.preventDefault(); close(); }}
     onClick={event => { if (event.target === event.currentTarget) close(); }}>
@@ -136,12 +139,12 @@ export default function CacheDialog({ path, progress, revision, working, paused,
           <span>读取拍摄位置</span><span>{backfill.scan.done.toLocaleString()} / {backfill.scan.total.toLocaleString()} 张</span>
         </div>}
         <BackfillRow title="天气" work={backfill?.weather}/>
-        <BackfillRow title="地址" work={backfill?.address} waiting="等待网络与后台调度"/>
+        <BackfillRow title="地址" work={backfill?.address}/>
         <BackfillRow title="步行路线" work={backfill?.route} onRoadNetwork={onRoadNetwork}/>
         {backfillNotice && <small role="status">{backfillNotice}</small>}
         <div className="cache-actions">{busy
-          ? <a role="button" href={path + 'cancel-photo-backfill'} onClick={() => setBackfillNotice('')}>取消后台补全</a>
-          : <a role="button" href={path + 'queue-photo-backfill'}>开始后台补全</a>}
+          ? <a role="button" href={path + 'cancel-photo-backfill'} onClick={() => setBackfillNotice('')}>暂停后台补全</a>
+          : <a role="button" href={path + 'queue-photo-backfill'}>{backfill?.canResume ? '继续后台补全' : '开始后台补全'}</a>}
           {!routeBusy && <a role="button" href={path + 'queue-route-backfill'}>只匹配步行路线</a>}
         </div>
       </section>

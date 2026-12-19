@@ -101,13 +101,12 @@ final class PhotoAddressLookup extends SQLiteOpenHelper {
     }
 
     String cachedArea(double latitude, double longitude) {
-        if (!valid(latitude, longitude) || !permitted()) return null;
-        String result = cachedKey(areaKey(latitude, longitude));
+        String result = areaResult(latitude, longitude);
         return result == null || result.isEmpty() ? null : result;
     }
 
-    boolean areaProcessed(double latitude, double longitude) {
-        return cachedKey(areaKey(latitude, longitude)) != null;
+    String areaResult(double latitude, double longitude) {
+        return valid(latitude, longitude) && permitted() ? cachedKey(areaKey(latitude, longitude)) : null;
     }
 
     private String cachedKey(String key) {

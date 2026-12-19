@@ -36,6 +36,7 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -52,6 +53,8 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
     private static final int VERSION = 2;
     private static final String PREFS = "photo-weather";
     private static final String PREF_ENABLED = "enabled";
+    private static final String PREF_BACKFILL_PAUSED = "backfill-paused";
+    private static final String PREF_PROVIDER_RETRY = "provider-retry-at";
     private static final String ARCHIVE = "https://archive-api.open-meteo.com/v1/archive";
     private static final String FORECAST = "https://api.open-meteo.com/v1/forecast";
     private static final long FORECAST_TTL_MS = 6L * 60L * 60L * 1000L;
@@ -178,7 +181,7 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
 
     void resume() {
         if (!enabled()) return;
-        scheduleJob(0L);
+        scheduleEarliestDue();
         triggerWorker();
     }
 
@@ -223,29 +226,51 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
     }
 
     void cancelBackfill() {
+        preferences.edit().remove(PREF_BACKFILL_PAUSED).apply();
         synchronized (databaseLock) {
             SQLiteDatabase database = getWritableDatabase();
             database.delete("queue", "urgent=0 AND cache_key IN (SELECT cache_key FROM weather_backfill WHERE new_request=1)", null);
         }
     }
 
+    void setBackfillPaused(boolean paused) {
+        preferences.edit().putBoolean(PREF_BACKFILL_PAUSED, paused).apply();
+        if (!paused) resume();
+    }
+
     JSONObject backfillProgress() {
         JSONObject result = new JSONObject();
-        long total = 0, ready = 0, failed = 0;
+        long total = 0, ready = 0, failed = 0, firstRetry = 0;
         synchronized (databaseLock) {
             try (Cursor cursor = getReadableDatabase().rawQuery(
                     "SELECT COALESCE(SUM(t.photo_count),0),"
                     + " COALESCE(SUM(CASE WHEN w.state='ready' THEN t.photo_count ELSE 0 END),0),"
-                    + " COALESCE(SUM(CASE WHEN COALESCE(w.state,'')!='ready' AND q.cache_key IS NULL THEN t.photo_count ELSE 0 END),0)"
+                    + " COALESCE(SUM(CASE WHEN COALESCE(w.state,'')!='ready' AND q.cache_key IS NULL THEN t.photo_count ELSE 0 END),0),"
+                    + " COALESCE(MIN(CASE WHEN COALESCE(w.state,'')!='ready' AND q.cache_key IS NOT NULL THEN COALESCE(w.retry_at,0) END),0)"
                     + " FROM weather_backfill t LEFT JOIN weather w ON t.cache_key=w.cache_key"
                     + " LEFT JOIN queue q ON t.cache_key=q.cache_key", null)) {
-                if (cursor.moveToFirst()) { total = cursor.getLong(0); ready = cursor.getLong(1); failed = cursor.getLong(2); }
+                if (cursor.moveToFirst()) {
+                    total = cursor.getLong(0); ready = cursor.getLong(1); failed = cursor.getLong(2); firstRetry = cursor.getLong(3);
+                }
             }
         }
         put(result, "total", total);
         put(result, "done", ready);
         put(result, "skipped", failed);
-        put(result, "remaining", total - ready - failed);
+        long remaining = total - ready - failed;
+        put(result, "remaining", remaining);
+        long retry = Math.max(firstRetry, providerRetryAt());
+        String state;
+        if (remaining == 0) state = "done";
+        else if (preferences.getBoolean(PREF_BACKFILL_PAUSED, false)) state = "paused";
+        else if (!networkAvailable()) state = "network";
+        else if (retry > System.currentTimeMillis()) {
+            state = "retry";
+            put(result, "retryAt", retry);
+        } else {
+            synchronized (lifecycleLock) { state = activeDrainToken != 0L ? "running" : "queued"; }
+        }
+        put(result, "state", state);
         return result;
     }
 
@@ -355,7 +380,7 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
     }
 
     private void triggerWorker() {
-        if (!enabled() || !networkAvailable()) return;
+        if (!enabled() || !networkAvailable() || providerRetryAt() > System.currentTimeMillis()) return;
         synchronized (lifecycleLock) {
             if (workerScheduled && activeDrainToken != 0L) {
                 activeDrainForeground = true;
@@ -376,7 +401,7 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
                         drain(drainToken);
                     } finally {
                         List<Runnable> completions = new ArrayList<Runnable>();
-                        boolean rescheduleInBackground = false;
+                        boolean scheduleNext = false;
                         synchronized (lifecycleLock) {
                             for (int index = jobRuns.size() - 1; index >= 0; index--) {
                                 JobRun run = jobRuns.get(index);
@@ -387,9 +412,10 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
                             }
                             if (backgroundRescheduleDrainToken == drainToken) {
                                 backgroundRescheduleDrainToken = 0L;
-                                rescheduleInBackground = activeDrainToken == 0L;
+                                scheduleNext = activeDrainToken == 0L;
                             }
                             if (activeDrainToken == drainToken) {
+                                scheduleNext = true;
                                 activeDrainToken = 0L;
                                 activeDrainForeground = false;
                                 workerScheduled = false;
@@ -398,7 +424,7 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
                             }
                         }
                         for (Runnable completion : completions) completion.run();
-                        if (rescheduleInBackground) scheduleEarliestDue();
+                        if (scheduleNext) scheduleEarliestDue();
                     }
                 }
             });
@@ -433,7 +459,7 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
     private void drain(long drainToken) {
         int processed = 0;
         while (processed < MAX_BATCH && drainActive(drainToken)
-                && enabled() && networkAvailable()) {
+                && enabled() && networkAvailable() && providerRetryAt() <= System.currentTimeMillis()) {
             QueueEntry entry = nextQueueEntry();
             if (entry == null) break;
             final long expectedGeneration = generation;
@@ -452,6 +478,9 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
                 markPermanent(entry, expectedGeneration);
             } catch (RepresentativeUnavailableException failure) {
                 markUnavailable(entry, expectedGeneration);
+            } catch (WeatherRateLimit failure) {
+                preferences.edit().putLong(PREF_PROVIDER_RETRY, failure.until).apply();
+                break;
             } catch (IOException | JSONException | RuntimeException failure) {
                 storeFailure(entry, expectedGeneration);
             } finally {
@@ -461,8 +490,6 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
             }
             processed++;
         }
-        long delay = nextDelay();
-        if (drainActive(drainToken) && enabled() && delay >= 0L) scheduleJob(delay);
     }
 
     private boolean drainActive(long drainToken) {
@@ -478,7 +505,7 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
             String sql = "SELECT q.cache_key,q.lat_cell,q.lng_cell,q.zone,q.local_date,"
                     + "q.photo_uri,q.captured_at,q.change_token "
                     + "FROM queue q LEFT JOIN weather w ON w.cache_key=q.cache_key "
-                    + "WHERE COALESCE(w.retry_at,0)<=? ORDER BY q.urgent DESC,q.created_at LIMIT 1";
+                    + "WHERE COALESCE(w.retry_at,0)<=?" + workFilter() + " ORDER BY q.urgent DESC,q.created_at LIMIT 1";
             try (Cursor cursor = database.rawQuery(sql, new String[] {Long.toString(now)})) {
                 if (!cursor.moveToFirst()) return null;
                 return new QueueEntry(cursor.getString(0), cursor.getInt(1), cursor.getInt(2),
@@ -560,6 +587,7 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
             throw new RepresentativeUnavailableException();
         }
         int status = connection.getResponseCode();
+        if (status == 429) throw new WeatherRateLimit(retryAfter(connection.getHeaderField("Retry-After"), System.currentTimeMillis()));
         if (status == HttpURLConnection.HTTP_BAD_REQUEST
                 || status == HttpURLConnection.HTTP_NOT_FOUND) {
             throw new PermanentWeatherException(status);
@@ -864,12 +892,34 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
     private long nextDelay() {
         synchronized (databaseLock) {
             String sql = "SELECT MIN(COALESCE(w.retry_at,0)) FROM queue q "
-                    + "LEFT JOIN weather w ON w.cache_key=q.cache_key";
+                    + "LEFT JOIN weather w ON w.cache_key=q.cache_key WHERE 1=1" + workFilter();
             try (Cursor cursor = getReadableDatabase().rawQuery(sql, null)) {
                 if (!cursor.moveToFirst() || cursor.isNull(0)) return -1L;
                 return Math.max(0L, cursor.getLong(0) - System.currentTimeMillis());
             }
         }
+    }
+
+    private String workFilter() {
+        return preferences.getBoolean(PREF_BACKFILL_PAUSED, false)
+                ? " AND (q.urgent=1 OR NOT EXISTS(SELECT 1 FROM weather_backfill t WHERE t.cache_key=q.cache_key AND t.new_request=1))" : "";
+    }
+
+    private long providerRetryAt() { return preferences.getLong(PREF_PROVIDER_RETRY, 0L); }
+
+    static long retryAfter(String value, long now) {
+        if (value != null) {
+            String header = value.trim();
+            try {
+                long seconds = Long.parseLong(header);
+                if (seconds > 0) return Math.addExact(now, Math.multiplyExact(seconds, 1000L));
+            } catch (ArithmeticException | NumberFormatException invalid) { }
+            try {
+                long time = ZonedDateTime.parse(header, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli();
+                if (time > now) return time;
+            } catch (java.time.DateTimeException invalid) { }
+        }
+        return now + 5 * RETRY_BASE_MS;
     }
 
     private void scheduleEarliestDue() {
@@ -880,8 +930,10 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
 
     private void scheduleJob(long delay) {
         if (!enabled()) return;
+        delay = Math.max(delay, providerRetryAt() - System.currentTimeMillis());
         long target = System.currentTimeMillis() + Math.max(0L, delay);
         synchronized (lifecycleLock) {
+            if (activeDrainToken != 0L) return;
             if (scheduledForEpochMs > 0L && scheduledForEpochMs <= target + 1_000L) return;
         }
         try {
@@ -891,6 +943,7 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
                     new ComponentName(context, PhotoWeatherJobService.class))
                     .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
                     .setRequiresBatteryNotLow(true)
+                    .setBackoffCriteria(30_000L, JobInfo.BACKOFF_POLICY_LINEAR)
                     .setPersisted(false)
                     .setMinimumLatency(Math.max(0L, delay));
             if (scheduler.schedule(builder.build()) == JobScheduler.RESULT_SUCCESS) {
@@ -938,7 +991,7 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
                 == PackageManager.PERMISSION_GRANTED;
     }
 
-    private boolean networkAvailable() {
+    boolean networkAvailable() {
         try {
             ConnectivityManager manager = (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
             if (manager == null) return false;
@@ -1095,6 +1148,12 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
         PermanentWeatherException(int status) {
             super("Permanent weather HTTP " + status);
         }
+    }
+
+    private static final class WeatherRateLimit extends IOException {
+        private static final long serialVersionUID = 1L;
+        final long until;
+        WeatherRateLimit(long until) { this.until = until; }
     }
 
     private static final class RepresentativeUnavailableException extends IOException {

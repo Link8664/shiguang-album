@@ -9,6 +9,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.Build;
 import android.os.PersistableBundle;
 import android.os.SystemClock;
 
@@ -23,7 +24,9 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -32,7 +35,8 @@ import java.util.concurrent.TimeUnit;
 
 /** Shares a position scan across independently scheduled weather, address and walking work. */
 public final class PhotoBackfillJobService extends JobService {
-    private static final int SCAN = 491701, AREAS = 491702, ROUTES = 491703;
+    private static final int SCAN = 491701, AREAS = 491702, ROUTES = 491703, AREAS_NEXT = 491705, ROUTES_NEXT = 491706;
+    private static final int[] JOBS = {SCAN, AREAS, ROUTES, AREAS_NEXT, ROUTES_NEXT};
     private static final String PREFS = "photo-backfill-progress";
     private static final Object LOCK = new Object();
     private static final long WORK_WINDOW_MS = 180_000L;
@@ -47,15 +51,32 @@ public final class PhotoBackfillJobService extends JobService {
         JobScheduler scheduler = context.getSystemService(JobScheduler.class);
         if (scheduler == null) return false;
         synchronized (LOCK) {
-            for (int job : new int[]{SCAN, AREAS, ROUTES}) if (scheduler.getPendingJob(job) != null) return true;
+            for (int job : JOBS) if (scheduler.getPendingJob(job) != null) return true;
             SharedPreferences state = preferences(context);
             long batch = Math.max(System.currentTimeMillis(), state.getLong("batch", 0) + 1);
-            state.edit().putLong("batch", batch).remove("missingTiles").apply();
+            String revision = PhotoBackfillCheckpoint.libraryRevision(context);
+            boolean address = addressAllowed(context);
+            PhotoWeatherStore weather = PhotoWeatherStore.get(context);
+            if (revision != null && revision.equals(state.getString("preparedLibrary", ""))
+                    && (state.getBoolean("paused", false) || pendingWork(state.getString("route", "")) || pendingWork(state.getString("address", "")))
+                    && (!address || !"disabled".equals(state.getString("address", "")))
+                    && (!weather.enabled() || !"disabled".equals(state.getString("weather", "")))) {
+                state.edit().putLong("batch", batch).putBoolean("paused", false).apply();
+                if (weather.enabled()) {
+                    stage(context, "weather", "running");
+                    weather.setBackfillPaused(false);
+                }
+                if (address) resumeJob(context, scheduler, AREAS, batch, "address");
+                resumeJob(context, scheduler, ROUTES, batch, "route");
+                stage(context, "scan", "done");
+                return true;
+            }
+            state.edit().putLong("batch", batch).putBoolean("paused", false).remove("preparedLibrary").remove("missingTiles").apply();
             queuedAreas = null;
             queuedRoutes = null;
             write(context, "scan", "queued", 0, 0, 0);
-            write(context, "weather", PhotoWeatherStore.get(context).enabled() ? "preparing" : "disabled", 0, 0, 0);
-            write(context, "address", addressAllowed(context) ? "preparing" : "disabled", 0, 0, 0);
+            write(context, "weather", weather.enabled() ? "preparing" : "disabled", 0, 0, 0);
+            write(context, "address", address ? "preparing" : "disabled", 0, 0, 0);
             write(context, "route", "preparing", 0, 0, 0);
             if (schedule(context, scheduler, SCAN, batch)) return true;
             finishScanError(context);
@@ -63,18 +84,37 @@ public final class PhotoBackfillJobService extends JobService {
         }
     }
 
+    private static boolean pendingWork(String state) {
+        return "queued".equals(state) || "running".equals(state) || "network".equals(state)
+                || "battery".equals(state) || "paused".equals(state) || "error".equals(state);
+    }
+
+    private static void resumeJob(Context context, JobScheduler scheduler, int id, long batch, String task) {
+        if (!pendingWork(preferences(context).getString(task, ""))) return;
+        stage(context, task, "queued");
+        if (!schedule(context, scheduler, id, batch)) stage(context, task, "error");
+    }
+
     static boolean scheduleRoutes(Context context) {
         if (!PhotoWidgetProvider.hasRequiredPermissions(context)) return false;
         JobScheduler scheduler = context.getSystemService(JobScheduler.class);
         if (scheduler == null) return false;
         synchronized (LOCK) {
-            if (scheduler.getPendingJob(SCAN) != null || scheduler.getPendingJob(ROUTES) != null) return true;
+            if (scheduler.getPendingJob(SCAN) != null || scheduler.getPendingJob(ROUTES) != null
+                    || scheduler.getPendingJob(ROUTES_NEXT) != null) return true;
             SharedPreferences state = preferences(context);
             long batch = state.getLong("batch", 0);
             if (batch == 0) batch = System.currentTimeMillis();
-            state.edit().putLong("batch", batch).remove("missingTiles").apply();
-            queuedRoutes = null;
-            write(context, "route", "queued", 0, 0, 0);
+            state.edit().putLong("batch", batch).apply();
+            String revision = PhotoBackfillCheckpoint.libraryRevision(context);
+            if (revision != null && PhotoBackfillCheckpoint.exists(context, "route")
+                    && pendingWork(state.getString("route", ""))) stage(context, "route", "queued");
+            else {
+                queuedRoutes = null;
+                state.edit().remove("missingTiles").apply();
+                PhotoBackfillCheckpoint.clear(context, "route");
+                write(context, "route", "queued", 0, 0, 0);
+            }
             if (schedule(context, scheduler, ROUTES, batch)) return true;
             stage(context, "route", "error");
             return false;
@@ -85,10 +125,27 @@ public final class PhotoBackfillJobService extends JobService {
         if (scheduler == null) return false;
         PersistableBundle extras = new PersistableBundle();
         extras.putLong("batch", batch);
+        if (isAddress(job)) extras.putLong("addressEpoch", preferences(context).getLong("addressEpoch", 0));
         JobInfo.Builder request = new JobInfo.Builder(job, new ComponentName(context, PhotoBackfillJobService.class))
-                .setExtras(extras).setRequiresBatteryNotLow(true);
-        if (job == AREAS) request.setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY);
+                .setExtras(extras).setRequiresBatteryNotLow(true)
+                .setBackoffCriteria(30_000L, JobInfo.BACKOFF_POLICY_LINEAR);
+        if (isAddress(job)) request.setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY);
         return scheduler.schedule(request.build()) == JobScheduler.RESULT_SUCCESS;
+    }
+
+    static void pause(Context context) {
+        synchronized (LOCK) {
+            JobScheduler scheduler = context.getSystemService(JobScheduler.class);
+            if (scheduler == null) return;
+            SharedPreferences state = preferences(context);
+            state.edit().putBoolean("paused", true).putLong("batch", state.getLong("batch", 0) + 1).apply();
+            for (int job : JOBS) scheduler.cancel(job);
+            for (String key : new String[]{"scan", "weather", "address", "route"}) {
+                String phase = state.getString(key, "idle");
+                if (pendingWork(phase) || "preparing".equals(phase)) stage(context, key, "paused");
+            }
+            PhotoWeatherStore.get(context).setBackfillPaused(true);
+        }
     }
 
     static void cancel(Context context, boolean areasOnly) {
@@ -96,18 +153,24 @@ public final class PhotoBackfillJobService extends JobService {
             JobScheduler scheduler = context.getSystemService(JobScheduler.class);
             if (scheduler == null) return;
             queuedAreas = null;
-            scheduler.cancel(AREAS);
-            stage(context, "address", "paused");
-            if (areasOnly) return;
             SharedPreferences state = preferences(context);
-            state.edit().putLong("batch", state.getLong("batch", 0) + 1).apply();
+            state.edit().putLong("addressEpoch", state.getLong("addressEpoch", 0) + 1).apply();
+            scheduler.cancel(AREAS);
+            scheduler.cancel(AREAS_NEXT);
+            PhotoBackfillCheckpoint.clear(context, "address");
+            stage(context, "address", "idle");
+            if (areasOnly) return;
+            state.edit().putLong("batch", state.getLong("batch", 0) + 1)
+                    .remove("paused").remove("preparedLibrary").apply();
             queuedRoutes = null;
+            PhotoBackfillCheckpoint.clear(context, "route");
             scheduler.cancel(SCAN);
             scheduler.cancel(ROUTES);
+            scheduler.cancel(ROUTES_NEXT);
             PhotoWeatherStore.get(context).cancelBackfill();
             stage(context, "scan", "idle");
-            stage(context, "weather", "paused");
-            stage(context, "route", "paused");
+            stage(context, "weather", "idle");
+            stage(context, "route", "idle");
         }
     }
 
@@ -115,17 +178,39 @@ public final class PhotoBackfillJobService extends JobService {
         PhotoWeatherStore weather = PhotoWeatherStore.get(context);
         JSONObject scan = row(context, "scan"), weatherRow = row(context, "weather");
         if (!weather.enabled()) weatherRow.put("state", "disabled");
-        else if ("running".equals(weatherRow.optString("state"))) {
+        else if ("running".equals(weatherRow.optString("state")) || "paused".equals(weatherRow.optString("state")))
             weatherRow = weather.backfillProgress();
-            weatherRow.put("state", weatherRow.getLong("remaining") == 0 ? "done" : "running");
-        }
         JSONObject addresses = row(context, "address");
         if (!addressAllowed(context)) addresses.put("state", "disabled");
         JSONObject routes = row(context, "route");
         String tiles = preferences(context).getString("missingTiles", "[]");
+        JobScheduler scheduler = context.getSystemService(JobScheduler.class);
+        boolean hasScan = scheduler != null && scheduler.getPendingJob(SCAN) != null;
+        boolean hasAddress = scheduled(scheduler, AREAS, AREAS_NEXT);
+        boolean hasRoute = scheduled(scheduler, ROUTES, ROUTES_NEXT);
+        boolean interrupted = markInterrupted(scan, hasScan) | markInterrupted(addresses, hasScan || hasAddress)
+                | markInterrupted(routes, hasScan || hasRoute);
+        if ("queued".equals(addresses.optString("state")) && !weather.networkAvailable()) addresses.put("state", "network");
         return new JSONObject().put("scan", scan).put("weather", weatherRow).put("address", addresses)
+                .put("canResume", preferences(context).getBoolean("paused", false) || interrupted)
                 .put("route", routes.put("missingTiles", new JSONArray(tiles)));
     }
+
+    private static boolean scheduled(JobScheduler scheduler, int current, int next) {
+        return scheduler != null && (scheduler.getPendingJob(current) != null || scheduler.getPendingJob(next) != null);
+    }
+
+    private static boolean markInterrupted(JSONObject row, boolean scheduled) throws Exception {
+        String state = row.optString("state");
+        if (!scheduled && ("preparing".equals(state) || "queued".equals(state) || "running".equals(state)
+                || "network".equals(state) || "battery".equals(state))) {
+            row.put("state", "interrupted");
+            return true;
+        }
+        return false;
+    }
+
+    private static boolean isAddress(int id) { return id == AREAS || id == AREAS_NEXT; }
 
     private static JSONObject row(Context app, String key) throws Exception {
         SharedPreferences state = preferences(app);
@@ -160,7 +245,8 @@ public final class PhotoBackfillJobService extends JobService {
         return active.get(parameters.getJobId()) == parameters
                 && batch(parameters) == preferences(this).getLong("batch", 0)
                 && PhotoWidgetProvider.hasRequiredPermissions(this)
-                && (parameters.getJobId() != AREAS || addressAllowed(this));
+                && (!isAddress(parameters.getJobId()) || addressAllowed(this) && parameters.getExtras().getLong("addressEpoch")
+                        == preferences(this).getLong("addressEpoch", 0));
     }
 
     private static long batch(JobParameters parameters) { return parameters.getExtras().getLong("batch"); }
@@ -183,12 +269,28 @@ public final class PhotoBackfillJobService extends JobService {
         try {
             if (!allowed(parameters)) return;
             if (parameters.getJobId() == SCAN) prepare(parameters);
-            else if (parameters.getJobId() == AREAS) more = fillAreas(parameters);
+            else if (isAddress(parameters.getJobId())) more = fillAreas(parameters);
             else more = fillRoutes(parameters);
         } catch (Exception unavailable) {
             if (allowed(parameters)) fail(parameters);
         } finally {
-            if (active.remove(parameters.getJobId(), parameters)) jobFinished(parameters, more);
+            boolean continueWork = more;
+            ui.post(() -> finish(parameters, continueWork));
+        }
+    }
+
+    private void finish(JobParameters parameters, boolean continueWork) {
+        synchronized (LOCK) {
+            int id = parameters.getJobId();
+            boolean stillAllowed = allowed(parameters);
+            if (!active.remove(id, parameters)) return;
+            jobFinished(parameters, false);
+            if (!continueWork || !stillAllowed) return;
+            // Voluntary work windows are successful. Use a fresh job rather than failure retry/backoff.
+            int next = id == AREAS ? AREAS_NEXT : id == AREAS_NEXT ? AREAS : id == ROUTES ? ROUTES_NEXT : ROUTES;
+            if (!schedule(this, getSystemService(JobScheduler.class), next, batch(parameters))) {
+                stage(this, isAddress(id) ? "address" : "route", "error");
+            }
         }
     }
 
@@ -196,7 +298,7 @@ public final class PhotoBackfillJobService extends JobService {
         synchronized (LOCK) {
             if (batch(parameters) != preferences(this).getLong("batch", 0)) return;
             if (parameters.getJobId() == SCAN) finishScanError(this);
-            else stage(this, parameters.getJobId() == AREAS ? "address" : "route", "error");
+            else stage(this, isAddress(parameters.getJobId()) ? "address" : "route", "error");
         }
     }
 
@@ -208,7 +310,9 @@ public final class PhotoBackfillJobService extends JobService {
 
     private void prepare(JobParameters parameters) throws Exception {
         PhotoWeatherStore weather = PhotoWeatherStore.get(this);
+        String revision = PhotoBackfillCheckpoint.libraryRevision(this);
         Scan plan = scan(parameters, weather.enabled(), addressAllowed(this), true);
+        if (!Objects.equals(revision, PhotoBackfillCheckpoint.libraryRevision(this))) revision = null;
         if (!allowed(parameters)) return;
         JobScheduler scheduler = getSystemService(JobScheduler.class);
         synchronized (LOCK) {
@@ -216,17 +320,23 @@ public final class PhotoBackfillJobService extends JobService {
             stage(this, "scan", "done");
             if (addressAllowed(this)) {
                 queuedAreas = plan.areas;
-                write(this, "address", plan.areas.total == 0 ? "done" : "queued", 0, plan.areas.total, 0);
+                saveAreaInputs(plan.areas, revision);
+                saveProgress("address", plan.areas.total == 0 ? "done" : "queued", plan.areas, null);
                 if (plan.areas.total > 0 && !schedule(this, scheduler, AREAS, batch(parameters))) stage(this, "address", "error");
             }
             queuedRoutes = plan.routes;
-            write(this, "route", plan.routes.total == 0 ? "done" : "queued", 0, plan.routes.total, 0);
+            saveRouteInputs(plan.routes, revision);
+            saveProgress("route", plan.routes.total == 0 ? "done" : "queued", plan.routes, plan.routes);
             if (plan.routes.total > 0 && !schedule(this, scheduler, ROUTES, batch(parameters))) stage(this, "route", "error");
         }
-        if (!weather.enabled()) return;
+        if (!weather.enabled()) {
+            prepared(parameters, revision);
+            return;
+        }
         synchronized (LOCK) {
             if (!allowed(parameters)) return;
             weather.trackBackfill(plan.weatherCounts);
+            weather.setBackfillPaused(false);
         }
         ArrayList<PhotoWeatherStore.Request> batch = new ArrayList<>(64);
         for (PhotoWeatherStore.Request request : plan.weather.values()) {
@@ -239,6 +349,13 @@ public final class PhotoBackfillJobService extends JobService {
         }
         if (!batch.isEmpty()) queueWeather(parameters, weather, batch);
         report(parameters, "weather", "running", 0, plan.weatherPhotos, 0);
+        prepared(parameters, revision);
+    }
+
+    private void prepared(JobParameters parameters, String revision) {
+        synchronized (LOCK) {
+            if (allowed(parameters) && revision != null) preferences(this).edit().putString("preparedLibrary", revision).apply();
+        }
     }
 
     private void queueWeather(JobParameters job, PhotoWeatherStore weather, ArrayList<PhotoWeatherStore.Request> requests) {
@@ -284,33 +401,45 @@ public final class PhotoBackfillJobService extends JobService {
     private boolean fillAreas(JobParameters job) throws Exception {
         AreaPlan plan;
         synchronized (LOCK) { plan = queuedAreas; }
-        if (plan == null) plan = scan(job, false, true, false).areas;
-        report(job, "address", "running", plan.matched, plan.total, plan.skipped);
+        String revision = PhotoBackfillCheckpoint.libraryRevision(this);
+        if (plan == null) plan = loadAreas(revision);
+        if (plan == null) {
+            plan = scan(job, false, true, false).areas;
+            synchronized (LOCK) {
+                if (!allowed(job)) return false;
+                saveAreaInputs(plan, Objects.equals(revision, PhotoBackfillCheckpoint.libraryRevision(this)) ? revision : null);
+            }
+        }
+        synchronized (LOCK) { if (allowed(job)) queuedAreas = plan; }
+        ArrayList<Area> work = new ArrayList<>(plan.groups.values());
+        reportProgress(job, "address", "running", plan, null);
         long deadline = SystemClock.elapsedRealtime() + WORK_WINDOW_MS;
         PhotoAddressLookup lookup = new PhotoAddressLookup(getApplicationContext());
         try {
-            for (Area item : plan.groups.values()) {
+            while (plan.cursor < work.size()) {
                 if (!allowed(job)) return false;
-                if (item.finished) continue;
                 if (SystemClock.elapsedRealtime() >= deadline) return saveAreas(job, plan);
-                String label = lookup.cachedArea(item.lat, item.lng);
-                if (label == null && !lookup.areaProcessed(item.lat, item.lng)) {
+                Area item = work.get(plan.cursor);
+                String label = lookup.areaResult(item.lat, item.lng);
+                boolean timedOut = false;
+                if (label == null) {
                     CountDownLatch resolved = new CountDownLatch(1);
                     String[] result = new String[1];
                     ui.post(() -> lookup.lookupArea(item.lat, item.lng, () -> allowed(job), (value, error) -> {
                         result[0] = value;
                         resolved.countDown();
                     }));
-                    if (!resolved.await(12, TimeUnit.SECONDS)) return saveAreas(job, plan);
+                    timedOut = !resolved.await(12, TimeUnit.SECONDS);
                     label = result[0];
                 }
                 if (!allowed(job)) return false;
-                item.finished = true;
+                plan.cursor++;
                 if (label == null || label.isEmpty()) plan.skipped += item.photos;
                 else plan.matched += item.photos;
-                if (plan.shouldReport()) report(job, "address", "running", plan.matched, plan.total, plan.skipped);
+                if (timedOut) return saveAreas(job, plan);
+                if (plan.shouldReport()) reportProgress(job, "address", "running", plan, null);
             }
-            report(job, "address", "done", plan.matched, plan.total, plan.skipped);
+            reportProgress(job, "address", "done", plan, null);
             synchronized (LOCK) { if (allowed(job)) queuedAreas = null; }
             return false;
         } finally { ui.post(lookup::close); }
@@ -320,7 +449,7 @@ public final class PhotoBackfillJobService extends JobService {
         synchronized (LOCK) {
             if (!allowed(job)) return false;
             queuedAreas = plan;
-            write(this, "address", "queued", plan.matched, plan.total, plan.skipped);
+            saveProgress("address", "queued", plan, null);
             return true;
         }
     }
@@ -328,22 +457,32 @@ public final class PhotoBackfillJobService extends JobService {
     private boolean fillRoutes(JobParameters job) throws Exception {
         RoutePlan plan;
         synchronized (LOCK) { plan = queuedRoutes; }
-        if (plan == null) plan = scan(job, false, false, true).routes;
+        String revision = PhotoBackfillCheckpoint.libraryRevision(this);
+        if (plan == null) plan = loadRoutes(revision);
+        if (plan == null) {
+            plan = scan(job, false, false, true).routes;
+            synchronized (LOCK) {
+                if (!allowed(job)) return false;
+                saveRouteInputs(plan, Objects.equals(revision, PhotoBackfillCheckpoint.libraryRevision(this)) ? revision : null);
+            }
+        }
+        synchronized (LOCK) { if (allowed(job)) queuedRoutes = plan; }
+        ArrayList<RoutePair> work = new ArrayList<>(plan.pairs.values());
         long deadline = SystemClock.elapsedRealtime() + WORK_WINDOW_MS;
         try (OfflineRoadNetwork roads = new OfflineRoadNetwork(this)) {
             OfflineRoadNetwork.WalkingBackfill matcher = roads.new WalkingBackfill();
             if (!matcher.revision.equals(plan.revision)) plan.reset(matcher.revision);
-            report(job, "route", "running", plan.matched, plan.total, plan.skipped);
-            for (RoutePair pair : plan.pairs.values()) {
+            reportProgress(job, "route", "running", plan, plan);
+            while (plan.cursor < work.size()) {
                 if (!allowed(job)) return false;
-                if (pair.finished) continue;
                 if (SystemClock.elapsedRealtime() >= deadline) return saveRoutes(job, plan, true);
+                RoutePair pair = work.get(plan.cursor);
                 String status = matcher.match(pair.from, pair.to, plan.missingTiles, () -> allowed(job));
                 if ("interrupted".equals(status)) return saveRoutes(job, plan, true);
-                pair.finished = true;
+                plan.cursor++;
                 if ("ready".equals(status)) plan.matched += pair.photos;
                 else if (!"missing".equals(status)) plan.skipped += pair.photos;
-                if (plan.shouldReport()) report(job, "route", "running", plan.matched, plan.total, plan.skipped);
+                if (plan.shouldReport()) reportProgress(job, "route", "running", plan, plan);
             }
             return saveRoutes(job, plan, false);
         }
@@ -354,14 +493,107 @@ public final class PhotoBackfillJobService extends JobService {
             if (!allowed(job)) return false;
             queuedRoutes = willResume ? plan : null;
             String state = willResume ? "queued" : plan.missingTiles.isEmpty() ? "done" : "missing";
-            write(this, "route", state, plan.matched, plan.total, plan.skipped);
-            preferences(this).edit().putString("missingTiles", new JSONArray(plan.missingTiles).toString()).apply();
+            saveProgress("route", state, plan, plan);
             return willResume;
         }
     }
 
+    private void reportProgress(JobParameters job, String key, String state, Progress plan, RoutePlan routes) {
+        synchronized (LOCK) {
+            if (allowed(job)) saveProgress(key, state, plan, routes);
+        }
+    }
+
+    private void saveProgress(String key, String state, Progress plan, RoutePlan routes) {
+        SharedPreferences.Editor edit = preferences(this).edit().putString(key, state)
+                .putString(key + "Plan", plan.token).putInt(key + "Cursor", plan.cursor)
+                .putInt(key + "Total", plan.total).putInt(key + "Done", plan.matched).putInt(key + "Skipped", plan.skipped);
+        if (routes != null) edit.putString("routeRevision", routes.revision)
+                .putString("missingTiles", new JSONArray(routes.missingTiles).toString());
+        edit.apply();
+    }
+
+    private void restoreProgress(String key, String token, int length, Progress plan) {
+        plan.token = token;
+        SharedPreferences values = preferences(this);
+        if (!token.equals(values.getString(key + "Plan", ""))) return;
+        plan.cursor = Math.max(0, Math.min(length, values.getInt(key + "Cursor", 0)));
+        plan.matched = values.getInt(key + "Done", 0);
+        plan.skipped = values.getInt(key + "Skipped", 0);
+    }
+
+    private void saveAreaInputs(AreaPlan plan, String revision) throws Exception {
+        if (revision == null) { PhotoBackfillCheckpoint.clear(this, "address"); return; }
+        JSONArray items = new JSONArray();
+        for (Area group : plan.groups.values()) items.put(new JSONArray().put(group.lat).put(group.lng).put(group.photos));
+        PhotoBackfillCheckpoint.write(this, "address", revision, plan.token, items);
+    }
+
+    private AreaPlan loadAreas(String revision) {
+        JSONObject input = PhotoBackfillCheckpoint.read(this, "address", revision);
+        if (input == null) return null;
+        try {
+            AreaPlan plan = new AreaPlan();
+            JSONArray values = input.getJSONArray("items");
+            for (int i = 0; i < values.length(); i++) {
+                JSONArray value = values.getJSONArray(i);
+                Area area = new Area(value.getDouble(0), value.getDouble(1));
+                area.photos = value.getInt(2);
+                plan.groups.put(PhotoAddressLookup.areaKey(area.lat, area.lng), area);
+                plan.total += area.photos;
+            }
+            restoreProgress("address", input.getString("token"), plan.groups.size(), plan);
+            return plan;
+        } catch (Exception incomplete) { return null; }
+    }
+
+    private void saveRouteInputs(RoutePlan plan, String revision) throws Exception {
+        if (revision == null) { PhotoBackfillCheckpoint.clear(this, "route"); return; }
+        JSONArray items = new JSONArray();
+        for (RoutePair pair : plan.pairs.values()) items.put(new JSONArray().put(pair.from[0]).put(pair.from[1])
+                .put(pair.to[0]).put(pair.to[1]).put(pair.photos));
+        PhotoBackfillCheckpoint.write(this, "route", revision, plan.token, items);
+    }
+
+    private RoutePlan loadRoutes(String revision) {
+        JSONObject input = PhotoBackfillCheckpoint.read(this, "route", revision);
+        if (input == null) return null;
+        try {
+            RoutePlan plan = new RoutePlan();
+            JSONArray values = input.getJSONArray("items");
+            for (int i = 0; i < values.length(); i++) {
+                JSONArray value = values.getJSONArray(i);
+                double[] from = {value.getDouble(0), value.getDouble(1)}, to = {value.getDouble(2), value.getDouble(3)};
+                RoutePair pair = new RoutePair(from, to);
+                pair.photos = value.getInt(4);
+                plan.pairs.put(Integer.toString(i), pair);
+                plan.total += pair.photos;
+            }
+            restoreProgress("route", input.getString("token"), plan.pairs.size(), plan);
+            SharedPreferences valuesState = preferences(this);
+            if (plan.token.equals(valuesState.getString("routePlan", ""))) {
+                plan.revision = valuesState.getString("routeRevision", null);
+                JSONArray missing = new JSONArray(valuesState.getString("missingTiles", "[]"));
+                for (int i = 0; i < missing.length(); i++) plan.missingTiles.add(missing.getString(i));
+            }
+            return plan;
+        } catch (Exception incomplete) { return null; }
+    }
+
     @Override public boolean onStopJob(JobParameters parameters) {
-        return active.remove(parameters.getJobId(), parameters);
+        synchronized (LOCK) {
+            boolean canResume = allowed(parameters);
+            if (!active.remove(parameters.getJobId(), parameters) || !canResume) return false;
+            String state = "queued";
+            if (Build.VERSION.SDK_INT >= 31) {
+                int reason = parameters.getStopReason();
+                if (reason == JobParameters.STOP_REASON_CONSTRAINT_CONNECTIVITY) state = "network";
+                else if (reason == JobParameters.STOP_REASON_CONSTRAINT_BATTERY_NOT_LOW) state = "battery";
+            }
+            int id = parameters.getJobId();
+            stage(this, id == SCAN ? "scan" : isAddress(id) ? "address" : "route", state);
+            return true;
+        }
     }
 
     @Override public void onDestroy() {
@@ -371,7 +603,8 @@ public final class PhotoBackfillJobService extends JobService {
     }
 
     private static class Progress {
-        int total, matched, skipped;
+        int total, matched, skipped, cursor;
+        String token = UUID.randomUUID().toString();
         long lastUpdate;
         boolean shouldReport() {
             long now = SystemClock.elapsedRealtime();
@@ -384,7 +617,6 @@ public final class PhotoBackfillJobService extends JobService {
     private static final class Area {
         final double lat, lng;
         int photos;
-        boolean finished;
         Area(double lat, double lng) { this.lat = lat; this.lng = lng; }
     }
 
@@ -406,7 +638,6 @@ public final class PhotoBackfillJobService extends JobService {
     private static final class RoutePair {
         final double[] from, to;
         int photos;
-        boolean finished;
         RoutePair(double[] from, double[] to) { this.from = from; this.to = to; }
     }
 
@@ -416,10 +647,10 @@ public final class PhotoBackfillJobService extends JobService {
         String revision;
         void reset(String current) {
             revision = current;
+            cursor = 0;
             matched = 0;
             skipped = 0;
             missingTiles.clear();
-            for (RoutePair pair : pairs.values()) pair.finished = false;
         }
     }
 

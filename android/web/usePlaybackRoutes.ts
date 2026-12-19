@@ -4,6 +4,7 @@ import {
   resolveTripEdges,
   roadTileForCoordinate,
   type TripEdge,
+  type RoutePreparationProgress,
 } from './roadRoutes.ts';
 import type { TrailStop } from './trail.ts';
 
@@ -12,7 +13,7 @@ export type PlaybackRouteMode = 'photo' | 'car' | 'foot';
 export type PlaybackRouteResult = {
   plan?: { tripId: number; mode: PlaybackRouteMode; edges: readonly TripEdge[] };
   status: 'photo' | 'checking' | 'resolving' | 'resolved' | 'unavailable' | 'approximate';
-  progress?: { done: number; total: number };
+  progress?: RoutePreparationProgress;
   busy: boolean;
 };
 
@@ -141,6 +142,7 @@ export function usePlaybackRoutes(
 
       publish({ status: 'resolving', busy: true });
       let resolved: TripEdge[];
+      let work: RoutePreparationProgress | undefined;
       try {
         resolved = await resolveTripEdges(query.path, tripStops, {
           profile: query.mode,
@@ -149,12 +151,13 @@ export function usePlaybackRoutes(
           initialEdges: classified,
           availableTiles: installed,
           roadRevision: roadStatus.revision,
-          onUpdate: (_edges, _edge, progress) => {
+          onProgress: progress => {
             if (signal.aborted) return;
+            work = progress;
             setState({
               query,
               status: 'resolving',
-              progress: { done: progress.completed, total: progress.total },
+              progress,
               busy: true,
             });
           },
@@ -167,6 +170,7 @@ export function usePlaybackRoutes(
       publish({
         plan: { tripId: query.tripId!, mode: query.mode, edges: resolved },
         status: resolved.some(edge => edge.kind === 'road') ? 'resolved' : 'approximate',
+        progress: work,
         busy: false,
       });
     }).catch(() => {

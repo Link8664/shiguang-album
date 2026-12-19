@@ -954,7 +954,7 @@ public final class MainActivity extends Activity {
                     boolean queued = PhotoBackfillJobService.scheduleRoutes(MainActivity.this);
                     nativeEvent("album-backfill-queued", queued ? "true" : "false");
                 }
-                if (url.equals(LOCAL + current.path + "cancel-photo-backfill")) PhotoBackfillJobService.cancel(MainActivity.this, false);
+                if (url.equals(LOCAL + current.path + "cancel-photo-backfill")) PhotoBackfillJobService.pause(MainActivity.this);
                 if (url.equals(LOCAL + current.path + "birthday-toggle")) toggleBirthdays();
                 if (url.equals(LOCAL + current.path + "weather-source")) {
                     try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://open-meteo.com/en/license"))); }
@@ -1599,6 +1599,9 @@ public final class MainActivity extends Activity {
         if (parts.length == 4 && "locations".equals(parts[0])) {
             return json(active.library.locations(parts[1], Integer.parseInt(parts[2]),
                     Integer.parseInt(parts[3])).toString());
+        }
+        if (parts.length == 2 && "photo-location-references".equals(parts[0])) {
+            return json(active.library.nearbyPhotoPositions(parts[1]).toString());
         }
         if (parts.length == 2 && "photo-address".equals(parts[0])) {
             JSONObject position = active.library.addressPosition(parts[1]);

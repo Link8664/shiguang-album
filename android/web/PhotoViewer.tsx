@@ -28,6 +28,7 @@ type PhotoViewerProps = {
   weather?: WeatherDisplay;
   weatherStatus?: string;
   contextDate?: string;
+  estimateStatus?: string;
 };
 
 type PointerStart = { id: number; x: number; y: number };
@@ -52,6 +53,7 @@ export default function PhotoViewer({
   weather,
   weatherStatus,
   contextDate,
+  estimateStatus,
 }: PhotoViewerProps) {
   const privacyCover = useContext(PrivacyCoverContext);
   const index = photos.findIndex(item => item.id === photo.id);
@@ -220,6 +222,7 @@ export default function PhotoViewer({
             </a>
           )}
         </div>
+        {estimateStatus && <small className="photo-viewer__estimate-status" role="status">{estimateStatus}</small>}
         {addressError && <p className="photo-viewer__address-error" role="status">{addressError}</p>}
         {(celebrations.length > 0 || weather || weatherStatus) && <div className="photo-viewer-context">
           {contextDate && contextDate !== photo.takenAt.slice(0, 10) && <small className="photo-context-date">拍摄地日期 {contextDate}</small>}

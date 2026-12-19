@@ -151,7 +151,8 @@ test('道路匹配在回放和分享之间复用，路线方式和路网版本�
   ];
   const originalFetch = globalThis.fetch;
   let requests = 0;
-  globalThis.fetch = (async () => {
+  globalThis.fetch = (async (input: string) => {
+    if (input.includes('/road-cached/')) return new Response(null, { status: 404 });
     requests++;
     return new Response(JSON.stringify({ status: 'ready', points: [[30, 120], [30.005, 120.006], [30.01, 120.01]] }));
   }) as typeof fetch;
@@ -165,6 +166,45 @@ test('道路匹配在回放和分享之间复用，路线方式和路网版本�
     await resolveTripEdges('/route-cache-test/', stops, { profile: 'car', roadRevision: 'r2' });
     assert.equal(requests, 3);
   } finally { globalThis.fetch = originalFetch; }
+});
+
+test('已匹配与无结果缓存都在算路队列外读取', { timeout: 2500 }, async () => {
+  const stops = Array.from({ length: 3 }, (_, index) => stop(
+    photo(String(index), 31.23 + index * .003, 121.47, '2026-12-18T08:00:00Z'),
+  ));
+  const original = globalThis.fetch;
+  let unblock!: () => void, started!: () => void;
+  const gate = new Promise<void>(resolve => { unblock = resolve; });
+  const blocking = new Promise<void>(resolve => { started = resolve; });
+  let cacheHits = 0, unavailable = 0, frontCalls = 0;
+  globalThis.fetch = (async (url: string) => {
+    if (url.includes('/road-cached/')) {
+      return Response.json({ revision: 'ready-fixture', routes: [
+        { status: 'ready', points: [[31.23, 121.47], [31.233, 121.47]], cached: true },
+        { status: 'unavailable', cached: true },
+      ] });
+    }
+    assert.ok(url.startsWith('/blocked-engine/'));
+    frontCalls++;
+    const payload = routePayload(url);
+    started();
+    await gate;
+    return Response.json({ id: payload.id, status: 'ready', points: [payload.from, payload.to] });
+  }) as typeof fetch;
+  const running = resolveTripEdges('/blocked-engine/', stops.slice(0, 2));
+  try {
+    await blocking;
+    const cached = await resolveTripEdges('/warm-cache/', stops, { profile: 'foot', roadRevision: 'ready-fixture',
+      onProgress: state => { cacheHits = state.cached; unavailable = state.cachedUnavailable; } });
+    assert.deepEqual(cached.map(edge => edge.kind), ['road', 'local']);
+    assert.equal(cacheHits, 1);
+    assert.equal(unavailable, 1);
+    assert.equal(frontCalls, 1);
+  } finally {
+    unblock();
+    await running;
+    globalThis.fetch = original;
+  }
 });
 
 test('长行程批量读取已有步行缓存，只提交缺少的路段', async () => {
