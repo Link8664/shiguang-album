@@ -57,8 +57,12 @@ public final class PhotoBackfillJobService extends JobService {
             String revision = PhotoBackfillCheckpoint.libraryRevision(context);
             boolean address = addressAllowed(context);
             PhotoWeatherStore weather = PhotoWeatherStore.get(context);
-            if (revision != null && revision.equals(state.getString("preparedLibrary", ""))
-                    && (state.getBoolean("paused", false) || pendingWork(state.getString("route", "")) || pendingWork(state.getString("address", "")))
+            boolean sameLibrary = revision != null && revision.equals(state.getString("preparedLibrary", ""));
+            boolean weatherPending = sameLibrary && weather.enabled() && pendingWork(state.getString("weather", ""))
+                    && weather.backfillProgress().optLong("remaining") > 0L;
+            if (sameLibrary
+                    && (state.getBoolean("paused", false) || weatherPending
+                    || pendingWork(state.getString("route", "")) || pendingWork(state.getString("address", "")))
                     && (!address || !"disabled".equals(state.getString("address", "")))
                     && (!weather.enabled() || !"disabled".equals(state.getString("weather", "")))) {
                 state.edit().putLong("batch", batch).putBoolean("paused", false).apply();
@@ -190,6 +194,7 @@ public final class PhotoBackfillJobService extends JobService {
         boolean hasRoute = scheduled(scheduler, ROUTES, ROUTES_NEXT);
         boolean interrupted = markInterrupted(scan, hasScan) | markInterrupted(addresses, hasScan || hasAddress)
                 | markInterrupted(routes, hasScan || hasRoute);
+        interrupted = interrupted || "interrupted".equals(weatherRow.optString("state"));
         if ("queued".equals(addresses.optString("state")) && !weather.networkAvailable()) addresses.put("state", "network");
         return new JSONObject().put("scan", scan).put("weather", weatherRow).put("address", addresses)
                 .put("canResume", preferences(context).getBoolean("paused", false) || interrupted)
@@ -349,6 +354,7 @@ public final class PhotoBackfillJobService extends JobService {
         }
         if (!batch.isEmpty()) queueWeather(parameters, weather, batch);
         report(parameters, "weather", "running", 0, plan.weatherPhotos, 0);
+        weather.resume();
         prepared(parameters, revision);
     }
 

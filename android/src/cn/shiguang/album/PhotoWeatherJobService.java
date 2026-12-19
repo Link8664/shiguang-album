@@ -2,6 +2,7 @@ package cn.shiguang.album;
 
 import android.app.job.JobParameters;
 import android.app.job.JobService;
+import android.os.Build;
 
 /** Resumes the private weather queue under JobScheduler's network and battery constraints. */
 public final class PhotoWeatherJobService extends JobService {
@@ -33,7 +34,8 @@ public final class PhotoWeatherJobService extends JobService {
             active = null;
             PhotoWeatherStore.JobRun run = activeRun;
             activeRun = null;
-            PhotoWeatherStore.get(this).stopJob(run);
+            int reason = Build.VERSION.SDK_INT >= 31 ? parameters.getStopReason() : -1;
+            PhotoWeatherStore.get(this).stopJob(run, reason);
         }
         return PhotoWeatherStore.get(this).enabled();
     }

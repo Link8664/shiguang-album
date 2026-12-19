@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Database, RefreshCw, X } from 'lucide-react';
 import { read } from './library';
 import type { PhotoProgress } from './CoordinateProgress';
+import WeatherDiagnostics from './WeatherDiagnostics';
 
 type BackfillWork = { state: string; done: number; total: number; remaining: number; skipped: number; retryAt?: number; missingTiles?: string[] };
 type Backfill = { scan?: BackfillWork; weather?: BackfillWork; address?: BackfillWork; route?: BackfillWork; canResume?: boolean };
@@ -17,9 +18,15 @@ function fileSize(bytes: number) {
 const workLabels: Record<string, string> = {
   idle: '未开始', preparing: '准备中', queued: '等待后台运行', running: '处理中', done: '本轮完成',
   disabled: '未开启', missing: '缺少离线路网', paused: '已暂停', error: '可重试',
-  retry: '等待重试', network: '等待联网', battery: '等待电量恢复', interrupted: '可继续',
+  retry: '等待重试', rate_limit: '服务限流', network: '等待联网', battery: '等待电量恢复',
+  system_wait: '安卓限制后台运行', interrupted: '可继续',
 };
-const waitingStates = new Set(['queued', 'preparing', 'running', 'retry', 'network', 'battery']);
+const waitingStates = new Set(['queued', 'preparing', 'running', 'retry', 'rate_limit', 'network', 'battery', 'system_wait']);
+
+function retryTime(value: number) {
+  return new Date(value).toLocaleString('zh-CN',
+    { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+}
 
 function BackfillRow({ title, work, onRoadNetwork }: {
   title: string;
@@ -38,8 +45,7 @@ function BackfillRow({ title, work, onRoadNetwork }: {
       </small>
     </>}
     {work && work.skipped > 0 && <small>{work.skipped.toLocaleString()} 张本轮无结果</small>}
-    {work?.retryAt && <small>预计 {new Date(work.retryAt).toLocaleString('zh-CN',
-      { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })} 后重试</small>}
+    {work?.retryAt && <small>{retryTime(work.retryAt)} 后重试</small>}
     {state === 'missing' && onRoadNetwork && <button type="button" onClick={onRoadNetwork}>查看并下载离线路网</button>}
   </div>;
 }
@@ -113,6 +119,10 @@ export default function CacheDialog({ path, progress, revision, working, paused,
   }, [path, revision, working]);
   const close = () => { if (!working) onClose(); };
   const backfill = stats?.backfill;
+  const weather = backfill?.weather;
+  const weatherStatus = '天气补全 · ' + (workLabels[weather?.state ?? 'idle'] ?? workLabels.idle)
+    + (weather?.remaining ? ' · 剩余 ' + weather.remaining.toLocaleString() + ' 张' : '')
+    + (weather?.retryAt ? ' · ' + retryTime(weather.retryAt) + ' 后重试' : '');
   const busy = backfill && [backfill.scan, backfill.weather, backfill.address, backfill.route]
     .some(task => task && waitingStates.has(task.state));
   const routeBusy = [backfill?.scan, backfill?.route].some(task => task && waitingStates.has(task.state));
@@ -138,7 +148,8 @@ export default function CacheDialog({ path, progress, revision, working, paused,
         {backfill?.scan?.state === 'running' && <div className="cache-backfill-scan" role="status">
           <span>读取拍摄位置</span><span>{backfill.scan.done.toLocaleString()} / {backfill.scan.total.toLocaleString()} 张</span>
         </div>}
-        <BackfillRow title="天气" work={backfill?.weather}/>
+        <BackfillRow title="天气" work={weather}/>
+        <WeatherDiagnostics key={path} path={path} status={weatherStatus}/>
         <BackfillRow title="地址" work={backfill?.address}/>
         <BackfillRow title="步行路线" work={backfill?.route} onRoadNetwork={onRoadNetwork}/>
         {backfillNotice && <small role="status">{backfillNotice}</small>}

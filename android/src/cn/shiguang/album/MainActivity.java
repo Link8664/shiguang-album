@@ -850,7 +850,7 @@ public final class MainActivity extends Activity {
         nativeMap.setResumed(true);
         replayRecorder.setResumed(true);
         PhotoWidgetProvider.refreshAll(this);
-        weather.resume();
+        weather.foregroundStarted();
         contextPreference(true, null);
     }
 
@@ -1426,6 +1426,7 @@ public final class MainActivity extends Activity {
     private WebResourceResponse media(Session active, String route) throws Exception {
         if (route.startsWith("road-")) return roadMedia(active, route);
         if (route.equals("weather-status")) return json(weather.status().toString());
+        if (route.equals("weather-log")) return json(weather.diagnostics().toString());
         if (route.startsWith("weather-request/")) {
             if (!weather.enabled() || (active.permissions & 4) == 0 || active.permissions != permissionState()) return failure(403);
             String encoded = route.substring("weather-request/".length());

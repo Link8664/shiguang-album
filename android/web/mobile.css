@@ -112,7 +112,7 @@ body { background:#f5f6f1 }
 
 .map-diagnostics { margin-top: 10px; border-top: 1px solid #dfe7df; }
 .map-diagnostics summary { padding: 12px 0; cursor: pointer; color: #21553e; font-weight: 600; }
-.map-diagnostics textarea {
+.map-diagnostics textarea, .weather-diagnostics textarea {
   display: block;
   width: 100%;
   padding: 10px;
@@ -365,6 +365,9 @@ body { background:#f5f6f1 }
 .cache-backfill-count strong { color:var(--app-accent); font-weight:650; }
 .cache-backfill-row progress { width:100%; height:6px; accent-color:var(--app-accent); }
 .cache-backfill-row button { justify-self:start; padding:4px 0; color:var(--app-link); background:none; font-size:12px; }
+.weather-diagnostics { padding:0 11px; }
+.weather-diagnostics summary { padding:8px 0; color:var(--app-link); font-size:13px; cursor:pointer; }
+.weather-diagnostics p { margin:4px 0 8px; color:var(--app-muted); font-size:12px; }
 .cache-pause { display:flex; align-items:center; justify-content:space-between; min-height:57px; gap:10px; font-size:15px; }
 .cache-actions { display:grid; gap:8px; padding-top:12px; border-top:1px solid var(--app-line); }
 .cache-actions > button,.cache-actions > a { display:flex; gap:7px; align-items:center; justify-content:center; min-height:44px; padding:8px; color:var(--app-accent); border-radius:999px; background:var(--app-control-fill); text-decoration:none; font-size:14px; font-weight:600; }

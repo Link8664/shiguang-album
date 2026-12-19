@@ -152,7 +152,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, summary:focus-visibl
 .album-row[aria-pressed=true] .album-cover { outline-color: var(--app-accent); }
 .sheet-handle, .day-heading { color: var(--app-text); }
 .sheet-handle::before { background: var(--app-handle); }
-.day-scrubber, .map-diagnostics textarea, .diagnostic-actions button, .native-map-tools button, .native-map-tools .native-locate {
+.day-scrubber, .map-diagnostics textarea, .weather-diagnostics textarea, .diagnostic-actions button, .native-map-tools button, .native-map-tools .native-locate {
   color: var(--app-control);
   background: var(--app-control-fill);
   border-color: var(--app-line);

@@ -2,6 +2,7 @@ package cn.shiguang.album;
 
 import android.Manifest;
 import android.app.job.JobInfo;
+import android.app.job.JobParameters;
 import android.app.job.JobScheduler;
 import android.content.ComponentName;
 import android.content.ContentResolver;
@@ -18,6 +19,7 @@ import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.Build;
 import android.os.ParcelFileDescriptor;
+import android.os.SystemClock;
 import android.provider.MediaStore;
 
 import org.json.JSONArray;
@@ -29,7 +31,9 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.net.HttpURLConnection;
+import java.net.SocketTimeoutException;
 import java.net.URL;
+import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -40,17 +44,19 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
+import javax.net.ssl.SSLException;
 
 /** Private, opt-in historical weather cache. No photo identity is sent to the provider. */
 final class PhotoWeatherStore extends SQLiteOpenHelper {
     static final int JOB_ID = 0x53475731;
 
     private static final String DATABASE = "photo-weather.db";
-    private static final int VERSION = 2;
+    private static final int VERSION = 3;
     private static final String PREFS = "photo-weather";
     private static final String PREF_ENABLED = "enabled";
     private static final String PREF_BACKFILL_PAUSED = "backfill-paused";
@@ -61,7 +67,9 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
     private static final long RETRY_BASE_MS = 60_000L;
     private static final long RETRY_MAX_MS = 6L * 60L * 60L * 1000L;
     private static final int MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
-    private static final int MAX_BATCH = 12;
+    private static final long BACKGROUND_WORK_MS = 120_000L;
+    private static final int LOG_LIMIT = 80;
+    private static final DateTimeFormatter LOG_TIME = DateTimeFormatter.ofPattern("MM-dd HH:mm:ss", Locale.ROOT);
 
     private static volatile PhotoWeatherStore instance;
 
@@ -73,10 +81,12 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
     private final ExecutorService worker;
     private volatile long generation;
     private volatile HttpURLConnection activeConnection;
+    private volatile WeatherAttempt activeRequest;
     private boolean workerScheduled;
     private long scheduledForEpochMs;
     private long activeDrainToken;
     private boolean activeDrainForeground;
+    private boolean foregroundVisible;
     private long nextDrainToken;
     private long nextJobRunToken;
     private long backgroundRescheduleDrainToken;
@@ -127,15 +137,22 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
                 + "created_at INTEGER NOT NULL)");
         database.execSQL("CREATE INDEX queue_ready ON queue(urgent DESC, created_at)");
         createBackfillTable(database);
+        createLogTable(database);
     }
 
     @Override public void onUpgrade(SQLiteDatabase database, int oldVersion, int newVersion) {
         if (oldVersion < 2) createBackfillTable(database);
+        if (oldVersion < 3) createLogTable(database);
     }
 
     private static void createBackfillTable(SQLiteDatabase database) {
         database.execSQL("CREATE TABLE weather_backfill (cache_key TEXT PRIMARY KEY,"
                 + "photo_count INTEGER NOT NULL, new_request INTEGER NOT NULL)");
+    }
+
+    private static void createLogTable(SQLiteDatabase database) {
+        database.execSQL("CREATE TABLE weather_log (id INTEGER PRIMARY KEY,"
+                + "time INTEGER NOT NULL, message TEXT NOT NULL)");
     }
 
     boolean enabled() {
@@ -165,8 +182,14 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
         }
     }
 
+    void foregroundStarted() {
+        synchronized (lifecycleLock) { foregroundVisible = true; }
+        resume();
+    }
+
     void foregroundStopped() {
         synchronized (lifecycleLock) {
+            foregroundVisible = false;
             if (!activeDrainForeground || activeDrainToken == 0L) return;
             long drainToken = activeDrainToken;
             activeDrainForeground = false;
@@ -182,7 +205,6 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
     void resume() {
         if (!enabled()) return;
         scheduleEarliestDue();
-        triggerWorker();
     }
 
     void clear() {
@@ -195,6 +217,7 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
                 database.delete("queue", null, null);
                 database.delete("weather", null, null);
                 database.delete("weather_backfill", null, null);
+                database.delete("weather_log", null, null);
                 database.setTransactionSuccessful();
             } finally {
                 database.endTransaction();
@@ -223,6 +246,7 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
                 database.endTransaction();
             }
         }
+        recordDiagnostic("补全计划 · " + weights.size() + " 个地点／日期分组");
     }
 
     void cancelBackfill() {
@@ -234,7 +258,9 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
     }
 
     void setBackfillPaused(boolean paused) {
+        boolean changed = paused != preferences.getBoolean(PREF_BACKFILL_PAUSED, false);
         preferences.edit().putBoolean(PREF_BACKFILL_PAUSED, paused).apply();
+        if (changed) recordDiagnostic(paused ? "已暂停天气补全" : "已继续天气补全");
         if (!paused) resume();
     }
 
@@ -259,19 +285,76 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
         put(result, "skipped", failed);
         long remaining = total - ready - failed;
         put(result, "remaining", remaining);
-        long retry = Math.max(firstRetry, providerRetryAt());
+        long now = System.currentTimeMillis();
+        long providerRetry = providerRetryAt();
+        long retry = Math.max(firstRetry, providerRetry);
         String state;
         if (remaining == 0) state = "done";
         else if (preferences.getBoolean(PREF_BACKFILL_PAUSED, false)) state = "paused";
         else if (!networkAvailable()) state = "network";
-        else if (retry > System.currentTimeMillis()) {
-            state = "retry";
+        else if (retry > now) {
+            state = providerRetry > now ? "rate_limit" : "retry";
             put(result, "retryAt", retry);
         } else {
-            synchronized (lifecycleLock) { state = activeDrainToken != 0L ? "running" : "queued"; }
+            boolean running;
+            synchronized (lifecycleLock) { running = activeDrainToken != 0L; }
+            state = running ? "running" : scheduledState();
         }
         put(result, "state", state);
         return result;
+    }
+
+    private String scheduledState() {
+        JobScheduler scheduler = context.getSystemService(JobScheduler.class);
+        if (scheduler == null || scheduler.getPendingJob(JOB_ID) == null) return "interrupted";
+        if (Build.VERSION.SDK_INT >= 36) {
+            for (int reason : scheduler.getPendingJobReasons(JOB_ID)) {
+                if (reason == JobScheduler.PENDING_JOB_REASON_CONSTRAINT_BATTERY_NOT_LOW) return "battery";
+                if (reason == JobScheduler.PENDING_JOB_REASON_QUOTA
+                        || reason == JobScheduler.PENDING_JOB_REASON_APP_STANDBY
+                        || reason == JobScheduler.PENDING_JOB_REASON_BACKGROUND_RESTRICTION) return "system_wait";
+            }
+        }
+        return "queued";
+    }
+
+    JSONObject diagnostics() {
+        JSONArray entries = new JSONArray();
+        synchronized (databaseLock) {
+            try (Cursor cursor = getReadableDatabase().rawQuery(
+                    "SELECT time,message FROM weather_log ORDER BY id DESC LIMIT " + LOG_LIMIT, null)) {
+                while (cursor.moveToNext()) entries.put(new JSONArray()
+                        .put(cursor.getLong(0)).put(cursor.getString(1)));
+            }
+        }
+        JSONObject result = new JSONObject();
+        put(result, "entries", entries);
+        WeatherAttempt request = activeRequest;
+        if (request != null) put(result, "requestMs", request.elapsedMs());
+        return result;
+    }
+
+    private void recordDiagnostic(String message) {
+        synchronized (databaseLock) {
+            if (!enabled()) return;
+            try {
+                SQLiteDatabase database = getWritableDatabase();
+                ContentValues values = new ContentValues();
+                values.put("time", System.currentTimeMillis());
+                values.put("message", message);
+                database.beginTransactionNonExclusive();
+                try {
+                    long id = database.insertOrThrow("weather_log", null, values);
+                    if (id > LOG_LIMIT) database.execSQL("DELETE FROM weather_log WHERE id<=?",
+                            new Object[] {id - LOG_LIMIT});
+                    database.setTransactionSuccessful();
+                } finally {
+                    database.endTransaction();
+                }
+            } catch (RuntimeException ignored) {
+                // Diagnostics must not prevent the weather queue from running.
+            }
+        }
     }
 
     JSONObject status() {
@@ -339,7 +422,6 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
         if (minimumDelay != Long.MAX_VALUE) {
             long delay = minimumDelay == 0L && !urgent ? 2_000L : minimumDelay;
             scheduleJob(delay);
-            if (urgent && minimumDelay == 0L) triggerWorker();
         }
         return result;
     }
@@ -356,7 +438,7 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
             }
             workerScheduled = true;
             activeDrainToken = ++nextDrainToken;
-            activeDrainForeground = false;
+            activeDrainForeground = foregroundVisible;
             run.drainToken = activeDrainToken;
             run.owner = true;
             jobRuns.add(run);
@@ -365,7 +447,7 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
         }
     }
 
-    void stopJob(JobRun run) {
+    void stopJob(JobRun run, int reason) {
         if (run == null) return;
         synchronized (lifecycleLock) {
             jobRuns.remove(run);
@@ -377,19 +459,34 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
                 activeConnection = null;
             }
         }
+        recordDiagnostic("安卓暂停后台天气任务 · " + jobStopReason(reason));
     }
 
-    private void triggerWorker() {
-        if (!enabled() || !networkAvailable() || providerRetryAt() > System.currentTimeMillis()) return;
+    private static String jobStopReason(int reason) {
+        switch (reason) {
+            case JobParameters.STOP_REASON_CONSTRAINT_BATTERY_NOT_LOW: return "电量过低";
+            case JobParameters.STOP_REASON_CONSTRAINT_CONNECTIVITY: return "网络不可用";
+            case JobParameters.STOP_REASON_APP_STANDBY:
+            case JobParameters.STOP_REASON_QUOTA:
+            case JobParameters.STOP_REASON_BACKGROUND_RESTRICTION: return "系统后台额度或限制";
+            case JobParameters.STOP_REASON_TIMEOUT: return "达到系统运行时限";
+            default: return reason >= 0 ? "系统原因 " + reason : "系统调度";
+        }
+    }
+
+    private boolean triggerWorker() {
+        if (!networkAvailable()) return false;
         synchronized (lifecycleLock) {
+            if (!foregroundVisible || !enabled() || providerRetryAt() > System.currentTimeMillis()) return false;
             if (workerScheduled && activeDrainToken != 0L) {
                 activeDrainForeground = true;
-                return;
+                return true;
             }
             workerScheduled = true;
             activeDrainToken = ++nextDrainToken;
             activeDrainForeground = true;
             executeDrain(activeDrainToken);
+            return true;
         }
     }
 
@@ -397,8 +494,12 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
         try {
             worker.execute(new Runnable() {
                 @Override public void run() {
+                    long retryDelay = 0L;
                     try {
                         drain(drainToken);
+                    } catch (RuntimeException failure) {
+                        retryDelay = RETRY_BASE_MS;
+                        recordDiagnostic("天气队列执行异常 · 将重新调度");
                     } finally {
                         List<Runnable> completions = new ArrayList<Runnable>();
                         boolean scheduleNext = false;
@@ -424,11 +525,12 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
                             }
                         }
                         for (Runnable completion : completions) completion.run();
-                        if (scheduleNext) scheduleEarliestDue();
+                        if (scheduleNext) scheduleEarliestDue(retryDelay);
                     }
                 }
             });
         } catch (RuntimeException rejected) {
+            recordDiagnostic("天气任务无法启动");
             List<Runnable> completions = new ArrayList<Runnable>();
             boolean rescheduleInBackground = false;
             synchronized (lifecycleLock) {
@@ -457,45 +559,73 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
     }
 
     private void drain(long drainToken) {
-        int processed = 0;
-        while (processed < MAX_BATCH && drainActive(drainToken)
-                && enabled() && networkAvailable() && providerRetryAt() <= System.currentTimeMillis()) {
+        long deadline = SystemClock.elapsedRealtime() + BACKGROUND_WORK_MS;
+        boolean foreground;
+        synchronized (lifecycleLock) { foreground = activeDrainForeground; }
+        recordDiagnostic(foreground ? "应用内天气队列启动" : "安卓后台天气队列启动");
+        while (enabled() && networkAvailable() && providerRetryAt() <= System.currentTimeMillis()) {
+            final long expectedGeneration = generation;
+            if (!drainActive(drainToken, deadline)) break;
             QueueEntry entry = nextQueueEntry();
             if (entry == null) break;
-            final long expectedGeneration = generation;
             Verification verification = verifyRepresentative(entry);
             if (!enabled() || generation != expectedGeneration) continue;
             if (verification == Verification.DROP) {
                 markUnavailable(entry, expectedGeneration);
-                processed++;
+                recordDiagnostic("照片不可读取或已变更 · 跳过此项");
                 continue;
             }
             if (!representativeCurrent(entry, expectedGeneration)) continue;
+            WeatherAttempt attempt = new WeatherAttempt();
             try {
-                Weather weather = fetch(entry, expectedGeneration);
-                storeSuccess(entry, weather, expectedGeneration);
+                Weather weather = fetch(entry, expectedGeneration, attempt);
+                if (storeSuccess(entry, weather, expectedGeneration)) {
+                    recordDiagnostic(attempt.describe("已写入缓存"));
+                }
             } catch (PermanentWeatherException failure) {
                 markPermanent(entry, expectedGeneration);
+                recordDiagnostic(attempt.describe("服务不受理此项 · 已跳过"));
             } catch (RepresentativeUnavailableException failure) {
                 markUnavailable(entry, expectedGeneration);
+                recordDiagnostic(attempt.describe("照片不可读取或已变更 · 请求结束"));
             } catch (WeatherRateLimit failure) {
-                preferences.edit().putLong(PREF_PROVIDER_RETRY, failure.until).apply();
+                long retryAt = Math.max(providerRetryAt(), failure.until);
+                preferences.edit().putLong(PREF_PROVIDER_RETRY, retryAt).apply();
+                recordDiagnostic(attempt.describe("服务限流 · " + retryNotice(retryAt)));
                 break;
             } catch (IOException | JSONException | RuntimeException failure) {
-                storeFailure(entry, expectedGeneration);
+                long retryAt = storeFailure(entry, expectedGeneration);
+                if (retryAt > 0L) {
+                    recordDiagnostic(attempt.describe(failureReason(failure, attempt.httpStatus) + " · " + retryNotice(retryAt)));
+                }
             } finally {
+                activeRequest = null;
                 HttpURLConnection connection = activeConnection;
                 if (connection != null) connection.disconnect();
                 activeConnection = null;
             }
-            processed++;
         }
     }
 
-    private boolean drainActive(long drainToken) {
+    private boolean drainActive(long drainToken, long deadline) {
         synchronized (lifecycleLock) {
-            return activeDrainToken == drainToken;
+            return activeDrainToken == drainToken && (activeDrainForeground || SystemClock.elapsedRealtime() < deadline);
         }
+    }
+
+    private static String failureReason(Exception failure, int httpStatus) {
+        if (failure instanceof SocketTimeoutException) return "请求超时";
+        if (failure instanceof UnknownHostException) return "域名解析失败";
+        if (failure instanceof SSLException) return "安全连接失败";
+        if (failure instanceof JSONException) return "天气数据不完整或无法解析";
+        if (httpStatus >= 500) return "天气服务异常";
+        if (httpStatus != 0 && httpStatus != HttpURLConnection.HTTP_OK) return "天气服务拒绝请求";
+        if (failure instanceof IOException) return "网络或响应读取异常";
+        return "天气处理异常";
+    }
+
+    private static String retryNotice(long retryAt) {
+        return "重试时间 " + LOG_TIME.format(Instant.ofEpochMilli(retryAt).atZone(ZoneId.systemDefault()));
     }
 
     private QueueEntry nextQueueEntry() {
@@ -560,7 +690,7 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
         }
     }
 
-    private Weather fetch(QueueEntry entry, long expectedGeneration) throws IOException, JSONException {
+    private Weather fetch(QueueEntry entry, long expectedGeneration, WeatherAttempt attempt) throws IOException, JSONException {
         ZoneId zone = ZoneId.of(entry.zone);
         LocalDate localDate = LocalDate.parse(entry.date);
         ZonedDateTime localStart = localDate.atStartOfDay(zone);
@@ -570,6 +700,7 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
         LocalDate utcEnd = end.minusMillis(1L).atZone(ZoneOffset.UTC).toLocalDate();
         LocalDate today = LocalDate.now(zone);
         boolean provisional = !localDate.isBefore(today.minusDays(7L));
+        attempt.forecast = provisional;
         String endpoint = provisional ? FORECAST : ARCHIVE;
         String query = "?latitude=" + (entry.latCell / 10.0d)
                 + "&longitude=" + (entry.lngCell / 10.0d)
@@ -586,7 +717,9 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
         if (!representativeUsable(entry, expectedGeneration)) {
             throw new RepresentativeUnavailableException();
         }
+        activeRequest = attempt;
         int status = connection.getResponseCode();
+        attempt.httpStatus = status;
         if (status == 429) throw new WeatherRateLimit(retryAfter(connection.getHeaderField("Retry-After"), System.currentTimeMillis()));
         if (status == HttpURLConnection.HTTP_BAD_REQUEST
                 || status == HttpURLConnection.HTTP_NOT_FOUND) {
@@ -661,14 +794,14 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
         return output.toByteArray();
     }
 
-    private void storeSuccess(QueueEntry entry, Weather weather, long expectedGeneration) {
+    private boolean storeSuccess(QueueEntry entry, Weather weather, long expectedGeneration) {
         if (!representativeUsable(entry, expectedGeneration)) {
             markUnavailable(entry, expectedGeneration);
-            return;
+            return false;
         }
         synchronized (databaseLock) {
             if (!enabled() || generation != expectedGeneration
-                    || !representativeCurrentLocked(entry)) return;
+                    || !representativeCurrentLocked(entry)) return false;
             ContentValues values = new ContentValues();
             values.put("cache_key", entry.key);
             values.put("payload", weather.payload.toString());
@@ -697,28 +830,28 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
                 database.endTransaction();
             }
         }
+        return true;
     }
 
-    private void storeFailure(QueueEntry entry, long expectedGeneration) {
+    private long storeFailure(QueueEntry entry, long expectedGeneration) {
         synchronized (databaseLock) {
             if (!enabled() || generation != expectedGeneration
-                    || !representativeCurrentLocked(entry)) return;
+                    || !representativeCurrentLocked(entry)) return 0L;
             SQLiteDatabase database = getWritableDatabase();
             int attempts = 0;
             boolean retainReady = false;
-            try (Cursor cursor = database.query("weather", new String[] {"attempts"},
+            try (Cursor cursor = database.query("weather", new String[] {"attempts", "state", "payload"},
                     "cache_key=?", new String[] {entry.key}, null, null, null, "1")) {
-                if (cursor.moveToFirst()) attempts = cursor.getInt(0);
-            }
-            try (Cursor cursor = database.query("weather", new String[] {"state", "payload"},
-                    "cache_key=?", new String[] {entry.key}, null, null, null, "1")) {
-                retainReady = cursor.moveToFirst() && "ready".equals(cursor.getString(0))
-                        && !cursor.isNull(1);
+                if (cursor.moveToFirst()) {
+                    attempts = cursor.getInt(0);
+                    retainReady = "ready".equals(cursor.getString(1)) && !cursor.isNull(2);
+                }
             }
             attempts = Math.min(20, attempts + 1);
             long delay = Math.min(RETRY_MAX_MS, RETRY_BASE_MS * (1L << Math.min(8, attempts - 1)));
+            long retryAt = System.currentTimeMillis() + delay;
             ContentValues values = new ContentValues();
-            values.put("retry_at", System.currentTimeMillis() + delay);
+            values.put("retry_at", retryAt);
             values.put("attempts", attempts);
             if (retainReady) {
                 database.update("weather", values, "cache_key=?", new String[] {entry.key});
@@ -727,6 +860,7 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
                 values.put("state", "error");
                 database.insertWithOnConflict("weather", null, values, SQLiteDatabase.CONFLICT_REPLACE);
             }
+            return retryAt;
         }
     }
 
@@ -923,22 +1057,28 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
     }
 
     private void scheduleEarliestDue() {
+        scheduleEarliestDue(0L);
+    }
+
+    private void scheduleEarliestDue(long minimumDelay) {
         if (!enabled()) return;
         long delay = nextDelay();
-        if (delay >= 0L) scheduleJob(delay);
+        if (delay >= 0L) scheduleJob(Math.max(minimumDelay, delay));
     }
 
     private void scheduleJob(long delay) {
         if (!enabled()) return;
         delay = Math.max(delay, providerRetryAt() - System.currentTimeMillis());
+        if (delay <= 0L && triggerWorker()) return;
         long target = System.currentTimeMillis() + Math.max(0L, delay);
-        synchronized (lifecycleLock) {
-            if (activeDrainToken != 0L) return;
-            if (scheduledForEpochMs > 0L && scheduledForEpochMs <= target + 1_000L) return;
-        }
         try {
-            JobScheduler scheduler = (JobScheduler) context.getSystemService(Context.JOB_SCHEDULER_SERVICE);
+            JobScheduler scheduler = context.getSystemService(JobScheduler.class);
             if (scheduler == null) return;
+            synchronized (lifecycleLock) {
+                if (activeDrainToken != 0L) return;
+                if (scheduledForEpochMs > 0L && scheduledForEpochMs <= target + 1_000L
+                        && scheduler.getPendingJob(JOB_ID) != null) return;
+            }
             JobInfo.Builder builder = new JobInfo.Builder(JOB_ID,
                     new ComponentName(context, PhotoWeatherJobService.class))
                     .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
@@ -950,9 +1090,11 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
                 synchronized (lifecycleLock) {
                     scheduledForEpochMs = target;
                 }
+            } else {
+                recordDiagnostic("安卓拒绝排入后台天气任务");
             }
         } catch (RuntimeException ignored) {
-            // A foreground request can still use the in-process worker.
+            recordDiagnostic("无法排入安卓后台天气任务");
         }
     }
 
@@ -1139,6 +1281,21 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
         Weather(JSONObject payload, boolean provisional) {
             this.payload = payload;
             this.provisional = provisional;
+        }
+    }
+
+    // Build logs from allowlisted fields. Exceptions, request URLs and photo metadata stay out of the log.
+    private static final class WeatherAttempt {
+        final long started = SystemClock.elapsedRealtime();
+        boolean forecast;
+        int httpStatus;
+
+        long elapsedMs() { return SystemClock.elapsedRealtime() - started; }
+
+        String describe(String outcome) {
+            return (forecast ? "近期天气" : "历史天气")
+                    + (httpStatus == 0 ? "" : " · HTTP " + httpStatus)
+                    + " · " + elapsedMs() + " ms · " + outcome;
         }
     }
 
