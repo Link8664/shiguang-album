@@ -41,6 +41,8 @@ BRouter 构建脚本校验官方依赖源码并生成 iPhone/模拟器原生静�
 
 在 Xcode 的 Signing & Capabilities 选择自己的 Apple Developer Team。个人免费开发签名用于本机测试，需定期重新签名安装。如团队具有 App Groups 能力，可为 app 和小组件采用 `ShiguangWidget/AppGroup.entitlements` 中相同的组标识。
 
+Android 和 iOS 采用一致的发布版本号。iOS 开发签名 IPA 保存在 `ios/build/releases/` 中用于已授权设备的本机测试，GitHub Release 发布 Android 签名 APK。
+
 原 Android 与 iOS 共用的基础测试可运行 `npm test`，模拟器测试可在 Shiguang Shared scheme 使用 Xcode 的 Test 动作执行。如果需要向其他用户发布，使用 Apple Developer Program 和 TestFlight/App Store 流程。
 
 示例摄影来自 Unsplash，离线地图数据来自 Natural Earth，路网来自 BRouter/OpenStreetMap，天气数据来自 [Open-Meteo](https://open-meteo.com/en/license)。

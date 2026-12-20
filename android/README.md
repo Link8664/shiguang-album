@@ -1,6 +1,6 @@
 # 拾光 Android
 
-拾光 1.0.35 版适用于 Android 10 及以上。首次获准读取照片后直接打开可访问的照片，可指定启动相册或记住上次浏览的相册。暖阳、远海、石墨三款主题适配系统深浅配色，启动动画可关闭。图库索引、缩略图、拍摄日期、坐标、内置地图和示例照片均在手机上使用。回放图标默认位置点，也可隐藏或设为 Emoji、本机头像、GIF。
+拾光 1.0.36 版适用于 Android 10 及以上。首次获准读取照片后直接打开可访问的照片，可指定启动相册或记住上次浏览的相册。暖阳、远海、石墨三款主题适配系统深浅配色，启动动画可关闭。图库索引、缩略图、拍摄日期、坐标、内置地图和示例照片均在手机上使用。回放图标默认位置点，也可隐藏或设为 Emoji、本机头像、GIF。
 
 在设置或回放选项中开启「隐私演示」。相册缩略图和大图使用演示封面，照片气泡支持带提示的马赛克或完整封面。分享编辑器也可单独打开「替换分享照片」。
 
@@ -42,13 +42,15 @@ BRouter 计算引擎固定为 [v1.7.10](https://github.com/abrensch/brouter/arch
 
 构建时设置 `SHIGUANG_AMAP_ANDROID_KEY` 会生成内置默认 Key 的个人包。APK 中的默认 Key 可以被读取，仅私下分发个人包。默认构建包含 ARM64 与 ARMv7，可通过 `SHIGUANG_ANDROID_ABI=arm64-v8a` 生成较小的 ARM64 版本。签名由 `android/.signing/` 保管。
 
+正式发布时提升版本号，使用已有发布签名构建通用 APK，校验签名及 SHA-256 后发布到对应版本的 GitHub Release。iOS 开发签名 IPA 保存在本机用于测试。
+
 ## 本机调试
 
 在 Android SDK Manager 安装 Android SDK Platform-Tools、Android Emulator 与适合开发机架构的 API 36 系统镜像。在 Apple 芯片 Mac 上可创建 ARM64 模拟器。启动模拟器或连接已开启 USB 调试的真机后，在项目根目录执行：
 
 ```sh
 npm run apk:debug
-adb install -r android/build/Shiguang-1.0.35-debug.apk
+adb install -r android/build/Shiguang-1.0.36-debug.apk
 adb shell am start -n cn.shiguang.album/.MainActivity
 adb logcat
 ```
