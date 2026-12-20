@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { calendarText, festivalsForDate } from '../../android/web/photoContext.ts';
-import { mapCelebrationLanguage, mapTextLanguage, mapTextReadouts, mapTextVerticalUnits, readMapTextPreferences } from '../../android/web/mapText.ts';
+import { defaultMapTextLayout, mapCelebrationLanguage, mapTextLanguage, mapTextReadouts, mapTextVerticalUnits, readMapTextPreferences } from '../../android/web/mapText.ts';
 import { createCityIndex, playbackPlace } from '../../android/web/geoAlbums.ts';
 import { captureLightReadout } from '../../android/web/captureLight.ts';
 
@@ -11,11 +11,26 @@ test('地图文字保留旧版天气样式并校正超出范围的字体和位�
   const saved = readMapTextPreferences(JSON.stringify({ language: 'zh-Hant', dateSource: 'today',
     layouts: { holiday: { style: 'stamp', size: 80, x: -3, y: 145, vertical: true }, date: { style: 'invalid', size: 2 } } }));
   assert.deepEqual(saved.layouts.holiday, { style: 'stamp', size: 68, x: 0, y: 100, vertical: true });
-  assert.equal(saved.layouts.date.style, 'glass');
+  assert.equal(saved.layouts.date.style, 'overlay');
   assert.equal(saved.layouts.date.size, 12);
   assert.equal(saved.dateSource, 'today');
   assert.equal(saved.language, 'zh-Hant');
   assert.deepEqual(readMapTextPreferences(JSON.stringify(saved)), saved);
+});
+
+test('地图文字首次打开与重置使用五个位置的十二号浮光大字，保留已经保存的布局', () => {
+  const defaults = readMapTextPreferences(null);
+  const layout = (x: number, y: number) => ({ style: 'overlay', size: 12, x, y, vertical: false });
+  assert.equal(defaults.language, 'zh-Hans');
+  assert.deepEqual(defaults.layouts, {
+    weather: layout(100, 0), holiday: layout(50, 0), date: layout(0, 0), place: layout(0, 100), sun: layout(100, 100),
+  });
+  for (const layer of ['weather', 'holiday', 'date', 'place', 'sun'] as const) {
+    assert.deepEqual(defaultMapTextLayout(layer), defaults.layouts[layer]);
+  }
+  const custom = { ...defaults, language: 'zh-Hant', layouts: { ...defaults.layouts,
+    date: { style: 'stamp', size: 29, x: 4, y: 72, vertical: true } } };
+  assert.deepEqual(readMapTextPreferences(JSON.stringify(custom)), custom);
 });
 
 test('地名使用离线省市信息，远离城市中心时标为附近，并忽略无匹配坐标', () => {

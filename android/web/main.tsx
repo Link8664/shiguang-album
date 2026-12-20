@@ -277,7 +277,7 @@ function App() {
   const [playbackCityIndex, setPlaybackCityIndex] = useState<CityIndex>();
   const [today, setToday] = useState(dateForDevice);
   const [mapWeatherOpacity, setMapWeatherOpacity] = useState(() => Math.max(20, Math.min(80,
-    Number(localStorage.getItem('shiguang-map-weather-opacity')) || 45)));
+    Number(localStorage.getItem('shiguang-map-weather-opacity')) || 80)));
   const [birthdayRefresh, setBirthdayRefresh] = useState(0);
   const [routeMode, setRouteMode] = useState(() => readPlaybackRouteMode(localStorage.getItem('shiguang-playback-route')));
   const [routeRevision, setRouteRevision] = useState(0);

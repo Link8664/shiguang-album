@@ -25,18 +25,18 @@ export type MapTextPreferences = {
 };
 
 const templates: Record<MapTextLayer, MapTextLayout> = {
-  weather: { style: 'overlay', size: 54, x: 1, y: 0, vertical: false },
-  holiday: { style: 'overlay', size: 23, x: 99, y: 27, vertical: false },
-  date: { style: 'glass', size: 17, x: 50, y: 99, vertical: false },
-  place: { style: 'glass', size: 18, x: 100, y: 0, vertical: false },
-  sun: { style: 'glass', size: 14, x: 64, y: 4, vertical: false },
+  weather: { style: 'overlay', size: 12, x: 100, y: 0, vertical: false },
+  holiday: { style: 'overlay', size: 12, x: 50, y: 0, vertical: false },
+  date: { style: 'overlay', size: 12, x: 0, y: 0, vertical: false },
+  place: { style: 'overlay', size: 12, x: 0, y: 100, vertical: false },
+  sun: { style: 'overlay', size: 12, x: 100, y: 100, vertical: false },
 };
 const sizes: Record<MapTextLayer, Record<MapTextStyle, number>> = {
-  weather: { overlay: 54, glass: 26, plain: 23, stamp: 25 },
-  holiday: { overlay: 23, glass: 20, plain: 20, stamp: 24 },
-  date: { overlay: 21, glass: 17, plain: 16, stamp: 18 },
-  place: { overlay: 22, glass: 18, plain: 17, stamp: 19 },
-  sun: { overlay: 17, glass: 14, plain: 14, stamp: 15 },
+  weather: { overlay: 12, glass: 26, plain: 23, stamp: 25 },
+  holiday: { overlay: 12, glass: 20, plain: 20, stamp: 24 },
+  date: { overlay: 12, glass: 17, plain: 16, stamp: 18 },
+  place: { overlay: 12, glass: 18, plain: 17, stamp: 19 },
+  sun: { overlay: 12, glass: 14, plain: 14, stamp: 15 },
 };
 
 export function defaultMapTextSize(layer: MapTextLayer, style: MapTextStyle) {

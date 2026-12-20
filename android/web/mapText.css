@@ -37,7 +37,7 @@
   font-variant-numeric: tabular-nums; white-space: nowrap;
 }
 .map-text-block[data-layer='weather'] {
-  opacity: clamp(.52, calc(.37 + var(--weather-opacity, .45) * .7), .96);
+  opacity: clamp(.52, calc(.37 + var(--weather-opacity, .8) * .7), .96);
 }
 .map-text-line { display: flex; align-items: center; gap: .3em; }
 .map-text-line > svg { width: 1em; height: 1em; flex: none; }
