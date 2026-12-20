@@ -72,7 +72,7 @@ public final class MainActivity extends Activity {
             + "INSUFFICIENT_PRIVILEGES|USER_DAILY_QUERY_OVER_LIMIT|"
             + "1000[1-9]|1001[026-9]|1002[0-9]|1004[4-8]|10049)\\b");
     private static final String MAIN_CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-            + "img-src 'self' data: blob:; media-src blob:; connect-src 'self'; frame-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+            + "img-src 'self' data: blob:; font-src 'self'; media-src blob:; connect-src 'self'; frame-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
     private static final ExecutorService AVATAR_WORKER = Executors.newSingleThreadExecutor();
     private static final ExecutorService ADDRESS_WORKER = Executors.newSingleThreadExecutor();
     private static final Handler UI = new Handler(Looper.getMainLooper());
@@ -1059,6 +1059,9 @@ public final class MainActivity extends Activity {
                 }
                 if (url.startsWith(LOCAL + "/assets/")) {
                     String path = url.substring(LOCAL.length() + 1);
+                    if (path.equals("assets/festival-serif.otf") || path.equals("assets/festival-serif-hant.otf")) {
+                        return response("font/otf", asset(path), null);
+                    }
                     if (!path.matches("assets/[A-Za-z0-9_.-]+\\.(js|css)")) return failure(404);
                     return response(path.endsWith(".js") ? "text/javascript" : "text/css", asset(path), null);
                 }
