@@ -1,5 +1,5 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { CalendarDays, ChevronRight, CloudSun, LoaderCircle, MapPin, MapPinOff, Trash2, X } from 'lucide-react';
+import { CalendarDays, ChevronRight, CloudSun, Layers3, LoaderCircle, MapPin, MapPinOff, Trash2, X } from 'lucide-react';
 import type { Photo } from '../../src/data';
 import { formatPhotoDate } from '../../src/lib/photos';
 import type { Celebration } from './photoContext';
@@ -7,6 +7,10 @@ import type { WeatherDisplay } from './weatherDisplay';
 import WeatherReading from './WeatherReading';
 import PrivacyCoverArtwork, { PrivacyCoverContext } from './PrivacyCoverArtwork';
 import PhotoDayView, { type PhotoDayViewProps } from './PhotoDayView';
+import PhotoViewerLayers from './PhotoViewerLayers';
+import { captureDay } from './photoDay';
+import { memoryPoem } from './memoryPoetry';
+import { memoryVariation, photoSeason } from './randomMemories';
 import { animatePhotoFlight, capturePhotoFlight } from './photoViewerFlight';
 import usePhotoViewerGestures from './usePhotoViewerGestures';
 import './photoViewer.css';
@@ -33,9 +37,14 @@ type PhotoViewerProps = {
   weatherActivationUrl?: string;
   contextDate?: string;
   estimateStatus?: string;
+  allowLayers?: boolean;
+  memoryCity?: string;
   onOpenDay?: () => void;
-  day?: Omit<PhotoDayViewProps, 'anchor' | 'anchorRef' | 'backRef' | 'onSelect'> & { onSelect: (photo: Photo) => void };
+  day?: Omit<PhotoDayViewProps, 'anchor' | 'anchorRef' | 'backRef' | 'onSelect' | 'memoryCity' | 'weatherKind'> & { onSelect: (photo: Photo) => void };
 };
+
+const layersKey = 'shiguang-photo-viewer-layers';
+const layerLayouts = ['fold', 'glass', 'folio'] as const;
 
 export default function PhotoViewer({
   photo,
@@ -59,6 +68,8 @@ export default function PhotoViewer({
   weatherActivationUrl,
   contextDate,
   estimateStatus,
+  allowLayers,
+  memoryCity,
   onOpenDay,
   day,
 }: PhotoViewerProps) {
@@ -72,7 +83,14 @@ export default function PhotoViewer({
   const flight = useRef<ReturnType<typeof capturePhotoFlight> | null>(null);
   const showingDay = Boolean(day);
   const [failedSource, setFailedSource] = useState('');
+  const [showLayers, setShowLayers] = useState(() => allowLayers && localStorage.getItem(layersKey) === 'true');
   const imageSource = failedSource === photo.src ? photo.thumbnail : photo.src;
+  const companion = index < 0 ? undefined : photos[index + 1] ?? photos[index - 1];
+  const canLayer = allowLayers && !privacyCover && Boolean(companion?.thumbnail);
+  const layered = Boolean(canLayer && showLayers && !showingDay);
+  const layout = layerLayouts[memoryVariation(photo.id) % layerLayouts.length];
+  const date = layered ? captureDay(photo) : undefined;
+  const ink = date ? memoryPoem({ date, city: memoryCity, season: photoSeason(photo), weather: weather?.kind, seed: 0 }) : undefined;
 
   useEffect(() => {
     if (privacyCover || showingDay) return;
@@ -97,20 +115,21 @@ export default function PhotoViewer({
   const gestures = usePhotoViewerGestures({
     canGoBack: index > 0, canGoForward: index < photos.length - 1,
     onGoBack: () => onChange(photos[index - 1]), onGoForward: () => onChange(photos[index + 1]),
-    onPinchClose: openDay,
+    onPinchClose: openDay, allowZoom: allowLayers,
   });
   useLayoutEffect(() => {
     const previous = flight.current;
     flight.current = null;
     if (showingDay) dayBack.current?.focus({ preventScroll: true });
     else if (previous !== null) openDayButton.current?.focus({ preventScroll: true });
+    if (stage.current) gestures.resetView(stage.current);
     const destination = showingDay
       ? anchorTile.current?.querySelector<HTMLElement>('.photo-memory-artwork')
       : viewerPhoto();
     if (root.current && previous && destination) {
       return animatePhotoFlight(root.current, previous, destination, showingDay);
     }
-  }, [showingDay, photo.id]);
+  }, [showingDay, photo.id, layered]);
 
   const resolvedAddress = address?.trim();
   const rawLocation = photo.location.trim() || '无位置信息';
@@ -119,6 +138,8 @@ export default function PhotoViewer({
 
   return (
     <section ref={root} className={'photo-viewer' + (onOpenDay ? ' photo-viewer--memories' : '') + (showingDay ? ' photo-viewer--day-open' : '')}
+      data-layered={layered || undefined}
+      data-zoomable={allowLayers || undefined}
       role="dialog" aria-modal="true" aria-label={showingDay ? '这一天的照片' : '照片大图预览'}
       onKeyDown={event => {
         if (event.key === 'Escape') {
@@ -138,9 +159,13 @@ export default function PhotoViewer({
         <button className="photo-viewer__icon" type="button" onClick={onClose} aria-label="关闭照片预览">
           <X aria-hidden="true" />
         </button>
-        <span className="photo-viewer__position" aria-live="polite">
-          {index >= 0 ? index + 1 : '–'} / {photos.length}
-        </span>
+        <div className="photo-viewer__top-center">
+          <span className="photo-viewer__position" aria-live="polite">{index >= 0 ? index + 1 : '–'} / {photos.length}</span>
+          {canLayer && <button type="button" className="photo-viewer__layer-toggle" aria-pressed={Boolean(showLayers)} onClick={() => {
+            localStorage.setItem(layersKey, String(!showLayers));
+            setShowLayers(!showLayers);
+          }}><Layers3 size={16} strokeWidth={1.6}/>叠影</button>}
+        </div>
         {onRemoveFromGeoAlbum || (photo.source !== 'demo' && (deleteUrl || onDelete)) ? (
           <span style={{ display: 'flex', justifySelf: 'end' }}>
             {onRemoveFromGeoAlbum && (
@@ -192,9 +217,12 @@ export default function PhotoViewer({
       <div
         ref={stage}
         className="photo-viewer__stage"
+        data-layer-layout={layered ? layout : undefined}
         inert={showingDay}
-        {...gestures}
+        {...gestures.events}
       >
+        {layered && companion && <PhotoViewerLayers key={photo.id} photo={photo} companion={companion} layout={layout}
+          ink={ink?.lines[ink.excerpt]}/>}
         {privacyCover ? <PrivacyCoverArtwork cover={privacyCover} className="privacy-cover-art--viewer photo-viewer__transfer-art"/>
           : <img
           key={photo.id}
@@ -245,6 +273,7 @@ export default function PhotoViewer({
         </button>}
       </footer>
       {day && <PhotoDayView {...day} key={day.date} anchor={photo} anchorRef={anchorTile} backRef={dayBack}
+        memoryCity={memoryCity} weatherKind={weather?.kind}
         onBack={() => leaveDay()} onSelect={(next, tile) => {
           if (next.id === photo.id) leaveDay(tile);
           else {

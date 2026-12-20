@@ -1,0 +1,100 @@
+.photo-day:has(.day-poetry), .random-photo-home[data-group='true'] { isolation: isolate; }
+
+.day-poetry { flex: none; margin-inline-start: auto; }
+.day-poetry__open {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 38px;
+  padding: 3px 9px;
+  border: 1px solid var(--app-line);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--app-surface) 75%, transparent);
+  color: var(--app-control);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.day-poetry__open:active { background: var(--app-selected); }
+
+.day-poetry__watermark {
+  position: absolute;
+  z-index: -1;
+  inset: 2% 5px 7%;
+  display: flex;
+  flex-direction: row-reverse;
+  align-items: flex-start;
+  gap: clamp(8px, 3vw, 22px);
+  overflow: hidden;
+  color: var(--app-accent);
+  font: 400 clamp(20px, 8.3vw, 78px)/1.05 "Shiguang Memory Serif", var(--app-display-font);
+  opacity: .23;
+  pointer-events: none;
+  mask-image: linear-gradient(transparent, #000 18% 72%, transparent);
+}
+.day-poetry__watermark span {
+  display: block;
+  writing-mode: vertical-rl;
+  letter-spacing: .12em;
+}
+.day-poetry__watermark span + span { margin-top: 3.6em; opacity: .54; }
+.day-poetry__watermark[data-arrangement='1'] { inset-inline: auto 5px; top: 10%; }
+.day-poetry__watermark[data-arrangement='2'] { inset-inline: 1% auto; flex-direction: row; }
+.photo-day:has(.day-poetry) .photo-day__scroll { padding-inline: 12px clamp(26px, 9vw, 45px); }
+.photo-day:has(.day-poetry__watermark[data-arrangement='2']) .photo-day__scroll { padding-inline: clamp(26px, 9vw, 45px) 12px; }
+.photo-day:has(.day-poetry) .photo-day__heading h1 { font-family: "Shiguang Memory Serif", var(--app-display-font); font-weight: 400; }
+.random-photo-home__header > .day-poetry { margin-inline-start: auto; }
+.random-photo-home[data-group='true']:has(.day-poetry) .memory-wall__gallery { padding-inline: 8px clamp(26px, 9vw, 45px); }
+.random-photo-home[data-group='true']:has(.day-poetry__watermark[data-arrangement='2']) .memory-wall__gallery {
+  padding-inline: clamp(26px, 9vw, 45px) 8px;
+}
+
+.day-poetry__reader {
+  width: min(calc(100% - 32px), 410px);
+  max-width: none;
+  max-height: min(86dvh, 635px);
+  padding: 0;
+  overflow: auto;
+  color: var(--app-text);
+  background: var(--app-canvas);
+  border: 1px solid var(--app-line);
+  border-radius: 18px;
+  box-shadow: 0 18px 70px #09141460;
+}
+.day-poetry__reader::backdrop { background: #0b1319a8; backdrop-filter: blur(7px); }
+.day-poetry__reader article {
+  margin: 9px;
+  padding: 21px 18px;
+  border: 1px solid var(--app-line);
+  border-radius: 11px;
+  background: radial-gradient(ellipse at 94% 0, var(--app-selected), transparent 55%);
+}
+.day-poetry__reader header { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.day-poetry__reader header p { margin: 0 0 8px; color: var(--app-muted); font-size: 12px; letter-spacing: .1em; }
+.day-poetry__reader h2 {
+  margin: 0;
+  font: 400 clamp(20px, 6.3vw, 32px)/1.18 "Shiguang Memory Serif", var(--app-display-font);
+  letter-spacing: .05em;
+}
+.day-poetry__reader header button {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  color: var(--app-control);
+  background: var(--app-control-fill);
+}
+.day-poetry__verse {
+  display: flex;
+  flex-direction: row-reverse;
+  justify-content: center;
+  margin: 22px auto 2px;
+  padding-top: 20px;
+  border-top: 1px solid var(--app-line);
+  font: 400 clamp(15px, 4.3vw, 20px)/1.85 "Shiguang Memory Serif", var(--app-display-font);
+  letter-spacing: .085em;
+}
+.day-poetry__verse p { margin: 0; writing-mode: vertical-rl; }

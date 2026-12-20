@@ -51,6 +51,22 @@
   letter-spacing: .03em;
 }
 
+.photo-viewer__top-center { display: flex; align-items: center; justify-content: center; gap: 12px; }
+.photo-viewer__layer-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 36px;
+  padding: 0 9px;
+  border: 1px solid #dce7db45;
+  border-radius: 999px;
+  color: var(--viewer-control);
+  background: #18231f9e;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.photo-viewer__layer-toggle[aria-pressed='true'] { color: #f1e1b9; border-color: #ebe0b786; }
+
 .photo-viewer__stage {
   display: grid;
   min-width: 0;
@@ -64,6 +80,7 @@
 }
 
 .photo-viewer__stage:active { cursor: grabbing; }
+.photo-viewer[data-zoomable='true'] .photo-viewer__stage { touch-action: none; }
 .photo-viewer__transfer-art {
   transform-origin: var(--viewer-origin, center);
   transform: translate3d(var(--viewer-x, 0px), var(--viewer-y, 0px), 0) scale(var(--viewer-scale, 1));
@@ -99,6 +116,120 @@
   border-radius: 13px;
   box-shadow: 0 10px 36px rgb(0 0 0 / .23);
 }
+
+.photo-viewer[data-layered='true'] {
+  --viewer-surface: #101619;
+  --viewer-panel: #192126;
+}
+.photo-viewer__stage[data-layer-layout] {
+  position: relative;
+  isolation: isolate;
+  touch-action: none;
+  background: radial-gradient(ellipse at 5% 78%, #93774d24, transparent 47%),
+    radial-gradient(ellipse at 86% 6%, #649aac28, transparent 55%);
+}
+.photo-viewer__stage[data-layer-layout] .photo-viewer__image {
+  position: relative;
+  z-index: 1;
+  max-width: 85%;
+  max-height: 85%;
+  margin: 0 9% 3% 0;
+  border-radius: 5px;
+  box-shadow: 7px 17px 39px #070c10ad, 0 0 0 1px #f2eade42;
+  animation: layers-image-in 340ms cubic-bezier(.19,.73,.33,1) both;
+}
+.photo-viewer__stage[data-layer-layout='glass'] .photo-viewer__image {
+  margin: 7% 0 0 7%;
+  border-radius: 13px;
+}
+.photo-viewer__stage[data-layer-layout='folio'] .photo-viewer__image { margin: 0 11% 9% 0; }
+.photo-viewer-layers { display: contents; }
+.photo-viewer-layers > * {
+  position: absolute;
+  display: block;
+  pointer-events: none;
+  transition: opacity 210ms ease;
+}
+.photo-viewer-layers__paper {
+  top: 4%;
+  left: 8%;
+  width: 20%;
+  height: 90%;
+  transform: rotate(-13deg);
+  clip-path: polygon(12% 0, 95% 0, 88% 61%, 100% 100%, 0 91%, 17% 47%);
+  background: linear-gradient(106deg, #99846907, #b3a58f54 32%, #ddc4a43b 80%, #a9915c04);
+}
+.photo-viewer-layers__paper span {
+  position: absolute;
+  inset: 5% 30%;
+  color: #f0debf8f;
+  font: 400 clamp(15px, 5.8vh, 26px)/1.1 "Shiguang Memory Serif", var(--app-display-font);
+  writing-mode: vertical-rl;
+  letter-spacing: .11em;
+}
+.photo-viewer-layers__edge {
+  top: 12%;
+  right: -3%;
+  width: 47%;
+  height: 78%;
+  transform: rotate(14deg);
+  background: linear-gradient(135deg, #455a6270, #19292e17 83%);
+  border: 1px solid #d9d9be45;
+  border-radius: 12px;
+}
+.photo-viewer-layers__echo {
+  top: 20%;
+  right: 3%;
+  width: 68%;
+  height: 69%;
+  object-fit: cover;
+  border-radius: 9px;
+  mask-image: linear-gradient(125deg, #000 42%, #0006 80%, transparent);
+  opacity: .73;
+  transform: rotate(8deg) translateX(calc(var(--viewer-x, 0px) * .29));
+  box-shadow: 0 12px 45px #060d1290;
+}
+.photo-viewer-layers__exposure {
+  z-index: 2;
+  right: 1%;
+  bottom: 2%;
+  width: 72%;
+  height: 54%;
+  object-fit: cover;
+  filter: saturate(.64) contrast(1.12);
+  mix-blend-mode: screen;
+  mask-image: radial-gradient(ellipse at 68% 56%, #000 8%, #000c 25%, transparent 70%);
+  opacity: .48;
+  transform: rotate(-10deg) translateX(calc(var(--viewer-x, 0px) * .43));
+}
+.photo-viewer-layers[data-layout='glass'] .photo-viewer-layers__echo {
+  top: 6%;
+  left: 4%;
+  transform: rotate(-10deg) translateX(calc(var(--viewer-x, 0px) * .3));
+  filter: saturate(.62);
+}
+.photo-viewer-layers[data-layout='glass'] .photo-viewer-layers__exposure {
+  top: 3%;
+  left: 0;
+  transform: rotate(9deg) translateX(calc(var(--viewer-x, 0px) * .46));
+  mask-image: radial-gradient(ellipse at 38% 56%, #000 5%, #000c 29%, transparent 69%);
+}
+.photo-viewer-layers[data-layout='glass'] .photo-viewer-layers__paper { left: auto; right: 7%; transform: rotate(15deg); }
+.photo-viewer-layers[data-layout='folio'] .photo-viewer-layers__echo { transform: rotate(12deg); }
+.photo-viewer-layers__sliver {
+  right: 6%;
+  bottom: 3%;
+  width: 20%;
+  height: 44%;
+  object-fit: cover;
+  transform: rotate(-8deg);
+  border: 1px solid #f6e5bb61;
+  border-radius: 4px;
+  opacity: .65;
+}
+.photo-viewer__stage[data-zoomed] .photo-viewer-layers > * { opacity: 0; }
+
+@keyframes layers-image-in { from { opacity: .5; } to { opacity: 1; } }
 
 .photo-viewer--memories .photo-viewer__stage:not([data-tracking]) .photo-viewer__transfer-art {
   transition: transform 180ms cubic-bezier(.2,.75,.25,1);
@@ -269,4 +400,6 @@
   .photo-viewer__spinner { animation-duration: 1.8s; }
   .photo-viewer--day-open .photo-day { animation: none; }
   .photo-viewer--memories .photo-viewer__stage:not([data-tracking]) .photo-viewer__transfer-art { transition: none; }
+  .photo-viewer__stage[data-layer-layout] .photo-viewer__image { animation: none; }
+  .photo-viewer-layers > * { transition: none; }
 }

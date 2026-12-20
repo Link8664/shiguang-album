@@ -1,7 +1,9 @@
 import { useId, useState, type Ref } from 'react';
 import { ArrowLeft, MapPin, Play } from 'lucide-react';
 import type { Photo } from '../../src/data';
+import DayPoetry from './DayPoetry';
 import PhotoMemoryArtwork from './PhotoMemoryArtwork';
+import type { TrailWeatherKind } from './TrailMapContext';
 import './photoMemories.css';
 
 const PAGE_SIZE = 45;
@@ -18,13 +20,15 @@ export type PhotoDayViewProps = {
   onMap: () => void;
   anchorRef: Ref<HTMLButtonElement>;
   backRef: Ref<HTMLButtonElement>;
+  memoryCity?: string;
+  weatherKind?: TrailWeatherKind;
 };
 
 const dayHeading = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', timeZone: 'UTC' });
 const daySubheading = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', weekday: 'long', timeZone: 'UTC' });
 
 export default function PhotoDayView({
-  date, photos, anchor, located, pending, onBack, onSelect, onPlay, onMap, anchorRef, backRef,
+  date, photos, anchor, located, pending, onBack, onSelect, onPlay, onMap, anchorRef, backRef, memoryCity, weatherKind,
 }: PhotoDayViewProps) {
   const [limit, setLimit] = useState(PAGE_SIZE);
   const heading = useId();
@@ -39,6 +43,7 @@ export default function PhotoDayView({
         <h1 id={heading}>{dayHeading.format(day)}</h1>
         <p>{daySubheading.format(day)} · {photos.length.toLocaleString()} 张照片</p>
       </div>
+      <DayPoetry date={date} photo={anchor} city={memoryCity} weather={weatherKind}/>
     </header>
     <div className="photo-day__scroll">
       <div className="photo-day__grid">

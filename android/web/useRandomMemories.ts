@@ -1,23 +1,45 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { Photo } from '../../src/data';
-import { randomMemories, type RandomHomePreferences } from './randomMemories';
+import { classifyPhotosAsync, photoIdentity, type CityIndex } from './geoAlbums';
+import type { StoredPlace } from './geoAlbumStore';
+import { hasMemoryPosition, memoryDays, type MemoryGroup, type RandomHomePreferences } from './randomMemories';
 
-export default function useRandomMemories(photos: readonly Photo[], round: number, { location, count }: RandomHomePreferences,
-  positionFor: (photo: Photo) => Photo, positionRevision: number) {
-  const resolver = useRef(positionFor);
-  resolver.current = positionFor;
-  const initial = useMemo(() => randomMemories(photos, { location, count }, resolver.current),
-    [photos, round, location, count]);
-  const [located, setLocated] = useState<{ base: Photo[]; picks: Photo[] }>();
-  const filled = located?.base === initial ? located.picks : undefined;
+const emptyPlaces: MemoryGroup[] = [];
 
-  // A location-only selection may start before the native index has any GPS
-  // results. Fill it once and keep those covers while the rest are indexed.
+export default function useRandomMemories(photos: readonly Photo[], preferences: RandomHomePreferences,
+  positionFor: (photo: Photo) => Photo, positionRevision: number, cityIndex?: CityIndex) {
+  const { count, location } = preferences;
+  const days = useMemo(() => memoryDays(photos, { count, location }, positionFor), [photos, count, location, positionFor, positionRevision]);
+  const [geography, setGeography] = useState<{ source: readonly Photo[]; index: CityIndex; groups: MemoryGroup[] }>();
   useEffect(() => {
-    if (initial.length || filled || location !== 'only' || !photos.length) return;
-    const next = randomMemories(photos, { location, count }, resolver.current);
-    if (next.length) setLocated({ base: initial, picks: next });
-  }, [initial, filled, photos, location, count, positionRevision]);
+    if (!cityIndex || !photos.length) return;
+    let active = true;
+    const timer = window.setTimeout(() => {
+      const positioned = photos.map(positionFor).filter(hasMemoryPosition);
+      void classifyPhotosAsync(positioned, cityIndex, 75, () => active).then(classified => {
+        if (!active) return;
+        const groups = new Map<string, MemoryGroup>();
+        const add = (kind: 'city' | 'region', place: StoredPlace, photo: Photo) => {
+          if (place.name.endsWith('待确认')) return;
+          let group = groups.get(place.id);
+          if (!group) {
+            group = { id: place.id, kind, title: place.name, photos: [] };
+            groups.set(place.id, group);
+          }
+          group.photos.push(photo);
+        };
+        for (const photo of positioned) {
+          const place = classified[photoIdentity(photo)];
+          if (!place) continue;
+          add('city', place.city, photo);
+          add('region', place.region, photo);
+        }
+        setGeography({ source: photos, index: cityIndex, groups: [...groups.values()] });
+      });
+    }, 120);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [photos, cityIndex, positionFor, positionRevision]);
 
-  return filled ?? initial;
+  const places = cityIndex && geography?.source === photos && geography.index === cityIndex ? geography.groups : emptyPlaces;
+  return { ...days, places };
 }
