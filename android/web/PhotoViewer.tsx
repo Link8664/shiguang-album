@@ -1,11 +1,14 @@
-import { useContext, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
-import { CloudSun, LoaderCircle, MapPin, MapPinOff, Trash2, X } from 'lucide-react';
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { CalendarDays, ChevronRight, CloudSun, LoaderCircle, MapPin, MapPinOff, Trash2, X } from 'lucide-react';
 import type { Photo } from '../../src/data';
 import { formatPhotoDate } from '../../src/lib/photos';
 import type { Celebration } from './photoContext';
 import type { WeatherDisplay } from './weatherDisplay';
 import WeatherReading from './WeatherReading';
 import PrivacyCoverArtwork, { PrivacyCoverContext } from './PrivacyCoverArtwork';
+import PhotoDayView, { type PhotoDayViewProps } from './PhotoDayView';
+import { animatePhotoFlight, capturePhotoFlight } from './photoViewerFlight';
+import usePhotoViewerGestures from './usePhotoViewerGestures';
 import './photoViewer.css';
 
 type PhotoViewerProps = {
@@ -30,9 +33,9 @@ type PhotoViewerProps = {
   weatherActivationUrl?: string;
   contextDate?: string;
   estimateStatus?: string;
+  onOpenDay?: () => void;
+  day?: Omit<PhotoDayViewProps, 'anchor' | 'anchorRef' | 'backRef' | 'onSelect'> & { onSelect: (photo: Photo) => void };
 };
-
-type PointerStart = { id: number; x: number; y: number };
 
 export default function PhotoViewer({
   photo,
@@ -56,17 +59,23 @@ export default function PhotoViewer({
   weatherActivationUrl,
   contextDate,
   estimateStatus,
+  onOpenDay,
+  day,
 }: PhotoViewerProps) {
   const privacyCover = useContext(PrivacyCoverContext);
   const index = photos.findIndex(item => item.id === photo.id);
-  const pointer = useRef<PointerStart | null>(null);
-  const [dragX, setDragX] = useState(0);
+  const root = useRef<HTMLElement>(null);
+  const stage = useRef<HTMLDivElement>(null);
+  const anchorTile = useRef<HTMLButtonElement>(null);
+  const dayBack = useRef<HTMLButtonElement>(null);
+  const openDayButton = useRef<HTMLButtonElement>(null);
+  const flight = useRef<ReturnType<typeof capturePhotoFlight> | null>(null);
+  const showingDay = Boolean(day);
   const [failedSource, setFailedSource] = useState('');
   const imageSource = failedSource === photo.src ? photo.thumbnail : photo.src;
 
   useEffect(() => {
-    setDragX(0);
-    if (privacyCover) return;
+    if (privacyCover || showingDay) return;
 
     // Keep preloading bounded to the two immediately adjacent previews.
     for (const adjacent of [photos[index - 1], photos[index + 1]]) {
@@ -74,62 +83,58 @@ export default function PhotoViewer({
       const image = new Image();
       image.src = adjacent.src;
     }
-  }, [index, photo.id, photo.src, photos[index - 1]?.src, photos[index + 1]?.src, privacyCover]);
+  }, [index, photo.id, photo.src, photos[index - 1]?.src, photos[index + 1]?.src, privacyCover, showingDay]);
 
-  const cancelPointer = (element?: HTMLElement) => {
-    const active = pointer.current;
-    pointer.current = null;
-    setDragX(0);
-    if (active && element?.hasPointerCapture(active.id)) element.releasePointerCapture(active.id);
+  const viewerPhoto = () => stage.current?.querySelector<HTMLElement>('.photo-viewer__transfer-art');
+  const openDay = onOpenDay && (() => {
+    flight.current = capturePhotoFlight(viewerPhoto());
+    onOpenDay();
+  });
+  const leaveDay = (tile = anchorTile.current) => {
+    flight.current = capturePhotoFlight(tile?.querySelector<HTMLElement>('.photo-memory-artwork'));
+    day?.onBack();
   };
-
-  const startSwipe = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (!event.isPrimary || (event.pointerType === 'mouse' && event.button !== 0)) return;
-    pointer.current = { id: event.pointerId, x: event.clientX, y: event.clientY };
-    event.currentTarget.setPointerCapture(event.pointerId);
-  };
-
-  const moveSwipe = (event: ReactPointerEvent<HTMLDivElement>) => {
-    const start = pointer.current;
-    if (!start || start.id !== event.pointerId) return;
-    const deltaX = event.clientX - start.x;
-    const deltaY = event.clientY - start.y;
-    if (Math.abs(deltaY) > 10 && Math.abs(deltaY) > Math.abs(deltaX)) {
-      cancelPointer(event.currentTarget);
-      return;
+  const gestures = usePhotoViewerGestures({
+    canGoBack: index > 0, canGoForward: index < photos.length - 1,
+    onGoBack: () => onChange(photos[index - 1]), onGoForward: () => onChange(photos[index + 1]),
+    onPinchClose: openDay,
+  });
+  useLayoutEffect(() => {
+    const previous = flight.current;
+    flight.current = null;
+    if (showingDay) dayBack.current?.focus({ preventScroll: true });
+    else if (previous !== null) openDayButton.current?.focus({ preventScroll: true });
+    const destination = showingDay
+      ? anchorTile.current?.querySelector<HTMLElement>('.photo-memory-artwork')
+      : viewerPhoto();
+    if (root.current && previous && destination) {
+      return animatePhotoFlight(root.current, previous, destination, showingDay);
     }
-    const atStart = index <= 0 && deltaX > 0;
-    const atEnd = index >= photos.length - 1 && deltaX < 0;
-    setDragX(atStart || atEnd ? deltaX * 0.18 : deltaX);
-  };
-
-  const finishSwipe = (event: ReactPointerEvent<HTMLDivElement>) => {
-    const start = pointer.current;
-    if (!start || start.id !== event.pointerId) return;
-    const deltaX = event.clientX - start.x;
-    const deltaY = event.clientY - start.y;
-    const threshold = Math.min(72, Math.max(48, event.currentTarget.clientWidth * 0.14));
-    pointer.current = null;
-    setDragX(0);
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    }
-    if (Math.abs(deltaX) < threshold || Math.abs(deltaX) <= Math.abs(deltaY) * 1.15) return;
-    if (deltaX < 0 && index < photos.length - 1) onChange(photos[index + 1]);
-    if (deltaX > 0 && index > 0) onChange(photos[index - 1]);
-  };
+  }, [showingDay, photo.id]);
 
   const resolvedAddress = address?.trim();
   const rawLocation = photo.location.trim() || '无位置信息';
+  const emphasizePlace = Boolean(onOpenDay && !resolvedAddress && approximateAddress && !photo.positionEstimated);
   const canResolveAddress = !resolvedAddress && addressEnabled && Boolean(onResolveAddress);
 
   return (
-    <section className="photo-viewer" role="dialog" aria-modal="true" aria-label="照片大图预览"
+    <section ref={root} className={'photo-viewer' + (onOpenDay ? ' photo-viewer--memories' : '') + (showingDay ? ' photo-viewer--day-open' : '')}
+      role="dialog" aria-modal="true" aria-label={showingDay ? '这一天的照片' : '照片大图预览'}
       onKeyDown={event => {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          if (showingDay) leaveDay();
+          else onClose();
+          return;
+        }
+        if (showingDay) return;
         if (event.key === 'ArrowLeft' && index > 0) onChange(photos[index - 1]);
         if (event.key === 'ArrowRight' && index < photos.length - 1) onChange(photos[index + 1]);
       }}>
-      <header className="photo-viewer__topbar">
+      {onOpenDay && !privacyCover && <div className="photo-viewer__ambient" aria-hidden="true">
+        <img src={photo.thumbnail} alt="" decoding="async"/>
+      </div>}
+      <header className="photo-viewer__topbar" inert={showingDay}>
         <button className="photo-viewer__icon" type="button" onClick={onClose} aria-label="关闭照片预览">
           <X aria-hidden="true" />
         </button>
@@ -185,26 +190,23 @@ export default function PhotoViewer({
       </header>
 
       <div
+        ref={stage}
         className="photo-viewer__stage"
-        onPointerDown={startSwipe}
-        onPointerMove={moveSwipe}
-        onPointerUp={finishSwipe}
-        onPointerCancel={event => cancelPointer(event.currentTarget)}
+        inert={showingDay}
+        {...gestures}
       >
-        {privacyCover ? <PrivacyCoverArtwork cover={privacyCover} className="privacy-cover-art--viewer"
-          style={{ transform: `translate3d(${dragX}px, 0, 0)` }}/>
+        {privacyCover ? <PrivacyCoverArtwork cover={privacyCover} className="privacy-cover-art--viewer photo-viewer__transfer-art"/>
           : <img
           key={photo.id}
-          className="photo-viewer__image"
+          className="photo-viewer__image photo-viewer__transfer-art"
           src={imageSource}
           alt={photo.title}
           draggable="false"
-          style={{ transform: `translate3d(${dragX}px, 0, 0)` }}
           onError={() => imageSource !== photo.thumbnail && setFailedSource(photo.src)}
         />}
       </div>
 
-      <footer className="photo-viewer__details">
+      <footer className="photo-viewer__details" inert={showingDay}>
         <div className="photo-viewer__heading">
           <h2>{photo.source === 'local' ? formatPhotoDate(photo) : photo.title}</h2>
           {photo.source !== 'local' && <time dateTime={photo.takenAt}>{formatPhotoDate(photo)}</time>}
@@ -212,8 +214,10 @@ export default function PhotoViewer({
         <div className="photo-viewer__location">
           <MapPin aria-hidden="true" />
           <span>{photo.positionEstimated && <small className="photo-viewer__estimate-badge">推测位置</small>}
-            {resolvedAddress || (photo.positionEstimated && approximateAddress) || rawLocation}
-            {!resolvedAddress && !photo.positionEstimated && approximateAddress && <small className="photo-viewer__approximate">{approximateAddress}</small>}</span>
+            {resolvedAddress || ((emphasizePlace || photo.positionEstimated) && approximateAddress) || rawLocation}
+            {!resolvedAddress && !photo.positionEstimated && approximateAddress && <small className="photo-viewer__approximate">
+              {emphasizePlace ? rawLocation : approximateAddress}
+            </small>}</span>
           {canResolveAddress && (
             <a href={addressRequestUrl} role="button" aria-disabled={resolvingAddress} onClick={event => {
               if (!addressRequestUrl || resolvingAddress) event.preventDefault();
@@ -236,7 +240,18 @@ export default function PhotoViewer({
           {weatherStatus && <small className="photo-context-date" role="status">{weatherStatus}</small>}
           {weatherActivationUrl && <a className="photo-weather-activation" href={weatherActivationUrl}><CloudSun size={16} aria-hidden="true"/>开启历史天气</a>}
         </div>}
+        {openDay && <button type="button" ref={openDayButton} className="photo-viewer__day-button" onClick={openDay}>
+          <CalendarDays size={19}/><span>看这一天</span><ChevronRight size={17}/>
+        </button>}
       </footer>
+      {day && <PhotoDayView {...day} key={day.date} anchor={photo} anchorRef={anchorTile} backRef={dayBack}
+        onBack={() => leaveDay()} onSelect={(next, tile) => {
+          if (next.id === photo.id) leaveDay(tile);
+          else {
+            flight.current = capturePhotoFlight(tile.querySelector<HTMLElement>('.photo-memory-artwork'));
+            day.onSelect(next);
+          }
+        }}/>}
     </section>
   );
 }
