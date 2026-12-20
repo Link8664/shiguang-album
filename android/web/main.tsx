@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ArrowLeft, Check, Download, Images, Image as ImageIcon, CalendarDays, CloudSun, Search, Play, Pause, Maximize2, Minimize2, X, Database, ChevronRight, Settings, Share2, PanelsTopLeft, Pin, Map, Train, MoreHorizontal } from 'lucide-react';
+import { ArrowLeft, Check, Download, Images, Image as ImageIcon, CalendarDays, CloudSun, Search, Play, Pause, Maximize2, Minimize2, X, Database, ChevronRight, Settings, Share2, PanelsTopLeft, Pin, Map, Train, MoreHorizontal, Shuffle } from 'lucide-react';
 import { demoAlbums, type Photo } from '../../src/data';
 import { localDemoPhotos } from '../../src/localExamples';
 import { filterPhotos, formatPhotoDate, haversineKm } from '../../src/lib/photos';
@@ -12,6 +12,8 @@ import NativePhotoMap from './NativePhotoMap';
 import { MAP_STYLE_OPTIONS, MAP_STYLE_STORAGE_KEY, readMapStyle } from './mapStyle';
 import PhotoViewer from './PhotoViewer';
 import RandomPhotoHome from './RandomPhotoHome';
+import { RANDOM_HOME_PREFERENCES, photoSeason, randomCountChoices, randomLocationChoices, readRandomHomePreferences, type RandomHomePreferences } from './randomMemories';
+import useRandomMemories from './useRandomMemories';
 import { captureDay } from './photoDay';
 import { wholePhotoDays } from './photoDates';
 import DateRangeDialog from './DateRangeDialog';
@@ -286,6 +288,12 @@ function App() {
   const [startup, setStartup] = useState(startupEnabled);
   const [startupHome, setStartupHome] = useState(() => !isiOS && localStorage.getItem(startupHomeKey) === 'photos' ? 'photos' : 'map');
   const [randomHome, setRandomHome] = useState(startupHome === 'photos');
+  const [randomRound, setRandomRound] = useState(0);
+  const [randomPreferences, setRandomPreferencesState] = useState(() => readRandomHomePreferences(localStorage.getItem(RANDOM_HOME_PREFERENCES)));
+  const setRandomPreferences = (preferences: RandomHomePreferences) => {
+    localStorage.setItem(RANDOM_HOME_PREFERENCES, JSON.stringify(preferences));
+    setRandomPreferencesState(preferences);
+  };
   const randomHomeVisible = randomHome && !startup && !dayOnMap;
   const [showTrailLine, setShowTrailLine] = useState(() => localStorage.getItem('shiguang-hide-trail') !== 'true');
   const [showTrailPhoto, setShowTrailPhoto] = useState(() => localStorage.getItem('shiguang-hide-trail-photo') !== 'true');
@@ -879,6 +887,8 @@ function App() {
     const original = reader.current?.lookup(photo) ?? photo;
     return original.gpsStatus === 'no-gps' || original.gpsStatus === 'error' ? inferredLocations.get(original.id) ?? original : original;
   }, [inferredLocations]);
+  const randomSelection = useRandomMemories(randomHome ? photos : emptyPhotos, randomRound, randomPreferences, photoPosition, heatRevision);
+  const randomCovers = useMemo(() => randomSelection.map(photoPosition), [randomSelection, photoPosition, revision]);
   const anniversaryModel = useMemo(() => anniversary ? buildAnniversaryModel(availablePhotos, anniversary) : null,
     [availablePhotos, anniversary?.month, anniversary?.day]);
   const anniversaryItems = useMemo(() => anniversaryModel && anniversary ? [...anniversaryPhotos(anniversaryModel, anniversary.year)].sort((a,b) => Date.parse(b.takenAt) - Date.parse(a.takenAt)) : null,
@@ -1242,12 +1252,14 @@ function App() {
 
   const activeStop = playback?.stops[playback.step];
   const showPlaybackPlace = Boolean(activeStop && mapText.placeEnabled);
+  const showRandomPlace = randomHomeVisible && randomPreferences.place
+    && randomCovers.some(photo => photo.lat !== undefined && photo.lng !== undefined);
   useEffect(() => {
-    if (!showPlaybackPlace || playbackCityIndex) return;
+    if ((!showPlaybackPlace && !showRandomPlace) || playbackCityIndex) return;
     let active = true;
     void loadCityIndex().then(index => { if (active) setPlaybackCityIndex(index); }).catch(() => {});
     return () => { active = false; };
-  }, [showPlaybackPlace, playbackCityIndex]);
+  }, [showPlaybackPlace, showRandomPlace, playbackCityIndex]);
   const playbackPlaceLines = useMemo(() => showPlaybackPlace && playbackCityIndex && activeStop
     ? playbackPlace(playbackCityIndex, activeStop.photo) : undefined, [showPlaybackPlace, playbackCityIndex, activeStop]);
   const mapContextPhoto = playback ? activeStop?.photo : mapped[0];
@@ -1257,16 +1269,25 @@ function App() {
   const displayTransport = displayEdge?.kind === 'transfer' && displayEdge.emoji
     ? TRANSPORT_OPTIONS.find(option => option.value === displayEdge.emoji)?.label : undefined;
   const birthdayEnabled = Boolean(access?.birthdayEnabled && access.allowed);
+  const randomWeatherCovers = randomHomeVisible && randomPreferences.weather ? randomCovers : emptyPhotos;
   const weatherUrgentPhotos = useMemo(() => {
     const upcoming = tripStops?.slice(playback?.step ?? 0, (playback?.step ?? 0) + 64).map(stop => stop.photo) ?? mapped.slice(0, 8);
-    return [preview, displayStop?.photo, mapContextPhoto, ...upcoming].filter((photo): photo is Photo => Boolean(photo));
-  }, [preview, displayStop, mapContextPhoto, tripStops, playback?.step, mapped]);
+    return [preview, displayStop?.photo, ...randomWeatherCovers, mapContextPhoto, ...upcoming].filter((photo): photo is Photo => Boolean(photo));
+  }, [preview, displayStop, randomWeatherCovers, mapContextPhoto, tripStops, playback?.step, mapped]);
   const weatherBackgroundPhotos = useMemo(() => {
     if (!weatherEnabled || cacheWorking || scanPaused) return emptyPhotos;
     const albumPhotos = reader.current ? photos.map(reader.current.lookup) : photos;
     return discoverySeparate ? [...albumPhotos, ...resolvedDiscovery] : albumPhotos;
   }, [weatherEnabled, cacheWorking, scanPaused, photos, heatRevision, discoverySeparate, resolvedDiscovery]);
   const photoWeather = usePhotoWeather(path, weatherEnabled, activePage && !cacheWorking, weatherUrgentPhotos, weatherBackgroundPhotos);
+  const randomLabels = new globalThis.Map<string, string>();
+  if (randomHomeVisible) for (const photo of randomCovers) {
+    const city = showRandomPlace && playbackCityIndex ? playbackPlace(playbackCityIndex, photo)?.[0] : undefined;
+    const season = randomPreferences.season ? photoSeason(photo) : undefined;
+    const weather = randomPreferences.weather ? photoWeather.stateFor(photo).display?.label : undefined;
+    const label = [city && (photo.positionEstimated ? '约' + city : city), season, weather].filter(Boolean).join(' · ');
+    if (label) randomLabels.set(photo.id, label);
+  }
   const routeBirthdayYears = useMemo(() => {
     if (!birthdayEnabled) return [];
     const years = new Set<number>();
@@ -1696,6 +1717,27 @@ function App() {
             setRandomHome(value === 'photos');
           }}/>
       </div>
+      <div className="default-album-setting"><span>回忆地点</span>
+        <ChoiceSelect label="回忆地点" value={randomPreferences.location} options={randomLocationChoices} onOpenChange={setChoiceOpen}
+          onChange={value => {
+            const option = randomLocationChoices.find(choice => choice.value === value);
+            if (option) setRandomPreferences({ ...randomPreferences, location: option.value });
+          }}/>
+      </div>
+      <div className="default-album-setting"><span>当天照片数</span>
+        <ChoiceSelect label="当天照片数" value={randomPreferences.count} options={randomCountChoices} onOpenChange={setChoiceOpen}
+          onChange={value => {
+            const option = randomCountChoices.find(choice => choice.value === value);
+            if (option) setRandomPreferences({ ...randomPreferences, count: option.value });
+          }}/>
+      </div>
+      <div className="default-album-setting"><span>封面标注</span>
+        <div className="random-home-settings__marks" role="group" aria-label="封面标注">
+          {([{ key: 'place', label: '地点' }, { key: 'season', label: '季节' }, { key: 'weather', label: '天气' }] as const)
+            .map(({ key, label }) => <button key={key} type="button" aria-pressed={randomPreferences[key]}
+              onClick={() => setRandomPreferences({ ...randomPreferences, [key]: !randomPreferences[key] })}>{label}</button>)}
+        </div>
+      </div>
     </div>}
     {access && <div className="map-option">
       {isiOS ? <>
@@ -1872,6 +1914,9 @@ function App() {
 
   const title = loading ? '正在打开相册…' : scrolled && visible[0] ? formatPhotoDate(visible[0])
     : scanning && !shown.length ? '正在查找照片…' : shown.length.toLocaleString() + ' 张照片';
+  const showRandomHomeEntry = !isiOS && !dayOnMap && !playback && !playbackMessage;
+  const randomWaitingForPositions = randomPreferences.location === 'only' && !scanPaused && !positionError
+    && coordinateProgress && coordinateProgress.resolved < coordinateProgress.total;
   const playbackDock = (playback || playbackMessage) && <section className="trail-status" aria-label="轨迹回放">
     <div className="trail-summary">
       {summaryStop && <button className="trail-preview" type="button" disabled={seekDraft !== null}
@@ -2054,9 +2099,12 @@ function App() {
             <ArrowLeft size={16}/>返回这一天
           </button>}
         </div>
-        <section className="photo-sheet" aria-label={geoAlbumId ? geoAlbum?.name ?? geoAlbumName : albumName(album)}>
+        <section className={'photo-sheet' + (showRandomHomeEntry ? ' photo-sheet--random-home' : '')}
+          aria-label={geoAlbumId ? geoAlbum?.name ?? geoAlbumName : albumName(album)}>
           <SheetHandle text={privacyEnabled ? `${title} · 隐私演示` : title} percent={mapHeight} setPercent={setMapHeight} expanded={mapExpanded}
             setExpanded={setMapExpanded}/>
+          {showRandomHomeEntry && <button type="button" className="map-random-home-toggle" aria-label="随机照片" title="打开随机照片"
+            onClick={() => { follow.reset(); setRandomHome(true); }}><Shuffle size={16}/><span>随机</span></button>}
           {!dayOnMap && !activeStop && !mapExpanded && <button className="track-toggle" type="button" disabled={loading || (usingWeatherFilter && weatherIndex.pending)}
             aria-label="播放轨迹" onClick={togglePlayback}><Play size={18}/></button>}
           {!dayOnMap && !mapExpanded && <button className="weather-filter-toggle" type="button" aria-pressed={usingWeatherFilter}
@@ -2116,9 +2164,11 @@ function App() {
       </div>
       {playbackDock}
     </main>
-    {randomHomeVisible && <RandomPhotoHome photos={photos} loading={loading}
+    {randomHomeVisible && <RandomPhotoHome picks={randomCovers} labels={randomLabels} round={randomRound}
+      emptyLabel={loading ? '正在打开相册…' : randomWaitingForPositions ? '正在读取拍摄位置…'
+        : photos.length ? '当前相册没有符合筛选的照片' : '当前相册还没有照片'}
       blocked={Boolean(opened || panel || shareSource || discoveryOpen || albumPickerOpen)}
-      onPhoto={openPhoto} onSettings={openSettings} onMap={() => setRandomHome(false)}/>}
+      onPhoto={openPhoto} onSettings={openSettings} onMap={() => setRandomHome(false)} onShuffle={() => setRandomRound(value => value + 1)}/>}
     {preview && <PhotoViewer photo={preview} photos={previewPhotos}
       onClose={() => setOpened(undefined)} onChange={photo => setOpened(photo.id)}
       onOpenDay={previewDay && !dayOnMap ? () => {
