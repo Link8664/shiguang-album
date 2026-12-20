@@ -4,6 +4,7 @@ import { BUBBLE_SIZES, DEFAULT_BUBBLE_STYLE, type BubbleStyle } from './bubbleSe
 import { DEFAULT_PRIVACY_EMOJI, PRIVACY_COVER_BACKGROUND, paintPhotoMosaic, type PrivacyCover } from './privacyCover.ts';
 import { normalizeTrailStyle, trailStrokeColor, type TrailStyle } from './trailStyle.ts';
 import { MAX_POSTER_MAP_CAPTURE_HEIGHT, type PosterMapFrame, type PosterMapFrameRequest } from './posterMapCapture.ts';
+import { readMapStyle, type MapStyle } from './mapStyle.ts';
 import type { SharePosterReadouts } from './sharePosterContext.ts';
 import { drawShareReadouts, loadShareReadoutFont } from './sharePosterReadout.ts';
 import type { TripEdge } from './roadRoutes.ts';
@@ -46,6 +47,7 @@ export type SharePosterSpec = {
   privacyCover?: PrivacyCover;
   trailStyle?: TrailStyle;
   nativeMapDark?: boolean;
+  mapStyle?: MapStyle;
   /** Static exports keep the selected montage; animations may follow the chronological photo. */
   photoDisplay?: 'selected' | 'follow';
   mapZoomScale?: number;
@@ -110,6 +112,7 @@ export type SharePosterRenderOptions = {
   /** A frame prepared before an animation starts; ownership remains with the caller. */
   nativeFrame?: PosterMapFrame;
   nativeFrameBlend?: { next: PosterMapFrame; mix: number };
+  nativeCameraOverride?: PosterCamera;
   /** Internal continuous camera sample shared by capture and overlay rendering. */
   timelineFrame?: PosterTimelineFrame;
 };
@@ -131,6 +134,7 @@ export type SharePosterAnimationOptions = Omit<SharePosterRenderOptions, 'progre
   waitForMap?: boolean;
   onMapProgress?: (completed: number, total: number) => void;
   onMapWait?: (waiting: boolean) => void;
+  nativeMapRecovery?: { preview?: PosterMapFrame; onFallback?: () => void };
 };
 
 export type SharePosterExport = {
@@ -202,6 +206,7 @@ function normalizedSpec(spec: SharePosterSpec): SharePosterModel['spec'] {
     privacyCover: spec.privacyCover ?? null,
     trailStyle: normalizeTrailStyle(spec.trailStyle),
     nativeMapDark: spec.nativeMapDark ?? spec.template === 'night',
+    mapStyle: readMapStyle(spec.mapStyle),
     photoDisplay: spec.photoDisplay === 'follow' ? 'follow' : 'selected',
     mapZoomScale: clamp(spec.mapZoomScale ?? 1, POSTER_MIN_ZOOM, spec.includePreciseLocation === false ? 1 : POSTER_MAX_ZOOM),
     cameraMode: spec.cameraMode === 'fixed' ? 'fixed' : 'follow',
@@ -277,28 +282,36 @@ export function planPosterRoutePoints(
 ): PosterPoint[] {
   if (!stops.length) return [];
   const maximum = Math.max(2, Math.min(MAX_POSTER_ROUTE_POINTS, Math.floor(limit)));
-  if (!precise) {
-    const sampledIndices = evenlySample(stops.map((_, index) => index), maximum);
-    const raw = sampledIndices.map((sourceIndex, index) => ({
-      lat: Math.round(stops[sourceIndex].lat), lng: Math.round(stops[sourceIndex].lng),
-      time: stops[sourceIndex].time, label: '', sourceIndex, photoId: stops[sourceIndex].photo.id,
-      startsSegment: index > 0 && stops.slice(sampledIndices[index - 1] + 1, sourceIndex + 1).some(stop => stop.startsSegment),
-    } satisfies PosterPoint));
-    return raw.filter((point, index) => !index || point.startsSegment
-      || point.lat !== raw[index - 1].lat || point.lng !== raw[index - 1].lng);
-  }
-
   const byArrival = new Map<number, TripEdge>();
   for (const edge of edges ?? []) {
     if (Number.isSafeInteger(edge.index) && edge.index > 0 && edge.index < stops.length && edge.points.length >= 2) {
       byArrival.set(edge.index, edge);
     }
   }
+  const isTransfer = (arrival: number) => {
+    const edge = byArrival.get(arrival);
+    return edge ? edge.kind === 'transfer' : stops[arrival].startsSegment;
+  };
+  const transferBetween = (from: number, to: number) => {
+    for (let arrival = from + 1; arrival <= to; arrival++) if (isTransfer(arrival)) return true;
+    return false;
+  };
+  if (!precise) {
+    const sampledIndices = evenlySample(stops.map((_, index) => index), maximum);
+    const raw = sampledIndices.map((sourceIndex, index) => ({
+      lat: Math.round(stops[sourceIndex].lat), lng: Math.round(stops[sourceIndex].lng),
+      time: stops[sourceIndex].time, label: '', sourceIndex, photoId: stops[sourceIndex].photo.id,
+      startsSegment: index > 0 && transferBetween(sampledIndices[index - 1], sourceIndex),
+    } satisfies PosterPoint));
+    return raw.filter((point, index) => !index || point.startsSegment
+      || point.lat !== raw[index - 1].lat || point.lng !== raw[index - 1].lng);
+  }
+
   if (stops.length > maximum) {
     const hasDetailedGeometry = [...byArrival.values()].some(edge => edge.points.length > 2);
     const anchorLimit = hasDetailedGeometry ? Math.max(2, Math.floor(maximum * 0.65)) : maximum;
     const important = new Set<number>([0, stops.length - 1]);
-    for (const [arrival, edge] of byArrival) if (edge.kind === 'transfer' || stops[arrival].startsSegment || edge.kind === 'road') {
+    for (const [arrival, edge] of byArrival) if (isTransfer(arrival) || edge.kind === 'road') {
       important.add(arrival - 1); important.add(arrival);
     }
     const evenly = evenlySample(stops.map((_, index) => index), anchorLimit);
@@ -326,7 +339,7 @@ export function planPosterRoutePoints(
         let kind: TripEdge['kind'] = 'road', transfer: TripEdge | undefined;
         for (let cursor = from + 1; cursor <= to; cursor++) {
           const edge = byArrival.get(cursor);
-          if (edge?.kind === 'transfer' || stops[cursor].startsSegment) { kind = 'transfer'; transfer ??= edge; }
+          if (isTransfer(cursor)) { kind = 'transfer'; transfer ??= edge; }
           else if (kind === 'road' && edge?.kind !== 'road') kind = 'local';
           const geometry = edge?.points.slice(1) ?? [[stops[cursor].lat, stops[cursor].lng] as const];
           for (const point of geometry) coordinates.push([point[0], coordinates.at(-1)![1]
@@ -345,7 +358,7 @@ export function planPosterRoutePoints(
         if (byArrival.get(cursor)?.kind === 'transfer') { transfer = byArrival.get(cursor); break; }
       }
       return { lat: stop.lat, lng: stop.lng, time: stop.time, label: '', sourceIndex, photoId: stop.photo.id,
-        startsSegment: Boolean(index && (transfer || stops.slice(prior + 1, sourceIndex + 1).some(item => item.startsSegment))),
+        startsSegment: index > 0 && transferBetween(prior, sourceIndex),
         edgeKind: transfer?.kind, emoji: clean(transfer?.emoji, 8) || undefined } satisfies PosterPoint;
     });
   }
@@ -398,7 +411,7 @@ export function planPosterRoutePoints(
       const previousLng = output.at(-1)?.lng ?? coordinate[1];
       const lng = coordinate[1] + 360 * Math.round((previousLng - coordinate[1]) / 360);
       output.push({ lat: coordinate[0], lng, time: previousStop.time + (stop.time - previousStop.time) * fraction,
-        label: '', startsSegment: Boolean(edge?.kind === 'transfer' || (!edge && stop.startsSegment)) && localIndex === 0,
+        label: '', startsSegment: isTransfer(arrival) && localIndex === 0,
         sourceIndex: isArrival ? arrival : arrival - 1, photoId: isArrival ? stop.photo.id : undefined,
         edgeKind: edge?.kind, emoji: edge?.kind === 'transfer' && localIndex === Math.floor(selected.length / 2)
           ? clean(edge.emoji, 8) || undefined : undefined });
@@ -1151,6 +1164,25 @@ function nativeLayerCovers({ frame, x, y, width, height }: ReturnType<typeof nat
     && y + height * (1 - frame.logo.height / frame.height) >= rect.y + rect.height;
 }
 
+function nativeLayerForCamera(frame: PosterMapFrame, rect: PosterMapRect, camera: PosterCamera) {
+  if (!frame.center || !frame.scale) return undefined;
+  const scale = camera.scale * camera.longitudeScale;
+  return nativePosterLayer(frame, rect, scale * frame.width / (frame.scale * rect.width),
+    normalizeLongitude(frame.center.lng - camera.lng) * scale, -(mercatorY(frame.center.lat) - mercatorY(camera.lat)) * scale);
+}
+
+/** Whether a captured image can cover this camera while keeping attribution intact. */
+export function nativePosterFrameCovers(frame: PosterMapFrame, rect: PosterMapRect, camera: PosterCamera) {
+  const layer = nativeLayerForCamera(frame, rect, camera);
+  if (!layer) return false;
+  if (nativeLayerCovers(layer, rect)) return layer.width <= rect.width * 3.5;
+  // A complete, non-overscanned editor image can be reused at its original view.
+  const widthRatio = layer.width / rect.width;
+  return Math.abs(widthRatio - 1) < 0.04
+    && Math.abs(layer.x + layer.width / 2 - rect.x - rect.width / 2) < rect.width * 0.025
+    && Math.abs(layer.y + layer.height / 2 - rect.y - rect.height / 2) < rect.height * 0.025;
+}
+
 /** Reproject adjacent north-up SDK maps onto one continuous camera during zoom and pan. */
 export function nativePosterTransition(first: PosterMapFrame, next: PosterMapFrame, rect: PosterMapRect, part: number) {
   if (!first.center || !next.center || !first.scale || !next.scale || part <= 0 || part >= 1) return undefined;
@@ -1167,12 +1199,14 @@ export function nativePosterTransition(first: PosterMapFrame, next: PosterMapFra
 }
 
 function drawNativeCamera(context: CanvasRenderingContext2D, frame: PosterMapFrame, rect: PosterMapRect,
-  blend?: SharePosterRenderOptions['nativeFrameBlend']) {
+  blend?: SharePosterRenderOptions['nativeFrameBlend'], camera?: PosterCamera) {
   const { x, y, width, height } = rect, mix = blend ? clamp(blend.mix, 0, 1) : 0;
   const transition = blend && nativePosterTransition(frame, blend.next, rect, mix);
   const original = blend && mix >= 0.5 ? blend.next : frame;
   const centered = nativePosterLayer(original, rect, original.overscan ?? 1);
-  const layer = transition ? transition.covering : nativeLayerCovers(centered, rect) && centered.width > width ? centered : undefined;
+  const exact = camera && nativeLayerForCamera(original, rect, camera);
+  const layer = exact && nativeLayerCovers(exact, rect) && exact.width <= width * 3.5 ? exact
+    : transition ? transition.covering : nativeLayerCovers(centered, rect) && centered.width > width ? centered : undefined;
   if (!layer) {
     // When the views cannot be registered, use one complete map with its own projection.
     context.drawImage(original.image, x, y, width, height);
@@ -1182,9 +1216,10 @@ function drawNativeCamera(context: CanvasRenderingContext2D, frame: PosterMapFra
   const source = layer.frame, usable = source.height - source.logo.height;
   context.drawImage(source.image, 0, 0, source.width, usable, layer.x, layer.y, layer.width, layer.height * usable / source.height);
   // Preserve the provider's original logo from the uncropped screenshot at the output scale.
-  const logoHeight = source.logo.height * height * (source.overscan ?? 1) / source.height;
+  const fullAttribution = source.logo.width === source.width;
+  const logoHeight = source.logo.height * (fullAttribution ? width / source.width : height * (source.overscan ?? 1) / source.height);
   if (logoHeight > 0 && source.logo.width > 0) {
-    const logoWidth = source.logo.width * width * (source.overscan ?? 1) / source.width;
+    const logoWidth = fullAttribution ? width : source.logo.width * width * (source.overscan ?? 1) / source.width;
     context.drawImage(source.image, 0, usable, source.logo.width, source.logo.height, x, y + height - logoHeight, logoWidth, logoHeight);
   }
   return { points: projectNativePosterPoints(source, layer), logoHeight, approval: source.approval };
@@ -1206,6 +1241,7 @@ function nativeCaptureRequest(model: SharePosterModel, rect: PosterMapRect, prog
     pixelWidth,
     pixelHeight,
     cityNames: model.spec.includeCityNames,
+    mapStyle: model.spec.mapStyle,
     simplifyLabels: model.spec.trailStyle.simplifyLabels,
     points: model.points.map(point => ({ lat: point.lat, lng: point.lng })),
   };
@@ -1213,10 +1249,10 @@ function nativeCaptureRequest(model: SharePosterModel, rect: PosterMapRect, prog
 
 function drawNativeRoute(context: CanvasRenderingContext2D, model: SharePosterModel, rect: PosterMapRect,
   progress: number | undefined, frame: PosterMapFrame, bubbleImage: PosterImage, routePositionOverride?: number,
-  blend?: SharePosterRenderOptions['nativeFrameBlend']) {
+  blend?: SharePosterRenderOptions['nativeFrameBlend'], camera?: PosterCamera) {
   const { x, y, width, height } = rect, colors = palette(model.spec.template), points = model.points;
   context.save(); context.beginPath(); context.rect(x, y, width, height); context.clip();
-  const { points: projected, logoHeight, approval } = drawNativeCamera(context, frame, rect, blend);
+  const { points: projected, logoHeight, approval } = drawNativeCamera(context, frame, rect, blend, camera);
   const protectedBottom = clamp(logoHeight, 0, height * 0.25);
   const protectedTop = y + height - protectedBottom;
   if (!points.length) { context.restore(); return { approval, protectedBottom }; }
@@ -1484,7 +1520,7 @@ export async function renderSharePoster(canvas: HTMLCanvasElement, model: ShareP
     let protectedBottom = 0;
     if (mapRect) {
       const nativeMap = capturedFrame ? drawNativeRoute(context, model, mapRect, options.progress, capturedFrame, follow.active,
-        timelineRoutePosition, options.nativeFrameBlend) : undefined;
+        timelineRoutePosition, options.nativeFrameBlend, options.nativeCameraOverride) : undefined;
       if (!capturedFrame) drawRoute(context, model, mapRect.x, mapRect.y, mapRect.width, mapRect.height, options.progress, geography, water, cities,
         follow.active, options.timelineFrame?.camera, timelineRoutePosition);
       protectedBottom = nativeMap?.protectedBottom ?? 54;
@@ -1604,20 +1640,195 @@ export function encodeAnimatedGif(width: number, height: number, rgbaFrames: rea
 }
 
 type PosterTimeline = ReturnType<typeof buildPosterTimeline>;
-type AnimationMapFrame = { frame?: PosterMapFrame; blend?: SharePosterRenderOptions['nativeFrameBlend'] };
+type AnimationMapFrame = { frame?: PosterMapFrame; blend?: SharePosterRenderOptions['nativeFrameBlend']; camera?: PosterCamera };
 type AnimationMap = {
   timeline: PosterTimeline;
   frameAt: (progress: number) => AnimationMapFrame | Promise<AnimationMapFrame>;
   close: () => void;
 };
 
-function prepareAnimationMap(model: SharePosterModel, options: SharePosterAnimationOptions, durationSeconds: number): AnimationMap {
+/** Keep a small set of Apple screenshots available during a long follow animation. */
+function prepareRecoverableAnimationMap(model: SharePosterModel, rect: PosterMapRect, timeline: PosterTimeline,
+  options: SharePosterAnimationOptions): AnimationMap {
+  const captureMap = options.captureMap!;
+  const recovery = options.nativeMapRecovery!;
+  const preview = recovery.preview?.points.length === model.points.length
+    && readMapStyle(recovery.preview.mapStyle) === model.spec.mapStyle ? recovery.preview : undefined;
+  const values = model.points.length <= 1 ? [0]
+    : planPosterMapKeyframes(model.spec.cameraMode, timeline.durationSeconds, 12, timeline.keyframes.map(frame => frame.progress));
+  const moving = values.length > 1;
+  const overscan = moving ? 1.6 : 1;
+  const requests = values.map(progress => nativeCaptureRequest(model, rect, progress, 1050, timeline.sample(progress).camera, overscan));
+  const containsRoute = (frame: PosterMapFrame) => frame.points.every(point => point.x >= 0 && point.x <= frame.width
+    && point.y >= 0 && point.y <= frame.height - frame.logo.height);
+  let overview = preview && containsRoute(preview) ? preview : undefined;
+  let needsOverview = moving && !overview;
+  const total = requests.length + Number(needsOverview);
+  let done = 0;
+  let budget = 30_000;
+  let failures = 0;
+  let closed = false;
+  let firstNeeded = 0;
+  let visible: PosterMapFrame | undefined = preview;
+  let latest: PosterMapFrame | undefined = preview;
+  let activeCapture: AbortController | undefined;
+  const frames = new Map<number, PosterMapFrame>();
+  const owned = new Set<PosterMapFrame>();
+  const pending: Promise<void>[] = [];
+  let fallbackReported = false;
+  const reportFallback = () => {
+    if (fallbackReported) return;
+    fallbackReported = true;
+    recovery.onFallback?.();
+  };
+  options.onMapProgress?.(0, total);
+
+  function available() {
+    return [...new Set([preview, overview, visible, latest, ...frames.values()].filter((frame): frame is PosterMapFrame => Boolean(frame)))];
+  }
+
+  function reusable(camera: PosterCamera): PosterMapFrame | undefined {
+    return available().filter(frame => nativePosterFrameCovers(frame, rect, camera))
+      .sort((a, b) => (b.scale ?? 0) - (a.scale ?? 0))[0];
+  }
+
+  async function attempt(request: PosterMapFrameRequest, inset: number, limitMs = 8500) {
+    if (closed || budget < 1400) return undefined;
+    aborted(options.signal);
+    const controller = new AbortController();
+    activeCapture = controller;
+    const forwardAbort = () => controller.abort();
+    options.signal?.addEventListener('abort', forwardAbort, { once: true });
+    const timeoutMs = Math.min(limitMs, budget);
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    const start = Date.now();
+    const capture = Promise.resolve().then(() => captureMap.capture({ ...request, timeoutMs: timeoutMs - 500 }, controller.signal));
+    try {
+      const frame = await abortable(capture, controller.signal);
+      if (closed || controller.signal.aborted || frame.approval.toLowerCase().indexOf('apple') < 0) {
+        frame.close();
+        return undefined;
+      }
+      const stored = { ...frame, overscan: inset };
+      owned.add(stored);
+      latest = stored;
+      failures = 0;
+      return stored;
+    } catch {
+      if (controller.signal.aborted) void capture.then(frame => frame.close(), () => {});
+      if (!closed) aborted(options.signal);
+      failures++;
+      return undefined;
+    } finally {
+      budget = Math.max(0, budget - (Date.now() - start));
+      clearTimeout(timeout);
+      options.signal?.removeEventListener('abort', forwardAbort);
+      if (activeCapture === controller) activeCapture = undefined;
+    }
+  }
+
+  async function prepareOverview() {
+    if (!needsOverview || closed) return;
+    needsOverview = false;
+    const camera = posterCameraForView(model.points, rect.width, rect.height, {
+      mode: 'fixed', initialView: 'overview', zoom: 1, precise: model.spec.includePreciseLocation,
+    });
+    overview = await attempt(nativeCaptureRequest(model, rect, undefined, 1050, camera, 1.15), 1.15, 6500);
+    if (!overview && !closed && budget >= 1400) {
+      overview = await attempt(nativeCaptureRequest(model, rect, undefined, 720, camera, 1.15), 1.15, 5500);
+    }
+    if (closed) return;
+    if (!overview && latest) reportFallback();
+    options.onMapProgress?.(++done, total);
+  }
+
+  async function prepare(index: number) {
+    if (closed) return;
+    aborted(options.signal);
+    if (index > 0) await prepareOverview();
+    if (closed) return;
+    let frame: PosterMapFrame | undefined = index === 0 && preview ? preview : reusable(requests[index].camera);
+    if (!frame && index >= firstNeeded - 1 && (failures < 2 || !latest)) {
+      frame = await attempt(requests[index], overscan);
+      if (!frame && !latest && !closed) {
+        const smaller = nativeCaptureRequest(model, rect, values[index], 720, requests[index].camera, overscan);
+        frame = await attempt(smaller, overscan);
+      }
+    }
+    if (closed) return;
+    if (!frame && index < firstNeeded - 1 && latest) frame = latest;
+    if (!frame) {
+      if (!latest) await prepareOverview();
+      frame = overview ?? latest ?? preview;
+      if (!frame) throw new Error('苹果地图未能加载任何画面，请检查网络后重试。');
+      reportFallback();
+    }
+    frames.set(index, frame);
+    options.onMapProgress?.(++done, total);
+  }
+
+  function prefetch(through: number) {
+    for (let index = pending.length; index <= through; index++) {
+      const task = (pending.at(-1) ?? Promise.resolve()).then(() => prepare(index));
+      // A speculative capture may fail before the renderer needs it.
+      void task.catch(() => {});
+      pending.push(task);
+    }
+  }
+
+  function show(frame: PosterMapFrame, camera?: PosterCamera): AnimationMapFrame {
+    visible = frame;
+    for (const index of frames.keys()) if (index < firstNeeded - 1) frames.delete(index);
+    const retained = new Set(available());
+    for (const image of owned) {
+      if (retained.has(image)) continue;
+      image.close();
+      owned.delete(image);
+    }
+    return { frame, camera };
+  }
+
+  return {
+    timeline,
+    frameAt(progress) {
+      aborted(options.signal);
+      const bounded = clamp(progress, 0, 1);
+      while (firstNeeded + 1 < requests.length && bounded >= values[firstNeeded + 1]) firstNeeded++;
+      const camera = timeline.sample(bounded).camera;
+      const required = Math.min(requests.length - 1, firstNeeded + Number(bounded > values[firstNeeded]));
+      prefetch(Math.min(requests.length - 1, Math.max(required, firstNeeded + 1)));
+      const match = reusable(camera);
+      if (match) return show(match, camera);
+      const choose = () => {
+        aborted(options.signal);
+        const matched = reusable(camera);
+        if (matched) return show(matched, camera);
+        const nearest = frames.get(required) ?? frames.get(firstNeeded);
+        const frame = overview ?? nearest ?? visible ?? latest;
+        if (!frame) throw new Error('苹果地图尚未加载，请联网后重试。');
+        return show(frame);
+      };
+      if (frames.has(required) || (options.waitForMap === false && latest)) return choose();
+      return pending[required].then(choose);
+    },
+    close() {
+      closed = true;
+      activeCapture?.abort();
+      owned.forEach(frame => frame.close());
+      owned.clear();
+      frames.clear();
+    },
+  };
+}
+
+export function prepareAnimationMap(model: SharePosterModel, options: SharePosterAnimationOptions, durationSeconds: number): AnimationMap {
   const rect = posterMapLayout(model);
   const timeline = timelineForModel(model, rect ?? { width: DEFAULT_WIDTH, height: DEFAULT_HEIGHT }, durationSeconds);
   const captureMap = options.captureMap;
   if (options.nativeFrame || !captureMap || !rect || !model.points.length) {
     return { timeline, frameAt: () => ({ frame: options.nativeFrame }), close: () => {} };
   }
+  if (options.nativeMapRecovery) return prepareRecoverableAnimationMap(model, rect, timeline, options);
   const important = timeline.keyframes.map(frame => frame.progress);
   const progressValues = model.points.length <= 1 ? [0]
     : planPosterMapKeyframes(model.spec.cameraMode, Math.min(60, timeline.durationSeconds), 36, important);
@@ -1712,7 +1923,7 @@ export async function createSharePosterAnimation(photos: readonly Photo[], spec:
       const map = await nextMap;
       if (nextMap instanceof Promise) options.onMapWait?.(false);
       await renderSharePoster(canvas, model, { ...options, captureMap: undefined, preview: true, progress, nativeFrame: map.frame,
-        nativeFrameBlend: map.blend, timelineFrame: prepared.timeline.sample(progress) });
+        nativeFrameBlend: map.blend, nativeCameraOverride: map.camera, timelineFrame: prepared.timeline.sample(progress) });
       options.onFrame?.(canvas);
       const context = canvas.getContext('2d'); if (!context) throw new Error('Canvas 2D is unavailable');
       const frame = gifFrame(canvas.width, canvas.height, context.getImageData(0, 0, canvas.width, canvas.height).data, durationSeconds * 100 / frames);
@@ -1741,10 +1952,10 @@ const VIDEO_RECORDING_FORMATS = [
   { recorderMime: 'video/mp4', mimeType: 'video/mp4', extension: 'mp4' as const },
   { recorderMime: 'video/mp4;codecs=avc1.4D4029', mimeType: 'video/mp4', extension: 'mp4' as const },
   { recorderMime: 'video/mp4;codecs=avc1.640029', mimeType: 'video/mp4', extension: 'mp4' as const },
+  { recorderMime: 'video/mp4;codecs=avc1.42001E', mimeType: 'video/mp4', extension: 'mp4' as const },
   { recorderMime: 'video/webm;codecs=vp9', mimeType: 'video/webm', extension: 'webm' as const },
   { recorderMime: 'video/webm;codecs=vp8', mimeType: 'video/webm', extension: 'webm' as const },
   { recorderMime: 'video/webm', mimeType: 'video/webm', extension: 'webm' as const },
-  { recorderMime: 'video/mp4;codecs=avc1.42001E', mimeType: 'video/mp4', extension: 'mp4' as const },
 ];
 
 export function canExportSharePosterVideo() {
@@ -1753,7 +1964,7 @@ export function canExportSharePosterVideo() {
     && VIDEO_RECORDING_FORMATS.some(format => MediaRecorder.isTypeSupported(format.recorderMime));
 }
 
-/** Records the same route-frame renderer as WebM when the WebView exposes MediaRecorder. */
+/** Records the same route-frame renderer as MP4 or WebM via MediaRecorder. */
 export async function createSharePosterVideo(photos: readonly Photo[], spec: SharePosterSpec, options: SharePosterAnimationOptions = {}): Promise<SharePosterExport> {
   if (!canExportSharePosterVideo()) throw new DOMException('Video export is unavailable; use animated GIF instead', 'NotSupportedError');
   const fps = clamp(options.framesPerSecond ?? (options.durationSeconds === undefined ? 15 : 24), 2, 30);
@@ -1771,12 +1982,24 @@ export async function createSharePosterVideo(photos: readonly Photo[], spec: Sha
   try {
     const map = await prepared.frameAt(0);
     await renderSharePoster(canvas, model, { ...options, captureMap: undefined, progress: 0, nativeFrame: map.frame,
-      nativeFrameBlend: map.blend, timelineFrame: prepared.timeline.sample(0) }); aborted(options.signal);
+      nativeFrameBlend: map.blend, nativeCameraOverride: map.camera, timelineFrame: prepared.timeline.sample(0) }); aborted(options.signal);
     options.onFrame?.(canvas);
   }
   catch (error) { prepared.close(); releaseSharePoster(model); throw error; }
-  const stream = canvas.captureStream(0), track = stream.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack;
+  let stream: MediaStream;
+  let track: CanvasCaptureMediaStreamTrack;
+  try {
+    // Apple WebKit is more reliable with its ordinary clocked canvas track.
+    stream = canvas.captureStream(options.nativeMapRecovery ? fps : 0);
+    track = stream.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack;
+    if (!track || !options.nativeMapRecovery && typeof track.requestFrame !== 'function') {
+      stream.getTracks().forEach(item => item.stop());
+      stream = canvas.captureStream(fps);
+      track = stream.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack;
+    }
+  } catch (error) { prepared.close(); releaseSharePoster(model); throw error; }
   if (!track) { stream.getTracks().forEach(item => item.stop()); prepared.close(); releaseSharePoster(model); throw new Error('Canvas video track is unavailable'); }
+  const requestFrame = () => { if (typeof track.requestFrame === 'function') track.requestFrame(); };
   let recorder: MediaRecorder | undefined;
   let format: (typeof VIDEO_RECORDING_FORMATS)[number] | undefined;
   let complete: Promise<Blob> | undefined;
@@ -1818,7 +2041,7 @@ export async function createSharePosterVideo(photos: readonly Photo[], spec: Sha
     const frameDuration = durationSeconds * 1000 / frames;
     let nextFrameAt = now() + frameDuration;
     const waitForFrame = () => new Promise<void>(resolve => setTimeout(resolve, Math.max(0, nextFrameAt - now())));
-    track.requestFrame(); options.onProgress?.(1, frames);
+    requestFrame(); options.onProgress?.(1, frames);
     await waitForFrame();
     for (let index = 1; index < frames; index++) {
       aborted(options.signal);
@@ -1834,7 +2057,7 @@ export async function createSharePosterVideo(photos: readonly Photo[], spec: Sha
       aborted(options.signal);
       if (recordingError) throw recordingError;
       await renderSharePoster(canvas, model, { ...options, captureMap: undefined, progress, nativeFrame: map.frame,
-        nativeFrameBlend: map.blend, timelineFrame: prepared.timeline.sample(progress) });
+        nativeFrameBlend: map.blend, nativeCameraOverride: map.camera, timelineFrame: prepared.timeline.sample(progress) });
       if (pausedAt !== undefined) {
         aborted(options.signal);
         recorder.resume();
@@ -1842,12 +2065,17 @@ export async function createSharePosterVideo(photos: readonly Photo[], spec: Sha
         options.onMapWait?.(false);
       }
       options.onFrame?.(canvas);
-      track.requestFrame(); options.onProgress?.(index + 1, frames);
+      requestFrame(); options.onProgress?.(index + 1, frames);
       nextFrameAt += frameDuration;
       await waitForFrame();
     }
     if (recorder.state !== 'inactive') recorder.stop();
-    const blob = await complete; aborted(options.signal);
+    let finalizeTimer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<never>((_, reject) => {
+      finalizeTimer = setTimeout(() => reject(new DOMException('视频封装超时，请重试。', 'TimeoutError')), 15_000);
+    });
+    const blob = await abortable(Promise.race([complete, deadline]), options.signal).finally(() => clearTimeout(finalizeTimer));
+    aborted(options.signal);
     if (recordingError) throw recordingError;
     if (blob.size > 128 * 1024 * 1024) throw new Error('生成的视频超过 128MB，请降低时长或画质。');
     return { blob, width: canvas.width, height: canvas.height, mimeType: format.mimeType, extension: format.extension };

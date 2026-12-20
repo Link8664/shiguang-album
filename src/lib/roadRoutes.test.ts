@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { Photo } from '../data.ts';
-import { buildTripEdges, resolveTripEdges, roadTilesForStops, routePosition, routePrefix, transferArc } from '../../android/web/roadRoutes.ts';
+import { buildTripEdges, canMatchRoad, getTransportEmoji, resolveTripEdges, restoreTransportEmojis, roadTilesForStops, routePosition, routePrefix, setTransportEmoji, transferArc } from '../../android/web/roadRoutes.ts';
 import { createCityIndex, type CityRecord } from '../../android/web/geoAlbums.ts';
+import { trailChunk } from '../../android/web/trailTransport.ts';
+import { planPosterRoutePoints } from '../../android/web/sharePoster.ts';
 
 function photo(id: string, lat: number, lng: number, takenAt: string, assetKey = id): Photo {
   return { id, assetKey, albumId: 'local', source: 'local', src: '', thumbnail: '', title: id,
@@ -22,12 +24,12 @@ function routePayload(url: string) {
 
 test('相邻路段按距离时间与城市分类，key 对同一照片身份稳定', () => {
   const cities: CityRecord[] = [
-    ['甲城', '', '甲省 · China', 30, 120, 1_000_000],
-    ['乙城', '', '乙省 · China', 31, 121, 1_000_000],
+    ['甲城', '', '甲省 · China', 26, 112, 1_000_000],
+    ['乙城', '', '乙省 · China', 27, 113, 1_000_000],
   ];
-  const first = photo('a', 30, 120, '2024-01-01T00:00:00Z', 'asset-a');
-  const near = photo('b', 30.001, 120.001, '2024-01-01T01:00:00Z', 'asset-b');
-  const far = photo('c', 31, 121, '2024-01-01T02:00:00Z', 'asset-c');
+  const first = photo('a', 26, 112, '2024-01-01T00:00:00Z', 'asset-a');
+  const near = photo('b', 26.001, 112.001, '2024-01-01T01:00:00Z', 'asset-b');
+  const far = photo('c', 27, 113, '2024-01-01T02:00:00Z', 'asset-c');
   const edges = buildTripEdges([stop(first), stop(near), stop(far)], { cityIndex: createCityIndex(cities) });
   assert.deepEqual(edges.map(edge => edge.kind), ['local', 'transfer']);
   assert.equal(edges[1].fromLabel, '甲城');
@@ -42,6 +44,130 @@ test('短距离即使相隔很久仍保持 local，明确断段则保持 transfe
   const near = photo('b', 30.01, 120.01, '2024-01-04T00:00:00Z');
   assert.equal(buildTripEdges([stop(first), stop(near)])[0].kind, 'local');
   assert.equal(buildTripEdges([stop(first), stop(near, true)])[0].kind, 'transfer');
+});
+
+test('跨城交通标记在照片身份不变时恢复，旧路由计划不会复活已清除标记', () => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const entries = new Map<string, string>();
+  let storageFailed = false;
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    getItem: (key: string) => entries.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      if (storageFailed) throw new Error('write failed');
+      entries.set(key, value);
+    },
+  } });
+  try {
+    const cities = createCityIndex([
+      ['甲城', '', '甲省 · China', 30, 120, 1_000_000],
+      ['乙城', '', '乙省 · China', 30.2, 120, 1_000_000],
+    ]);
+    const a = photo('a', 30, 120, '2024-01-01T00:00:00Z', 'asset-a');
+    const b = photo('b', 30.2, 120, '2024-01-01T01:00:00Z', 'asset-b');
+    const stops = [stop(a), stop(b)];
+    assert.equal(buildTripEdges(stops)[0].kind, 'local');
+    const classified = buildTripEdges(stops, { cityIndex: cities });
+    assert.equal(classified[0].kind, 'transfer');
+    const key = classified[0].key;
+    assert.equal(setTransportEmoji(key, '🚄'), true);
+
+    assert.equal(buildTripEdges(stops)[0].kind, 'local');
+    assert.equal(buildTripEdges(stops)[0].emoji, undefined, '旧标记不能单独决定是否跨城');
+    const previousPlan = buildTripEdges([stop({ ...a, id: 'presentation-a' }), stop(b)], { cityIndex: cities });
+    assert.equal(previousPlan[0].key, key);
+    assert.equal(previousPlan[0].kind, 'transfer');
+    assert.equal(previousPlan[0].emoji, '🚄');
+    assert.equal(setTransportEmoji(key, '✈️'), true);
+    const currentPlan = restoreTransportEmojis(previousPlan);
+    const route = { id: 23, tripId: 13, points: [[30, 120], [30.2, 120]] as [number, number][], breaks: [1] };
+    assert.equal(trailChunk({ ...route, edges: currentPlan }, 0).edges?.[0]?.emoji, '✈️');
+    assert.equal(setTransportEmoji(key, ''), true);
+    const cleared = restoreTransportEmojis(previousPlan);
+    assert.equal(getTransportEmoji(key), '');
+    assert.equal(cleared[0].kind, 'transfer');
+    assert.equal(trailChunk({ ...route, id: 24, edges: cleared }, 0).edges?.[0]?.emoji, undefined);
+    assert.equal(buildTripEdges(stops, { cityIndex: cities })[0].emoji, undefined);
+    const shanghai = [stop(photo('city', 31.2184, 121.43456, '2024-01-01T00:00:00Z')),
+      stop(photo('island', 31.785, 121.21, '2024-01-04T00:00:00Z'), true)];
+    const oldShanghaiKey = buildTripEdges(shanghai)[0].key;
+    assert.equal(setTransportEmoji(oldShanghaiKey, '🚄'), true);
+    const corrected = buildTripEdges(shanghai)[0];
+    assert.equal(corrected.kind, 'local');
+    assert.equal(corrected.emoji, undefined, '以前误标的同城交通方式不能复活虚线');
+    assert.equal(restoreTransportEmojis([corrected])[0].emoji, undefined);
+    storageFailed = true;
+    assert.equal(setTransportEmoji(key, '🚢'), false);
+    assert.equal(getTransportEmoji(key), '');
+  } finally {
+    if (descriptor) Object.defineProperty(globalThis, 'localStorage', descriptor);
+    else Reflect.deleteProperty(globalThis, 'localStorage');
+  }
+});
+
+test('上海直辖市区县同城跨天保持实线，邻近江苏浙江城市仍可分类为跨城', () => {
+  const cities = createCityIndex([
+    ['上海', 'Shanghai|上海市', 'China', 31.2184, 121.43456, 14_987_000],
+    ['苏州', 'Suzhou', 'Jiangsu · China', 31.30242, 120.61807, 1_650_000],
+    ['嘉兴', 'Jiaxing', 'Zhejiang · China', 30.77235, 120.74804, 988_000],
+    ['南通', 'Nantong', 'Jiangsu · China', 31.97791, 120.8793, 823_000],
+  ]);
+  const center = stop(photo('上海城区', 31.2184, 121.43456, '2024-01-01T00:00:00Z'));
+  const examples = [[31.785, 121.21], [30.741, 121.342], [31.089, 120.979], [31.1443, 121.8083]] as const;
+  for (const [index, [lat, lng]] of examples.entries()) {
+    const district = stop(photo(`上海区县${index}`, lat, lng, '2024-01-05T00:00:00Z'), true);
+    const edge = buildTripEdges([center, district], { cityIndex: cities })[0];
+    assert.equal(edge.kind, 'local');
+    assert.equal(edge.fromLabel, '上海市');
+    assert.equal(edge.toLabel, '上海市');
+    assert.equal(buildTripEdges([center, district])[0].kind, 'local', '直辖市判定可在城市索引加载前完成');
+  }
+  for (const [lat, lng] of [[31.30242, 120.61807], [30.77235, 120.74804], [31.384, 120.981], [31.45, 121.12]]) {
+    const neighbor = stop(photo('邻市', lat, lng, '2024-01-05T00:00:00Z'));
+    const edge = buildTripEdges([center, neighbor], { cityIndex: cities })[0];
+    assert.equal(edge.kind, 'transfer');
+    assert.notEqual(edge.toLabel, '上海市');
+  }
+});
+
+test('同一城市的长距离连接保持 local，超过原生 BRouter 上限时仅保留实线', async () => {
+  const cities = createCityIndex([['同城市', '', 'Guangdong · China', 23.6, 113.3, 1_000_000]]);
+  const first = stop(photo('同城南区', 23.05, 113.3, '2024-01-01T00:00:00Z'));
+  const near = stop(photo('同城中区', 23.7, 113.3, '2024-01-05T00:00:00Z'), true);
+  const far = stop(photo('同城北区', 24.15, 113.3, '2024-01-10T00:00:00Z'), true);
+  const [short] = buildTripEdges([first, near], { cityIndex: cities });
+  const [long] = buildTripEdges([first, far], { cityIndex: cities });
+  assert.equal(short.kind, 'local');
+  assert.equal(canMatchRoad(short), true);
+  assert.equal(long.kind, 'local');
+  assert.equal(canMatchRoad(long), false);
+  const fetch = globalThis.fetch;
+  let requests = 0;
+  globalThis.fetch = (async () => { requests++; throw new Error('超出原生上限的路段不得请求 BRouter'); }) as typeof fetch;
+  try {
+    assert.deepEqual(await resolveTripEdges('/native/', [first, far], { initialEdges: [long] }), [long]);
+    assert.equal(requests, 0);
+  } finally { globalThis.fetch = fetch; }
+});
+
+test('不同省份的同名城市不合并，已确认同城的海报采样也不恢复旧断段', () => {
+  const cities = createCityIndex([
+    ['同名市', '', '甲省 · China', 26, 112, 1_000_000],
+    ['同名市', '', '乙省 · China', 26.2, 112, 1_000_000],
+  ]);
+  const first = stop(photo('甲地', 26, 112, '2024-01-01T00:00:00Z'));
+  const second = stop(photo('乙地', 26.2, 112, '2024-01-01T01:00:00Z'));
+  assert.equal(buildTripEdges([first, second], { cityIndex: cities })[0].kind, 'transfer');
+
+  const stops = Array.from({ length: 8 }, (_, index) => stop(photo(`上海-${index}`,
+    index % 2 ? 31.785 : 30.741, index % 2 ? 121.21 : 121.342,
+    `2024-01-0${index + 1}T00:00:00Z`), index > 0));
+  const edges = buildTripEdges(stops);
+  assert.ok(edges.every(edge => edge.kind === 'local'));
+  assert.ok(planPosterRoutePoints(stops, edges, true, 4).every(point => !point.startsSegment));
+  assert.ok(planPosterRoutePoints(stops, edges, false, 4).every(point => !point.startsSegment));
+  const detailedEdges = edges.map((edge, index) => index ? edge : { ...edge, kind: 'road' as const,
+    points: [edge.points[0], [31.22, 121.3] as [number, number], edge.points[1]] });
+  assert.ok(planPosterRoutePoints(stops, detailedEdges, true, 4).every(point => !point.startsSegment));
 });
 
 test('跨日期变更线的弧线与按长度插值不绕地球长边', () => {

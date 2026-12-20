@@ -1,4 +1,5 @@
 import type { PosterCamera } from './posterCamera.ts';
+import { readMapStyle, type MapStyle } from './mapStyle.ts';
 
 export type PosterMapFrameRequest = {
   camera: PosterCamera;
@@ -7,9 +8,17 @@ export type PosterMapFrameRequest = {
   pixelWidth: number;
   pixelHeight: number;
   cityNames: boolean;
+  mapStyle?: MapStyle;
   simplifyLabels?: boolean;
+  timeoutMs?: number;
   points: readonly { lat: number; lng: number }[];
 };
+
+export function posterMapFrameKey(request: PosterMapFrameRequest) {
+  return JSON.stringify([request.camera.lat, request.camera.lng, request.camera.scale, request.camera.longitudeScale,
+    request.width, request.height, request.pixelWidth, request.pixelHeight, request.cityNames, request.simplifyLabels, readMapStyle(request.mapStyle),
+    request.points.map(point => [point.lat, point.lng])]);
+}
 
 export type PosterMapFrame = {
   image: ImageBitmap | HTMLImageElement;
@@ -18,6 +27,7 @@ export type PosterMapFrame = {
   points: readonly { x: number; y: number }[];
   approval: string;
   logo: { width: number; height: number };
+  mapStyle?: MapStyle;
   /** Actual SDK coordinate system and effective physical map pixel scale. */
   center?: { lat: number; lng: number };
   scale?: number;
@@ -35,7 +45,9 @@ type NativeRequest = {
   lng: number;
   pixelsPerDegree: number;
   cityNames: boolean;
+  mapStyle: MapStyle;
   simplifyLabels: boolean;
+  timeoutMs?: number;
   points: [number, number][];
 };
 
@@ -50,6 +62,7 @@ type NativeResponse = {
   logo?: unknown;
   center?: unknown;
   scale?: unknown;
+  mapStyle?: unknown;
 };
 
 const MAX_WIDTH = 1440;
@@ -135,8 +148,9 @@ function nativeRequest(request: PosterMapFrameRequest, generation: number, id: n
   });
   return {
     id, generation, width: pixelWidth, height: pixelHeight, lat,
-    lng: normalizeLongitude(lng), pixelsPerDegree, cityNames: Boolean(request.cityNames),
+    lng: normalizeLongitude(lng), pixelsPerDegree, cityNames: Boolean(request.cityNames), mapStyle: readMapStyle(request.mapStyle),
     simplifyLabels: Boolean(request.simplifyLabels), points,
+    timeoutMs: request.timeoutMs === undefined ? undefined : Math.round(Math.min(46_000, Math.max(1000, request.timeoutMs))),
   };
 }
 
@@ -211,8 +225,9 @@ async function awaitMetadata(initial: Response, statusPath: string, signal: Abor
   return value;
 }
 
-function validateResponse(value: NativeResponse, path: string, generation: number, id: number, pointCount: number) {
+function validateResponse(value: NativeResponse, path: string, generation: number, id: number, pointCount: number, mapStyle: MapStyle) {
   if (value.id !== undefined && value.id !== id) throw new Error('原生地图响应序号不匹配');
+  if ((value.mapStyle ?? 'standard') !== mapStyle) throw new Error('原生地图样式不匹配');
   const expectedImage = `${path}poster-map-image/${generation}/${id}`;
   if (value.image !== expectedImage) throw new Error('原生地图图片路径无效');
   const width = positiveInteger(value.width, '原生地图宽度');
@@ -238,7 +253,7 @@ function validateResponse(value: NativeResponse, path: string, generation: numbe
   }
   const scale = positive(value.scale, '原生地图实际比例');
   const center = { lat: Number(value.center[0]), lng: Number(value.center[1]) };
-  return { image: expectedImage, width, height, points, approval: value.approval, logo: { width: logoWidth, height: logoHeight }, center, scale };
+  return { image: expectedImage, width, height, points, approval: value.approval, logo: { width: logoWidth, height: logoHeight }, center, scale, mapStyle };
 }
 
 type DecodedImage = { image: ImageBitmap | HTMLImageElement; close: () => void };
@@ -333,7 +348,7 @@ export class PosterMapCapture {
       });
       if (!response.ok) throw new Error(`原生地图截图失败（${response.status}）`);
       const details = validateResponse(await awaitMetadata(response, statusPath, controller.signal),
-        this.path, this.generation, id, payload.points.length);
+        this.path, this.generation, id, payload.points.length, payload.mapStyle);
       controller.signal.throwIfAborted();
       const imageResponse = await fetch(details.image, {
         signal: controller.signal, cache: 'no-store', credentials: 'same-origin',

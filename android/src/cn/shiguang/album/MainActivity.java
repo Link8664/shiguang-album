@@ -9,6 +9,7 @@ import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.database.ContentObserver;
@@ -228,6 +229,8 @@ public final class MainActivity extends Activity {
         }
         watchImages();
         content = new FrameLayout(this);
+        WebView.setWebContentsDebuggingEnabled(
+                (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0);
         browser = new WebView(this);
         posterExport = new PosterExportBridge(this, new PosterExportBridge.Host() {
             @Override public void event(String json) {
@@ -1035,6 +1038,7 @@ public final class MainActivity extends Activity {
                     if (!url.equals(LOCAL + "/")) return failure(403);
                     String html = new String(asset("index.html"), StandardCharsets.UTF_8);
                     return response("text/html", bytes(html.replace("__DEVICE_PATH__", active.path)
+                            .replace("__DEVICE_PLATFORM__", "android")
                             .replace("__COLOR_SCHEME__", systemTheme())), MAIN_CSP);
                 }
                 if (url.startsWith(LOCAL + active.path)) {
@@ -1285,7 +1289,7 @@ public final class MainActivity extends Activity {
                     int width = Math.min(browser.getWidth() - left, command.optInt("width"));
                     int height = Math.min(browser.getHeight() - top, command.optInt("height"));
                     if (width > 0 && height > 0) nativeMap.show(left, top, width, height, instance, sequence,
-                            command.optJSONObject("privacyCover"));
+                            command.optJSONObject("privacyCover"), command.optString("mapStyle", null));
                     break;
                 case "photos": nativeMap.update(command); break;
                 case "heat": nativeMap.updateHeat(command); break;
@@ -1295,6 +1299,7 @@ public final class MainActivity extends Activity {
                 case "trail": nativeMap.updateTrail(command); break;
                 case "trail-context": nativeMap.updateTrailContext(command); break;
                 case "trail-style": nativeMap.updateTrailStyle(command); break;
+                case "map-style": nativeMap.updateMapStyle(command); break;
                 case "bubble-style": nativeMap.updateBubbleStyle(command); break;
                 case "locate": nativeMap.locate(instance); break;
                 case "device-position": nativeMap.showDevicePosition(command); break;

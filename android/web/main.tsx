@@ -9,6 +9,7 @@ import SheetHandle from './SheetHandle';
 import { inViewport, type Viewport } from './viewport';
 import OfflinePhotoMap, { type MapSelection } from '../../src/components/OfflinePhotoMap';
 import NativePhotoMap from './NativePhotoMap';
+import { MAP_STYLE_OPTIONS, MAP_STYLE_STORAGE_KEY, readMapStyle } from './mapStyle';
 import PhotoViewer from './PhotoViewer';
 import DateRangeDialog from './DateRangeDialog';
 import { read, readIndex, type Access, type Album } from './library';
@@ -16,7 +17,7 @@ import { positionReader } from './positions';
 import MapDiagnostics, { appendMapLog, type MapLogEntry } from './MapDiagnostics';
 import PlaceSearch, { type PlaceResult } from './PlaceSearch';
 import { localPlaces, nearbyCity } from './places';
-import { photoTrail, playbackDates, playbackInterval, readPlaybackSpeed, trailBreaks, trailPoints, type PlaybackSpeed, type TrailStop, type TrailFrame } from './trail';
+import { photoTrail, playbackDates, playbackInterval, readPlaybackSpeed, trailPoints, type PlaybackSpeed, type TrailStop, type TrailFrame } from './trail';
 import { usePhotoFollow } from './usePhotoFollow';
 import TrailIconPicker, { TrailIconPreview } from './TrailIconPicker';
 import { encodeTrailIcon, readTrailIcon, type TrailIcon } from '../../src/lib/trailIcon';
@@ -34,7 +35,7 @@ import usePlaybackVideo from './usePlaybackVideo';
 import ExportPrivacyReview from './ExportPrivacyReview';
 import type { ExportAction } from './nativePosterExport';
 import TrailStyleSettings from './TrailStyleSettings';
-import { readTrailStyle, TRAIL_STYLE_STORAGE_KEY } from './trailStyle';
+import { readTrailStyle, TRAIL_STYLE_STORAGE_KEY, type TrailStyle } from './trailStyle';
 import PrivacyCoverArtwork, { PrivacyCoverContext } from './PrivacyCoverArtwork';
 import PrivacyCoverSettings from './PrivacyCoverSettings';
 import { PRIVACY_ENABLED_KEY } from './privacyCover';
@@ -54,20 +55,22 @@ import { usePageSwipe } from './usePageSwipe';
 import BubbleSettings from './BubbleSettings.tsx';
 import { readBubbleStyle, type BubbleStyle } from './bubbleSettings';
 import { CAMERA_SPEEDS, readCameraSpeed } from './cameraMotion';
+import { ADAPTIVE_CAMERA_KEY, playbackCameraFrames } from './playbackCamera';
 import { pickStartupAlbum, readDefaultAlbumPreference, readLastAlbumId, saveDefaultAlbumPreference, saveLastAlbumId, type DefaultAlbumPreference } from './defaultAlbum';
 import { loadCityIndex, playbackPlace, useGeoAlbums, type CityIndex, type GeoAlbum } from './geoAlbums';
 import { encodeWidgetPlaces, parseWidgetOpenRequest, resolveWidgetTimeRange, summarizeWidgetPlaces, widgetBoundsView, type WidgetOpenRequest } from './widgetSync';
-import { buildTripEdges, readTransportEmojis, type TripEdge, type TransportEmoji } from './roadRoutes';
+import { buildTripEdges, restoreTransportEmojis, TRANSPORT_OPTIONS, type TripEdge, type TransportEmoji } from './roadRoutes';
 import RoadNetworkDialog from './RoadNetworkDialog';
 import TripConnections from './TripConnections';
 import { readPlaybackRouteMode, usePlaybackRoutes, type PlaybackRouteMode } from './usePlaybackRoutes';
 import { ROAD_MOVE_LIMITS, readRoadMoveLimit, roadMotionDuration } from './routeMotion';
-import { contextDay, photoCelebrations, celebrationLabel, mapCelebrationLabel, trailCelebrations, weatherStatusLabel } from './weatherDisplay';
+import { contextDay, contextWeatherTarget, photoCelebrations, celebrationLabel, mapCelebrationLabel, trailCelebrations, weatherStatusLabel } from './weatherDisplay';
 import { calendarText, FESTIVAL_SELECTION_KEY, readFestivalSelection } from './photoContext';
 import { usePhotoWeather } from './usePhotoWeather';
 import { useBirthdayDates } from './useBirthdayDates';
 import type { TrailMapContext, TrailWeatherKind } from './TrailMapContext';
-import { dateForDevice, MAP_TEXT_STORAGE_KEY, mapCelebrationLanguage, mapTextLanguage, mapTextReadouts, readMapTextPreferences } from './mapText';
+import { dateForDevice, MAP_TEXT_STORAGE_KEY, mapCelebrationLanguage, mapTextLanguage, mapTextReadouts, readMapTextPreferences, type MapTextPreferences } from './mapText';
+import { restoreNativePreferences } from './nativePreferences';
 import ChoiceSelect, { closeChoiceSelect } from './ChoiceSelect';
 import '../../src/styles.css';
 import './mobile.css';
@@ -80,6 +83,8 @@ const emptyPhotos: Photo[] = [];
 const routeOptions = [{ value: 'photo', label: '照片连线' }, { value: 'car', label: '沿道路 · 驾车' }, { value: 'foot', label: '沿道路 · 步行' }];
 const samples = demoAlbums.map(album => ({ ...album, count: localDemoPhotos.filter(p => p.albumId === album.id).length }));
 const initialPath = document.querySelector<HTMLMetaElement>('meta[name=device-path]')!.content;
+const isiOS = document.querySelector<HTMLMetaElement>('meta[name=device-platform]')?.content === 'ios';
+if (isiOS) restoreNativePreferences();
 const albumName = (a: Album) => a.name === 'Camera' ? '相机' : a.id === 'dcim' ? 'DCIM' : a.name;
 
 // Android supplies the initial value and live updates. The standalone preview
@@ -167,6 +172,15 @@ function App() {
   const [mapLog, setMapLog] = useState<MapLogEntry[]>([]);
   const [online, setOnline] = useState(false);
   const [mapConfigured, setMapConfigured] = useState(false);
+  const [mapStyle, setMapStyle] = useState(() => readMapStyle(localStorage.getItem(MAP_STYLE_STORAGE_KEY)));
+  const mapProvider = access?.mapProvider ?? (isiOS ? 'apple' : 'amap');
+  const mapProviderLabel = mapProvider === 'amap' ? '高德地图' : mapProvider === 'apple' ? '苹果地图' : '离线地图';
+  const mapStyleAvailable = online && mapConfigured && mapProvider !== 'offline';
+  const chooseMapStyle = (value: string) => {
+    const style = readMapStyle(value);
+    localStorage.setItem(MAP_STYLE_STORAGE_KEY, style);
+    setMapStyle(style);
+  };
   const [panel, setPanel] = useState(false);
   const [discoveryOpen, setDiscoveryOpen] = useState(false);
   const [albumPickerOpen, setAlbumPickerOpen] = useState(false);
@@ -206,6 +220,7 @@ function App() {
   const [mapReady, setMapReady] = useState(false);
   const [mapInitialSlow, setMapInitialSlow] = useState(false);
   const [playback, setPlayback] = useState<StopPlayback | null>(null);
+  const playbackScopeLocked = useRef(false);
   const [seekDraft, setSeekDraft] = useState<number | null>(null);
   const [seekThumbnailStep, setSeekThumbnailStep] = useState<number>();
   const lastSeekPreview = useRef(0);
@@ -224,6 +239,8 @@ function App() {
   const deleteRef = useRef<PendingDelete | null>(null);
   const [cacheOpen, setCacheOpen] = useState(false);
   const [roadOpen, setRoadOpen] = useState(false);
+  const [preferredRoadTile, setPreferredRoadTile] = useState<string>();
+  const openRoadNetwork = (tile?: string) => { setPreferredRoadTile(tile); setRoadOpen(true); };
   const [connectionsOpen, setConnectionsOpen] = useState(false);
   const [cacheWorking, setCacheWorking] = useState(false);
   const [cacheRevision, setCacheRevision] = useState(0);
@@ -268,18 +285,26 @@ function App() {
   const [festivalPicker, setFestivalPicker] = useState(false);
   const [playbackOptionsOpen, setPlaybackOptionsOpen] = useState(false);
   const [trailStyleOpen, setTrailStyleOpen] = useState(false);
-  const [trailStyle, setTrailStyle] = useState(() => readTrailStyle(localStorage.getItem(TRAIL_STYLE_STORAGE_KEY)));
+  const [trailStyle, setTrailStyleState] = useState(() => readTrailStyle(localStorage.getItem(TRAIL_STYLE_STORAGE_KEY)));
+  const setTrailStyle = (value: TrailStyle) => {
+    localStorage.setItem(TRAIL_STYLE_STORAGE_KEY, JSON.stringify(value));
+    setTrailStyleState(value);
+  };
   const [contextEffects, setContextEffects] = useState(() => localStorage.getItem('shiguang-hide-context-effects') !== 'true');
   const [mapWeatherVisible, setMapWeatherVisible] = useState(() => localStorage.getItem('shiguang-hide-map-weather') !== 'true');
   const [mapTextSettingsOpen, setMapTextSettingsOpen] = useState(false);
-  const [mapText, setMapText] = useState(() => readMapTextPreferences(localStorage.getItem(MAP_TEXT_STORAGE_KEY),
+  const [mapText, setMapTextState] = useState(() => readMapTextPreferences(localStorage.getItem(MAP_TEXT_STORAGE_KEY),
     localStorage.getItem('shiguang-map-weather-style'), localStorage.getItem('shiguang-show-capture-light')));
+  const setMapText = (value: MapTextPreferences) => {
+    localStorage.setItem(MAP_TEXT_STORAGE_KEY, JSON.stringify(value));
+    setMapTextState(value);
+  };
   const [playbackCityIndex, setPlaybackCityIndex] = useState<CityIndex>();
   const [today, setToday] = useState(dateForDevice);
   const [mapWeatherOpacity, setMapWeatherOpacity] = useState(() => Math.max(20, Math.min(80,
     Number(localStorage.getItem('shiguang-map-weather-opacity')) || 80)));
   const [birthdayRefresh, setBirthdayRefresh] = useState(0);
-  const [routeMode, setRouteMode] = useState(() => readPlaybackRouteMode(localStorage.getItem('shiguang-playback-route')));
+  const [routeMode, setRouteMode] = useState(() => readPlaybackRouteMode(localStorage.getItem('shiguang-playback-route') ?? 'foot'));
   const [routeRevision, setRouteRevision] = useState(0);
   const [roadFollowing, setRoadFollowing] = useState(() => localStorage.getItem('shiguang-road-follow') !== 'false');
   const [roadMoveLimit, setRoadMoveLimit] = useState(() => readRoadMoveLimit(localStorage.getItem('shiguang-road-move-limit')));
@@ -287,6 +312,7 @@ function App() {
   const [bubbleStyle, setBubbleStyle] = useState(() => readBubbleStyle(localStorage.getItem('shiguang-bubble-style')));
   const [playbackSpeed, setPlaybackSpeed] = useState(() => readPlaybackSpeed(localStorage.getItem('shiguang-trail-speed')));
   const [cameraMotion, setCameraMotion] = useState(() => localStorage.getItem('shiguang-camera-motion') !== 'false');
+  const [adaptiveCamera, setAdaptiveCamera] = useState(() => localStorage.getItem(ADAPTIVE_CAMERA_KEY) !== 'false');
   const [cameraSpeed, setCameraSpeed] = useState(() => readCameraSpeed(localStorage.getItem('shiguang-camera-speed')));
   const [waitForPlaybackMap, setWaitForPlaybackMap] = useState(() => localStorage.getItem('shiguang-playback-wait-for-map') === 'true');
   const [speedPicker, setSpeedPicker] = useState(false);
@@ -366,7 +392,6 @@ function App() {
       if (controller.signal.aborted || snapshot !== avatarChanges.current) return;
       setHasAvatar(exists);
       if (!exists && trailIconRef.current.kind === 'photo') {
-        localStorage.setItem('shiguang-trail-icon', 'dot');
         setTrailIcon({ kind: 'dot' });
       }
     }).catch(() => {});
@@ -383,8 +408,6 @@ function App() {
     document.addEventListener('visibilitychange', visibility);
     return () => document.removeEventListener('visibilitychange', visibility);
   }, []);
-  useEffect(() => { localStorage.setItem(MAP_TEXT_STORAGE_KEY, JSON.stringify(mapText)); }, [mapText]);
-  useEffect(() => { localStorage.setItem(TRAIL_STYLE_STORAGE_KEY, JSON.stringify(trailStyle)); }, [trailStyle]);
   useEffect(() => {
     if (!activePage) return;
     let timer: number;
@@ -399,9 +422,9 @@ function App() {
   }, [activePage]);
   useEffect(() => {
     if (mapActive) {
-      setMapLog(entries => appendMapLog(entries, '启动高德地图 · 手机直连'));
+      setMapLog(entries => appendMapLog(entries, `启动${mapProviderLabel} · 手机直连`));
     }
-  }, [mapActive]);
+  }, [mapActive, mapProviderLabel]);
   useEffect(() => {
     const configured = (event: Event) => {
       setMapConfigured(Boolean((event as CustomEvent).detail));
@@ -418,6 +441,7 @@ function App() {
     setOverviewFit(0);
   };
   const stopPlayback = () => {
+    playbackScopeLocked.current = false;
     setPlaybackOptionsOpen(false);
     setConnectionsOpen(false);
     setPlayback(null); setSeekDraft(null); setPlaybackMessage(''); setSpeedPicker(false); setMapWait(undefined); setReplayReview(undefined);
@@ -587,6 +611,7 @@ function App() {
       setDenied(true);
       resetSession((event as CustomEvent<string>).detail);
     };
+    const libraryChanged = () => setLibraryRevision(value => value + 1);
     const cacheStatus = (event: Event) => {
       const { status, message } = (event as CustomEvent<{status: string; message?: string}>).detail;
       if (status === 'working') {
@@ -609,10 +634,12 @@ function App() {
       setDeletedNotice(rebuild ? '已清理位置索引，正在重新解析' : '已清理位置索引，扫描已暂停');
     };
     window.addEventListener('album-access', renew);
+    window.addEventListener('album-library-changed', libraryChanged);
     window.addEventListener('album-cache-status', cacheStatus);
     window.addEventListener('album-cache-reset', cacheReset);
     return () => {
       window.removeEventListener('album-access', renew);
+      window.removeEventListener('album-library-changed', libraryChanged);
       window.removeEventListener('album-cache-status', cacheStatus);
       window.removeEventListener('album-cache-reset', cacheReset);
     };
@@ -1030,6 +1057,7 @@ function App() {
 
   const startTrail = (allowWaiting: boolean, forcedArea?: StopPlayback['area']) => {
     if (!selectedPlaybackDates) {
+      playbackScopeLocked.current = false;
       setPlaybackMessage('当前范围没有可播放的照片');
       return;
     }
@@ -1037,6 +1065,9 @@ function App() {
       : forcedArea ?? widgetPlaybackArea ?? (wholeYearPlayback || anniversary ? { bounds: null, place: null }
       : bounds ? { bounds, place }
       : { bounds: browseViewport.current, place });
+    // A camera movement after Play was pressed must never recalculate the trip's
+    // photo range, including while the location index or map is preparing.
+    playbackScopeLocked.current = true;
     closeSearch();
     setCalendarOpen(false);
     setPlaybackMessage('');
@@ -1047,13 +1078,15 @@ function App() {
     }
     const stops = readyTrail(area);
     if (!stops.length) {
+      playbackScopeLocked.current = false;
       setPlayback(null);
       setPlaybackMessage('当前范围没有带定位的照片');
       return;
     }
     const tripId = ++nextTarget;
+    const edges = buildTripEdges(stops);
     setPlayback({ id: tripId, tripId, recordingId: tripId, status: 'playing', dates: selectedPlaybackDates, area, stops,
-      points: trailPoints(stops), breaks: trailBreaks(stops), edges: buildTripEdges(stops), step: 0, seek: 0 });
+      points: trailPoints(stops), breaks: edges.filter(edge => edge.kind === 'transfer').map(edge => edge.index), edges, step: 0, seek: 0 });
   };
 
   const tripId = playback?.tripId;
@@ -1066,13 +1099,13 @@ function App() {
     setPlayback(current => {
       if (current?.tripId !== plan.tripId) return current;
       const previous = new globalThis.Map(current.edges?.map(edge => [edge.key, edge]));
-      const edges = plan.edges.map(edge => ({ ...edge, emoji: previous.get(edge.key)?.emoji ?? edge.emoji }));
-      const geometryChanged = edges.some(edge => {
+      const edges = restoreTransportEmojis(plan.edges);
+      const routeChanged = edges.length !== (current.edges?.length ?? 0) || edges.some(edge => {
         const prior = previous.get(edge.key);
-        return prior?.kind !== edge.kind || prior.points.length !== edge.points.length
+        return prior?.kind !== edge.kind || prior.emoji !== edge.emoji || prior.points.length !== edge.points.length
           || edge.points.some(([lat, lng], index) => lat !== prior.points[index][0] || lng !== prior.points[index][1]);
       });
-      return { ...current, id: geometryChanged ? ++nextTarget : current.id, edges,
+      return { ...current, id: routeChanged ? ++nextTarget : current.id, edges,
         breaks: edges.filter(edge => edge.kind === 'transfer').map(edge => edge.index) };
     });
   }, [playbackRoutes.plan, routeMode]);
@@ -1083,18 +1116,20 @@ function App() {
   };
 
   const changeTransferEmoji = (key: string, emoji: TransportEmoji) => {
-    setPlayback(current => current?.edges ? { ...current, id: ++nextTarget,
-      edges: current.edges.map(edge => edge.key === key ? { ...edge, emoji: emoji || undefined } : edge) } : current);
+    setPlayback(current => {
+      if (!current?.edges) return current;
+      const edges = current.edges.map(edge => edge.key === key && edge.kind === 'transfer' && edge.emoji !== (emoji || undefined)
+        ? { ...edge, emoji: emoji || undefined } : edge);
+      return edges.some((edge, index) => edge !== current.edges![index]) ? { ...current, id: ++nextTarget, edges } : current;
+    });
   };
 
   const closeShare = () => {
     setShareSource(null);
-    const emojis = readTransportEmojis();
     setPlayback(current => {
       if (!current?.edges) return current;
-      const edges = current.edges.map(edge => edge.kind === 'transfer'
-        ? { ...edge, emoji: emojis[edge.key] || undefined } : edge);
-      return edges.some((edge, index) => edge.emoji !== current.edges![index].emoji)
+      const edges = restoreTransportEmojis(current.edges);
+      return edges.some((edge, index) => edge !== current.edges![index])
         ? { ...current, id: ++nextTarget, edges } : current;
     });
   };
@@ -1123,7 +1158,8 @@ function App() {
   const currentEdge = playback?.step ? playback.edges?.[playback.step - 1] : undefined;
   const followsRoad = roadFollowing && currentEdge?.kind === 'road';
   const roadMoveMs = followsRoad && !reducedMotion ? roadMotionDuration(currentEdge, playbackSpeed, roadMoveLimit) : 0;
-  const intervalMs = roadMoveMs ? Math.max(baseIntervalMs, roadMoveMs + 100) : baseIntervalMs;
+  const nativeRoadWaitsForArrival = isiOS && online && waitForPlaybackMap;
+  const intervalMs = roadMoveMs && !nativeRoadWaitsForArrival ? Math.max(baseIntervalMs, roadMoveMs + 100) : baseIntervalMs;
   const deliveryReady = Boolean(playback && trailFrameDelivered?.route === playback.id
     && trailFrameDelivered.step === playback.step && trailFrameDelivered.seek === playback.seek);
   const tileWait = online && playback && mapWait?.route === playback.id && mapWait.step === playback.step && mapWait.seek === playback.seek
@@ -1156,11 +1192,14 @@ function App() {
   const mapContextPhoto = playback ? activeStop?.photo : mapped[0];
   const displayStep = seekDraft ?? playback?.step ?? 0;
   const displayStop = playback?.stops[displayStep];
+  const displayEdge = playback?.edges?.[displayStep - 1];
+  const displayTransport = displayEdge?.kind === 'transfer' && displayEdge.emoji
+    ? TRANSPORT_OPTIONS.find(option => option.value === displayEdge.emoji)?.label : undefined;
   const birthdayEnabled = Boolean(access?.birthdayEnabled && access.allowed);
   const weatherUrgentPhotos = useMemo(() => {
     const upcoming = tripStops?.slice(playback?.step ?? 0, (playback?.step ?? 0) + 64).map(stop => stop.photo) ?? mapped.slice(0, 8);
-    return preview ? [preview, ...upcoming] : upcoming;
-  }, [preview, tripStops, playback?.step, mapped]);
+    return [preview, displayStop?.photo, mapContextPhoto, ...upcoming].filter((photo): photo is Photo => Boolean(photo));
+  }, [preview, displayStop, mapContextPhoto, tripStops, playback?.step, mapped]);
   const weatherBackgroundPhotos = useMemo(() => {
     if (!weatherEnabled || cacheWorking || scanPaused) return emptyPhotos;
     const albumPhotos = reader.current ? photos.map(reader.current.lookup) : photos;
@@ -1195,7 +1234,12 @@ function App() {
     .map(item => mapCelebrationLanguage(item, mapText.language));
   const mapCelebration = mapContextPhoto
     ? mapCelebrationLabel(photoCelebrations(mapContextPhoto, festivalFilter, birthdays), mapText.language) : undefined;
-  const mapWeather = mapWeatherVisible ? photoWeather.stateFor(mapContextPhoto).display : undefined;
+  const mapWeatherState = photoWeather.stateFor(mapContextPhoto);
+  const mapWeather = mapWeatherVisible ? mapWeatherState.display : undefined;
+  const weatherActivationUrl = isiOS && access?.allowed && access.location && !weatherEnabled ? path + 'weather-toggle' : undefined;
+  const mapWeatherNeedsActivation = weatherActivationUrl && (mapContextPhoto ?? shown[0])?.source === 'local';
+  const mapWeatherStatus = mapWeatherVisible && mapWeatherState.target && !mapWeatherState.display
+    ? weatherStatusLabel(mapWeatherState.row) : undefined;
   const mapDate = mapText.dateSource === 'today' || !mapContextPhoto ? today : contextDay(mapContextPhoto)?.date;
   const mapCalendar = useMemo(() => mapText.dateEnabled && mapDate ? calendarText(mapDate) : undefined, [mapDate, mapText.dateEnabled]);
   const sunlight = useMemo(() => activeStop && mapText.sunEnabled ? captureLightReadout(captureLight(activeStop.photo)) : undefined,
@@ -1217,13 +1261,14 @@ function App() {
   const displayWeather = photoWeather.stateFor(displayStop?.photo);
   const previewCelebrations = preview ? localizedCelebrations(preview) : [];
   const previewWeather = photoWeather.stateFor(preview);
+  const missingPlaybackTiles = playbackRoutes.missingTiles ?? [];
   const routeNotice = routeMode === 'photo' ? undefined : playbackRoutes.busy
     ? playbackRoutes.progress?.phase === 'matching'
       ? `缓存 ${playbackRoutes.progress.cached} 段 · 待匹配 ${playbackRoutes.progress.total - playbackRoutes.progress.completed} 段`
       : playbackRoutes.status === 'resolving' ? '正在读取路线缓存…' : '正在准备离线路网…'
     : playbackRoutes.status === 'resolved'
       ? `沿道路 ${playbackRoutes.plan?.edges.filter(edge => edge.kind === 'road').length ?? 0} 段 · 缓存 ${playbackRoutes.progress?.cached ?? 0} 段`
-      : playbackRoutes.status === 'unavailable' ? '离线路网不足，使用照片连线' : '当前路线使用照片连线';
+      : playbackRoutes.status === 'unavailable' ? '离线路网不足，暂用照片连线' : '当前路线使用照片连线';
   const seekSynchronizing = seekDraft === null && Boolean(playback && playback.seek > 0 && trailFrameDelivered?.seek !== playback.seek);
   const routeProgressPercent = playbackRoutes.progress?.phase === 'matching' && playbackRoutes.progress.total > 0
     ? Math.min(100, Math.round(playbackRoutes.progress.completed / playbackRoutes.progress.total * 100)) : undefined;
@@ -1262,6 +1307,17 @@ function App() {
     setRecordPlayback(enabled);
     localStorage.setItem('shiguang-record-playback', String(enabled));
   };
+  const toggleAdaptiveCamera = (enabled: boolean) => {
+    setAdaptiveCamera(enabled);
+    localStorage.setItem(ADAPTIVE_CAMERA_KEY, String(enabled));
+    setMapWait(undefined);
+    setTrailFrameDelivered(undefined);
+    setPlayback(current => current?.tripId !== undefined ? { ...current, seek: current.seek + 1 } : current);
+  };
+  const cameraFrames = useMemo(() => adaptiveCamera && playback?.points.length
+    ? playbackCameraFrames(playback.points, playback.edges, playback.breaks) : undefined,
+  [adaptiveCamera, playback?.points, playback?.edges, playback?.breaks]);
+  const cameraFrame = cameraFrames?.[playback?.step ?? 0];
   const trailContext: TrailMapContext | undefined = seekDraft === null && (mapReadouts.length || mapWeather) ? {
     readouts: mapReadouts,
     language: mapText.language,
@@ -1273,8 +1329,9 @@ function App() {
   const trail = useMemo(() => playback && activeStop ? {
     id: playback.id, tripId: playback.tripId, points: playback.points, step: playback.step, seek: playback.seek, photo: activeStop.photo, showLine: showTrailLine,
     showPhoto: showTrailPhoto, photoWaitMs: privacyEnabled && !activePrivacyCover?.mosaic ? 0 : Math.min(700, Math.round(700 / playbackSpeed)),
-    waitForMap: online && waitForPlaybackMap && playback.status === 'playing',
+    waitForMap: online && waitForPlaybackMap && playback.status === 'playing' && activePage && !isMapCovered && !roadMatching,
     cameraMotion: cameraMotion && currentEdge?.kind !== 'road' && !roadMatching && !reducedMotion && activePage && !isMapCovered && playback.status === 'playing', cameraSpeed,
+    ...cameraFrame,
     roadFollow: followsRoad && !roadMatching && !reducedMotion && activePage && !isMapCovered && playback.status === 'playing',
     breaks: playback.breaks, edges: playback.edges,
     duration: roadMatching || reducedMotion || !activePage || isMapCovered || playback.status !== 'playing' ? 0
@@ -1285,7 +1342,7 @@ function App() {
       avatar: trailIcon.kind === 'photo' && !privacyEnabled ? avatarUrl : undefined,
       animatedBaby: trailIcon.kind === 'animatedBaby',
     },
-  } : undefined, [playback, activeStop, showTrailLine, showTrailPhoto, privacyEnabled, activePrivacyCover?.mosaic, playbackSpeed, online, waitForPlaybackMap, cameraMotion, cameraSpeed, roadMatching, reducedMotion, activePage, isMapCovered, baseIntervalMs, currentEdge, followsRoad, roadMoveMs, trailIcon, avatarUrl]);
+  } : undefined, [playback, activeStop, showTrailLine, showTrailPhoto, privacyEnabled, activePrivacyCover?.mosaic, playbackSpeed, online, waitForPlaybackMap, cameraMotion, cameraSpeed, cameraFrame, roadMatching, reducedMotion, activePage, isMapCovered, baseIntervalMs, currentEdge, followsRoad, roadMoveMs, trailIcon, avatarUrl]);
   const togglePlayback = () => {
     if (playback?.status === 'playing' || playback?.status === 'paused') {
       setPlayback({ ...playback, status: playback.status === 'playing' ? 'paused' : 'playing' });
@@ -1304,7 +1361,7 @@ function App() {
       searchTimer.current = window.setTimeout(() => {
         setLookup(null);
         void localPlaces(keyword).then(
-          places => placeLookupResult(request, places, places.length ? undefined : '高德搜索超时，请重试'),
+          places => placeLookupResult(request, places, places.length ? undefined : '地图搜索超时，请重试'),
           () => placeLookupResult(request, [], '无法读取本地地名'),
         );
       }, 8_000);
@@ -1349,6 +1406,7 @@ function App() {
     }
     setRange(dates); setWholeYearPlayback(annual); setMapExpanded(false);
     if (play) {
+      playbackScopeLocked.current = true;
       setPlayback({ id: ++nextTarget, status: 'loading', dates, area: { bounds: null, place: null },
         stops: [], points: [], breaks: [], step: 0, seek: 0 });
     } else {
@@ -1416,7 +1474,7 @@ function App() {
     }
   };
   const onPlaceArea = (request: number, area: Viewport, lat: number, lng: number) => {
-    if (target?.request !== request) return;
+    if (target?.request !== request || playbackScopeLocked.current) return;
     if (target.filterViewport) setBounds(area);
     if (target.place.coordinateSystem !== 'wgs84') setOfflineTarget({ name: target.place.name, lat, lng, zoom: target.place.zoom });
   };
@@ -1439,16 +1497,16 @@ function App() {
         setLocating(false); setLocateNotice('定位暂未返回，可重新定位');
       },30_000);
     },
-    onBrowseViewport: (area: Viewport) => { browseViewport.current = area; },
+    onBrowseViewport: (area: Viewport) => { if (!playbackScopeLocked.current) browseViewport.current = area; },
     scanLocations: pending && needsScan,
     onOpenPhoto: openPhoto,
     onViewportChange: (area: Viewport | null) => {
-      if (playback || isMapCovered) return;
+      if (playbackScopeLocked.current || playback || isMapCovered) return;
       if (!area) { clearArea(); return; }
       clearArea(); setBounds(area); browseViewport.current = area;
     },
     onSelect: (selection: MapSelection) => {
-      if (isMapCovered) return;
+      if (playbackScopeLocked.current || playback || isMapCovered) return;
       stopPlayback(); clearArea(); setPlace(selection);
       if (selection.focusZoom !== undefined) {
         const { lat, lng, focusZoom: zoom, label: name } = selection;
@@ -1561,12 +1619,31 @@ function App() {
     <header><button className="icon-button settings-back" aria-label="返回" onClick={() => setPanel(false)}><ArrowLeft/></button><strong>设置</strong></header>
     <div className="settings-options"><SkinPicker value={skin} onChange={chooseSkin}/></div>
     {access && <div className="map-option">
+      {isiOS ? <>
+        <ChoiceSelect label="地图底图" value={online ? mapProvider : 'offline'} onOpenChange={setChoiceOpen}
+          options={(access.mapProviders ?? ['offline']).map(provider => ({value:provider,
+            label:provider === 'offline' ? '离线地图' : provider === 'apple' ? '苹果地图' : '高德地图',
+            disabled:provider === 'amap' && !access.amapConfigured}))}
+          onChange={value => {
+            stopPlayback(); clearArea(); setMapError('');
+            void fetch(path + 'map-preference/' + value, {cache:'no-store'}).then(response => {
+              if (response.ok) setReload(current => current + 1);
+              else setMapError('地图尚未完成配置');
+            }).catch(() => setMapError('地图切换失败'));
+          }}/>
+        {access.mapProviders?.includes('amap') && <p><a href={path + 'map-settings'}>{access.amapConfigured ? '高德地图授权密钥' : '配置高德地图（备用）'}</a></p>}
+      </> : <>
       <label><span>使用高德地图</span><input type="checkbox" checked={online} disabled={!mapConfigured} onChange={event => {
         const enabled = event.target.checked;
         setOnline(enabled); stopPlayback(); clearArea(); setMapError('');
         void fetch(path + 'map-preference/' + (enabled ? 'online' : 'offline'), { cache: 'no-store' }).catch(() => {});
       }}/></label>
       <p><a href={path + 'map-settings'}>{mapConfigured ? '高德地图授权密钥' : '配置高德地图'}</a></p>
+      </>}
+      {mapStyleAvailable && <div className="map-style-setting">
+        <span>地图样式</span><ChoiceSelect label="地图样式" value={mapStyle} options={MAP_STYLE_OPTIONS}
+          onOpenChange={setChoiceOpen} onChange={chooseMapStyle}/>
+      </div>}
       <button className="trail-icon-setting" type="button" onClick={openTrailIcons}>
         <TrailIconPreview icon={trailIcon} photoUrl={avatarUrl}/> 更换回放图标
       </button>
@@ -1591,6 +1668,8 @@ function App() {
       <button className="native-setting-row settings-entry" type="button" onClick={() => setTrailStyleOpen(true)}>
         <span>轨迹线样式</span><ChevronRight size={18}/>
       </button>
+      <label className="native-setting-row"><span>按照片分布自动取景</span><input type="checkbox" checked={adaptiveCamera}
+        onChange={event => toggleAdaptiveCamera(event.target.checked)}/></label>
       <label className="native-setting-row"><span>跨地点缩放转场</span><input type="checkbox" checked={cameraMotion} onChange={event => {
         setCameraMotion(event.target.checked); localStorage.setItem('shiguang-camera-motion', String(event.target.checked));
       }}/></label>
@@ -1602,7 +1681,7 @@ function App() {
         </div>
       </div>}
       {access && <button className="native-setting-row settings-entry" type="button" onClick={() => setCacheOpen(true)}><span><Database size={19}/> 缓存管理</span><ChevronRight size={18}/></button>}
-      <button className="native-setting-row settings-entry" type="button" onClick={() => setRoadOpen(true)}><span><Map size={19}/> 离线路网</span><ChevronRight size={18}/></button>
+      <button className="native-setting-row settings-entry" type="button" onClick={() => openRoadNetwork()}><span><Map size={19}/> 离线路网</span><ChevronRight size={18}/></button>
       <a className="native-setting-row settings-entry" href={path+'widget-pin'}><span><PanelsTopLeft size={19}/> 添加桌面小组件</span><ChevronRight size={18}/></a>
       <label className="native-setting-row"><span>回放照片气泡</span>
         <input type="checkbox" checked={showTrailPhoto} onChange={event => toggleTrailPhoto(event.target.checked)}/></label>
@@ -1654,6 +1733,7 @@ function App() {
       <label className="native-setting-row"><span>地图天气</span><input type="checkbox" checked={mapWeatherVisible} onChange={event => {
         setMapWeatherVisible(event.target.checked); localStorage.setItem('shiguang-hide-map-weather', String(!event.target.checked));
       }}/></label>
+      {mapWeatherVisible && weatherActivationUrl && <p className="context-settings-note">开启历史天气后，地图将自动显示拍摄时的天气。</p>}
       {mapWeatherVisible && <label className="native-setting-row"><span>天气动态效果</span><input type="checkbox" checked={contextEffects} onChange={event => {
         setContextEffects(event.target.checked); localStorage.setItem('shiguang-hide-context-effects', String(!event.target.checked));
       }}/></label>}
@@ -1664,7 +1744,7 @@ function App() {
       <a className="native-setting-row" href={path+'settings'}>照片访问权限 <ChevronRight size={18}/></a>
       <a className="native-setting-row" href={path+'address-settings'}>地址查询授权 <span className="settings-row-status">{access?.addressConsent ? '已授权' : '未授权'}<ChevronRight size={18}/></span></a>
       <a className="native-setting-row" href={path+'weather-source'}>天气数据许可 <ChevronRight size={18}/></a>
-      <MapDiagnostics path={path} direct={mapConfigured} entries={mapLog}/>
+      <MapDiagnostics path={path} direct={mapConfigured} entries={mapLog} providerLabel={mapProviderLabel}/>
     </div>
   </section>;
   const iconDialog = iconPicker && <TrailIconPicker icon={trailIcon} photoUrl={avatarUrl} hasPhoto={hasAvatar}
@@ -1675,8 +1755,9 @@ function App() {
     onDisable={() => toggleStartup(false)} reducedMotion={reducedMotion}/>;
   const cacheDialog = cacheOpen && <CacheDialog path={path} progress={coordinateProgress} revision={cacheRevision}
     working={cacheWorking} paused={scanPaused} onPause={pauseScan}
-    onRoadNetwork={() => { setCacheOpen(false); setRoadOpen(true); }} onClose={() => setCacheOpen(false)}/>;
+    onRoadNetwork={() => { setCacheOpen(false); openRoadNetwork(); }} onClose={() => setCacheOpen(false)}/>;
   const roadDialog = roadOpen && <RoadNetworkDialog path={path} photos={tripStops?.length ? tripStops.map(stop => stop.photo) : roadLibrary}
+    preferredDownload={preferredRoadTile}
     onClose={() => setRoadOpen(false)} onChanged={() => setRouteRevision(value => value + 1)}/>;
   const connectionsDialog = connectionsOpen && playback?.edges && <TripConnectionsSheet edges={playback.edges}
     onChange={changeTransferEmoji} onClose={() => setConnectionsOpen(false)}/>;
@@ -1722,13 +1803,15 @@ function App() {
       <div className="trail-summary-text">
         <div className="trail-summary-date" role="status">
           {displayStop ? formatPhotoDate(displayStop.photo) : playbackMessage
-            || (trackPending ? '正在准备当前范围的拍摄位置' : mapLoading === 'slow' ? '高德底图仍在加载' : '正在等待地图加载')}
+            || (trackPending ? '正在准备当前范围的拍摄位置' : mapLoading === 'slow' ? `${mapProviderLabel}仍在加载` : '正在等待地图加载')}
         </div>
         {displayStop &&
           <div className="trail-context-summary">
+            {displayTransport && <small>{displayTransport}</small>}
             {displayCelebration && <span className="trail-current-holiday">{displayCelebration}</span>}
             {displayWeather.display && <WeatherReading weather={{ ...displayWeather.display,
               label: mapTextLanguage(displayWeather.display.label, mapText.language) }}/>}
+            {!displayWeather.display && displayWeather.target && <small role="status">{weatherStatusLabel(displayWeather.row)}</small>}
             {localDay && <small>当地 {localDay}</small>}
             {displayStop.photo.positionEstimated && <small>推测位置</small>}
           </div>}
@@ -1740,7 +1823,7 @@ function App() {
     {activeStop && playback && <TrailProgress key={playback.id} total={playback.stops.length} step={displayStep}
       first={contextDay(playback.stops[0].photo)?.date ?? playback.stops[0].photo.takenAt.slice(0, 10)}
       last={contextDay(playback.stops.at(-1)!.photo)?.date ?? playback.stops.at(-1)!.photo.takenAt.slice(0, 10)}
-      waiting={seekSynchronizing} mapLoading={mapLoading} routePreparation={roadMatching ? { percent: routeProgressPercent } : undefined}
+      waiting={seekSynchronizing} mapLoading={mapLoading} mapProviderLabel={mapProviderLabel} routePreparation={roadMatching ? { percent: routeProgressPercent } : undefined}
       milestones={milestones} currentDate={displayDay}
       onPreview={previewSeek} onCommit={seekTo} onCancel={() => setSeekDraft(null)}/>}
     {playback?.status === 'finished' && replay.video?.status === 'ready' && <div className="replay-video-actions">
@@ -1749,6 +1832,11 @@ function App() {
     </div>}
     {(replay.notice || replay.video?.status === 'finalizing' || replay.video?.status === 'error') &&
       <small className="replay-video-notice" role="status">{replay.notice || replay.video?.message || '正在封装回放视频…'}</small>}
+    {playback && routeMode !== 'photo' && missingPlaybackTiles.length > 0 && !roadMatching &&
+      <div className="trail-road-notice" role="status">
+        <span>缺少 {missingPlaybackTiles.length} 个离线路网区域，相关路段暂用照片连线</span>
+        <button type="button" onClick={() => openRoadNetwork(missingPlaybackTiles[0])}>下载路网</button>
+      </div>}
     <div className="trail-controls">
       {playback?.status === 'loading' && <button type="button" className="trail-play-now"
         onClick={() => startTrail(false)} title="播放当前已解析位置的照片"
@@ -1782,15 +1870,25 @@ function App() {
       {routeMode !== 'photo' && !roadMatching && (playbackRoutes.status === 'unavailable' || playbackRoutes.status === 'approximate'
         || playbackRoutes.plan?.edges.some(edge => edge.kind === 'local')) &&
         <button type="button" className="playback-option-link" onClick={() => {
-          setPlaybackOptionsOpen(false); setRoadOpen(true);
+          setPlaybackOptionsOpen(false); openRoadNetwork(missingPlaybackTiles[0]);
         }}>离线路网</button>}
     </div>
     {online && <label className="playback-option-row">
       <span>底图就绪再移动</span><input type="checkbox" checked={waitForPlaybackMap} onChange={event => {
         setWaitForPlaybackMap(event.target.checked);
         localStorage.setItem('shiguang-playback-wait-for-map', String(event.target.checked));
+        // The current frame may have been acknowledged under the old setting.
+        // Give it a new seek identity so a delayed acknowledgement cannot
+        // schedule the next photo before the native map finishes waiting.
+        setMapWait(undefined);
+        setTrailFrameDelivered(undefined);
+        setPlayback(current => current ? { ...current, seek: current.seek + 1 } : current);
       }}/>
     </label>}
+    <label className="playback-option-row">
+      <span>按照片分布自动取景</span><input type="checkbox" checked={adaptiveCamera}
+        onChange={event => toggleAdaptiveCamera(event.target.checked)}/>
+    </label>
     <label className="playback-option-row">
       <span>跨地点缩放转场</span><input type="checkbox" checked={cameraMotion} onChange={event => {
         setCameraMotion(event.target.checked); localStorage.setItem('shiguang-camera-motion', String(event.target.checked));
@@ -1849,7 +1947,7 @@ function App() {
     <main className={'album-map-view' + (mapExpanded ? ' is-map-expanded' : '')} style={{ '--map-height': mapHeight + '%' } as React.CSSProperties} inert={isMapCovered}>
       <div className="album-workspace">
         <div className={'map-region' + (anniversaryModel ? ' has-anniversary' : '')}>
-          {online ? <NativePhotoMap {...mapProps} path={path} covered={isMapCovered} privacyCover={activePrivacyCover}
+          {online ? <NativePhotoMap key={mapProvider} {...mapProps} providerLabel={mapProviderLabel} mapStyle={mapStyle} path={path} covered={isMapCovered} privacyCover={activePrivacyCover}
             waitingForTiles={Boolean(tileWait)}
             onInspectProgress={inspectProgress}
             locating={locating} loading={loading} progress={coordinateProgress}
@@ -1861,7 +1959,7 @@ function App() {
               setLookup(null); setOnline(false); if (!offlineTarget) clearArea(); setMapError(reason);
             }}/> : <>
             <OfflinePhotoMap {...mapProps} cameraTarget={offlineTarget ?? undefined}
-              onCameraReady={area => { if (target?.filterViewport) setBounds(area); }}/>
+              onCameraReady={area => { if (!playbackScopeLocked.current && target?.filterViewport) setBounds(area); }}/>
             <div className="offline-map-tools">
               <button type="button" className="offline-map-button" aria-label="选择相册" onClick={() => setAlbumPickerOpen(true)}><Images size={20}/></button>
               {coordinateProgress && <CoordinateProgress progress={coordinateProgress} converting={loading} onInspect={inspectProgress}/>}
@@ -1892,11 +1990,24 @@ function App() {
             else if (range) resetFilters();
             else { resetFilters(); setGeoAlbumId(undefined); }
           }}><X size={15}/><span>{targetLabel || (place ? '附近' : bounds ? '地图范围' : range ? '日期' : geoAlbum?.name ?? geoAlbumName)}</span></button>}
+          {isiOS && !mapExpanded && mapWeatherVisible && !loading && mapWeatherNeedsActivation && <a className="weather-main-status weather-main-status--action" href={weatherActivationUrl}>
+            <CloudSun size={17} aria-hidden="true"/><span>开启历史天气</span><small>同步拍摄时的天气</small><ChevronRight size={16} aria-hidden="true"/>
+          </a>}
+          {isiOS && !mapExpanded && !playback && mapWeatherStatus && <button className="weather-main-status" type="button" onClick={() => setCacheOpen(true)}>
+            <CloudSun size={17} aria-hidden="true"/><span role="status">{mapWeatherStatus}</span><small>缓存进度</small><ChevronRight size={16} aria-hidden="true"/>
+          </button>}
           {(error || mapError || positionError) && <div className="phone-note" role="status">
             <span>{error || mapError || '读取拍摄地点失败'}</span>
             <button onClick={() => {
               if (error) { setError(''); setAlbum({ ...album }); setLoading(true); }
-              else if (mapError) { setMapError(''); setOnline(mapConfigured); }
+              else if (mapError) {
+                setMapError('');
+                if (isiOS) void fetch(path + 'map-preference/retry', {cache:'no-store'}).then(response => {
+                  if (response.ok) setReload(current => current + 1);
+                  else setMapError('地图切换失败');
+                }).catch(() => setMapError('地图切换失败'));
+                else setOnline(mapConfigured);
+              }
               else { setPositionError(false); reader.current?.retry(); }
             }}>重试</button>
             <button onClick={() => { setError(''); setMapError(''); setPositionError(false); }}>关闭</button>
@@ -1928,6 +2039,7 @@ function App() {
       celebrations={previewCelebrations} weather={previewWeather.display && { ...previewWeather.display,
         label: mapTextLanguage(previewWeather.display.label, mapText.language) }}
       weatherStatus={previewWeather.target && !previewWeather.display ? weatherStatusLabel(previewWeather.row) : undefined}
+      weatherActivationUrl={contextWeatherTarget(preview) ? weatherActivationUrl : undefined}
       contextDate={contextDay(preview)?.date}
       estimateStatus={estimateStatus}
       deleteUrl={geoAlbumId ? undefined : path + 'trash-photo/' + preview.id}
@@ -1942,7 +2054,7 @@ function App() {
         setAddresses(current => ({ ...current,[preview.id]:{...current[preview.id],error:undefined} }));
       }}/>}
     {discoveryPage}
-    {shareSource && <ShareComposer source={shareSource} path={path} onlineMap={online}
+    {shareSource && <ShareComposer source={shareSource} path={path} onlineMap={online} nativeMapLabel={mapProviderLabel} mapStyle={mapStyle}
       bubbleStyle={bubbleStyle} readoutSettings={shareReadoutSettings} privacyEnabled={privacyEnabled}
       privacyCover={privacy.cover} onConfigurePrivacy={openPrivacyCover} trailStyle={trailStyle}
       onConfigureTrailStyle={() => setTrailStyleOpen(true)} onClose={closeShare}/>}

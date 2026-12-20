@@ -76,10 +76,11 @@ final class PosterMapCapture {
         final double pixelsPerDegree;
         final boolean cityNames;
         final boolean simplifyLabels;
+        final String mapStyle;
         final List<LatLng> points;
 
         private Request(long id, long generation, int width, int height, double latitude,
-                double longitude, double pixelsPerDegree, boolean cityNames, boolean simplifyLabels, List<LatLng> points) {
+                double longitude, double pixelsPerDegree, boolean cityNames, boolean simplifyLabels, String mapStyle, List<LatLng> points) {
             this.id = id;
             this.generation = generation;
             this.width = width;
@@ -89,6 +90,7 @@ final class PosterMapCapture {
             this.pixelsPerDegree = pixelsPerDegree;
             this.cityNames = cityNames;
             this.simplifyLabels = simplifyLabels;
+            this.mapStyle = mapStyle;
             this.points = points;
         }
 
@@ -100,12 +102,14 @@ final class PosterMapCapture {
             double latitude = json.optDouble("lat", Double.NaN);
             double longitude = json.optDouble("lng", Double.NaN);
             double scale = json.optDouble("pixelsPerDegree", Double.NaN);
+            String mapStyle = json.optString("mapStyle", "standard");
             JSONArray source = json.optJSONArray("points");
             if (id <= 0 || generation <= 0 || width <= 0 || width > 1440 || height <= 0
                     || height > 1440 || (long) width * height > 1_800_000L
                     || !Double.isFinite(latitude) || latitude < -85.05112878 || latitude > 85.05112878
                     || !Double.isFinite(longitude) || longitude < -180 || longitude >= 180
-                    || !Double.isFinite(scale) || scale <= 0 || source == null || source.length() > 1200) {
+                    || !Double.isFinite(scale) || scale <= 0 || source == null || source.length() > 1200
+                    || (!mapStyle.equals("standard") && !mapStyle.equals("satellite"))) {
                 throw new Failure(400, "Invalid poster map request");
             }
             List<LatLng> points = new ArrayList<>(source.length());
@@ -119,7 +123,7 @@ final class PosterMapCapture {
                 points.add(new LatLng(lat, lng));
             }
             return new Request(id, generation, width, height, latitude, longitude, scale,
-                    json.optBoolean("cityNames", true), json.optBoolean("simplifyLabels"), points);
+                    json.optBoolean("cityNames", true), json.optBoolean("simplifyLabels"), mapStyle, points);
         }
     }
 
@@ -133,6 +137,7 @@ final class PosterMapCapture {
         final JSONArray logo;
         final JSONArray center;
         final double scale;
+        final String mapStyle;
         private Bitmap bitmap;
 
         Result(Request request, Bitmap bitmap, JSONArray points, String approval, JSONArray logo,
@@ -147,12 +152,13 @@ final class PosterMapCapture {
             this.logo = logo;
             this.center = center;
             this.scale = scale;
+            this.mapStyle = request.mapStyle;
         }
 
         JSONObject metadata(String imagePath) throws Exception {
             return new JSONObject().put("image", imagePath).put("width", width).put("height", height)
                     .put("points", points).put("approval", approval).put("logo", logo)
-                    .put("center", center).put("scale", scale);
+                    .put("center", center).put("scale", scale).put("mapStyle", mapStyle);
         }
 
         byte[] consumeJpeg() {
@@ -266,19 +272,21 @@ final class PosterMapCapture {
     }
 
     private void ensureMap(int width, int height) {
-        if (view != null && (view.getLayoutParams().width != width || view.getLayoutParams().height != height)) {
+        boolean satellite = "satellite".equals(pending.mapStyle);
+        int mapType = NativeMap.baseMapType(darkMode, satellite);
+        if (view != null && (view.getLayoutParams().width != width || view.getLayoutParams().height != height
+                || map == null || map.getMapType() != mapType)) {
             destroyView();
         }
         if (view == null) {
             owner.preparePosterCaptureSdk();
-            view = new TextureMapView(activity, new AMapOptions().mapType(
-                    darkMode ? AMap.MAP_TYPE_NIGHT : AMap.MAP_TYPE_NORMAL));
+            view = new TextureMapView(activity, new AMapOptions().mapType(mapType));
             view.setVisibility(View.VISIBLE);
             host.addView(view, 0, new FrameLayout.LayoutParams(width, height, Gravity.TOP | Gravity.LEFT));
             view.onCreate(new Bundle());
             view.onResume();
             map = view.getMap();
-            owner.applySharedBaseMapStyle(map, null, darkMode);
+            owner.applySharedBaseMapStyle(map, null, darkMode, satellite);
             map.getUiSettings().setAllGesturesEnabled(false);
             map.getUiSettings().setLogoSizeScale(POSTER_LOGO_SCALE);
             map.showMapText(pending.cityNames);
@@ -369,6 +377,10 @@ final class PosterMapCapture {
         screenshotInFlight = true;
         try {
             final Request request = pending;
+            if (map.getMapType() != NativeMap.baseMapType(darkMode, "satellite".equals(request.mapStyle))) {
+                fail(active, new Failure(503, "Poster map style unavailable"));
+                return;
+            }
             final Projection projection = map.getProjection();
             final CameraPosition camera = map.getCameraPosition();
             final double scale = actualScale(camera.target);

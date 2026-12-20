@@ -9,10 +9,11 @@ export function appendMapLog(entries: MapLogEntry[], message: string): MapLogEnt
   return match ? entries : [...entries.slice(-19), [now, message]];
 }
 
-export default function MapDiagnostics({ path, direct, entries }: {
+export default function MapDiagnostics({ path, direct, entries, providerLabel = '高德地图' }: {
   path: string;
   direct: boolean;
   entries: MapLogEntry[];
+  providerLabel?: string;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [revision, setRevision] = useState(0);
@@ -20,7 +21,7 @@ export default function MapDiagnostics({ path, direct, entries }: {
   const [error, setError] = useState(false);
   const [copyStatus, setCopyStatus] = useState('');
   const allEntries = useMemo(() => [...entries, ...nativeEntries].sort(([a], [b]) => a - b), [entries, nativeEntries]);
-  const mode = direct ? '可使用手机直连高德' : '离线地图';
+  const mode = direct ? `可使用${providerLabel}` : '离线地图';
   const log = allEntries.map(([time, message]) => `[${new Date(time).toLocaleTimeString('zh-CN')}] ${message}`).join('\n');
 
   useEffect(() => {
@@ -41,7 +42,7 @@ export default function MapDiagnostics({ path, direct, entries }: {
     {expanded && <>
       <p>{mode} · 日志仅保存在本次 App 会话</p>
       {log ? <textarea aria-label="地图诊断日志" readOnly value={log} rows={7}/>
-        : <p>{direct ? '开启高德地图并返回相册后，这里会显示加载记录。' : '本次会话暂无地图日志。'}</p>}
+        : <p>{direct ? `开启${providerLabel}并返回相册后，这里会显示加载记录。` : '本次会话暂无地图日志。'}</p>}
       {error && <p role="status">暂时无法读取地图日志。</p>}
       <div className="diagnostic-actions">
         <button type="button" onClick={() => setRevision(n => n + 1)}>刷新日志</button>

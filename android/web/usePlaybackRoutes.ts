@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   prepareTripEdges,
   resolveTripEdges,
+  canMatchRoad,
   roadTileForCoordinate,
   type TripEdge,
   type RoutePreparationProgress,
@@ -14,6 +15,7 @@ export type PlaybackRouteResult = {
   plan?: { tripId: number; mode: PlaybackRouteMode; edges: readonly TripEdge[] };
   status: 'photo' | 'checking' | 'resolving' | 'resolved' | 'unavailable' | 'approximate';
   progress?: RoutePreparationProgress;
+  missingTiles?: readonly string[];
   busy: boolean;
 };
 
@@ -62,7 +64,7 @@ function installedTiles(status: RoadStatus): Set<string> {
 }
 
 function hasRoutableLocalEdge(edges: readonly TripEdge[], installed: ReadonlySet<string>): boolean {
-  return edges.some(edge => edge.kind === 'local'
+  return edges.some(edge => canMatchRoad(edge)
     && installed.has(roadTileForCoordinate(edge.points[0]))
     && installed.has(roadTileForCoordinate(edge.points.at(-1)!)));
 }
@@ -129,18 +131,21 @@ export function usePlaybackRoutes(
       signal.throwIfAborted();
 
       const installed = installedTiles(roadStatus);
-      const hasLocalEdge = classified.some(edge => edge.kind === 'local');
+      const missingTiles = new Set(classified.filter(edge => canMatchRoad(edge))
+        .flatMap(edge => [roadTileForCoordinate(edge.points[0]), roadTileForCoordinate(edge.points.at(-1)!)])
+        .filter(tile => !installed.has(tile)));
+      const hasLocalEdge = classified.some(edge => canMatchRoad(edge));
       if (!hasLocalEdge) {
         // Transfers retain their classified photo/arc geometry and never enter BRouter.
         publish({ plan: photoPlan, status: 'approximate', busy: false });
         return;
       }
       if (roadStatus.available === false || !installed.size || !hasRoutableLocalEdge(classified, installed)) {
-        publish({ plan: photoPlan, status: 'unavailable', busy: false });
+        publish({ plan: photoPlan, status: 'unavailable', busy: false, missingTiles: [...missingTiles] });
         return;
       }
 
-      publish({ status: 'resolving', busy: true });
+      publish({ status: 'resolving', busy: true, missingTiles: [...missingTiles] });
       let resolved: TripEdge[];
       let work: RoutePreparationProgress | undefined;
       try {
@@ -151,6 +156,7 @@ export function usePlaybackRoutes(
           initialEdges: classified,
           availableTiles: installed,
           roadRevision: roadStatus.revision,
+          onMissing: tiles => { tiles.forEach(tile => missingTiles.add(tile)); },
           onProgress: progress => {
             if (signal.aborted) return;
             work = progress;
@@ -158,12 +164,13 @@ export function usePlaybackRoutes(
               query,
               status: 'resolving',
               progress,
+              missingTiles: [...missingTiles],
               busy: true,
             });
           },
         });
       } catch {
-        if (!signal.aborted) publish({ plan: photoPlan, status: 'approximate', busy: false });
+        if (!signal.aborted) publish({ plan: photoPlan, status: 'approximate', busy: false, missingTiles: [...missingTiles] });
         return;
       }
       signal.throwIfAborted();
@@ -171,6 +178,7 @@ export function usePlaybackRoutes(
         plan: { tripId: query.tripId!, mode: query.mode, edges: resolved },
         status: resolved.some(edge => edge.kind === 'road') ? 'resolved' : 'approximate',
         progress: work,
+        missingTiles: [...missingTiles],
         busy: false,
       });
     }).catch(() => {

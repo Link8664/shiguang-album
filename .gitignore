@@ -18,4 +18,7 @@ android/sdk/
 ios/Pods/
 ios/build/
 ios/Shiguang.xcworkspace/
+ios/Shiguang.xcodeproj/xcuserdata/
+ios/BRouter/__pycache__/
 ios/Shiguang/Resources/ios-map-key.txt
+ios/Shiguang/AlbumResources/ios-map-key.txt

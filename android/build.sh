@@ -8,13 +8,28 @@ RES_DIR="$ANDROID_DIR/res"
 SOURCE_DIR="$ANDROID_DIR/src"
 WEB_DIR="$ANDROID_DIR/build/web"
 OUTPUT_DIR="$ANDROID_DIR/build"
-APK_NAME="Shiguang-1.0.35.apk"
+BUILD_MODE="${1:-release}"
+APK_BASENAME="Shiguang-1.0.35"
+AAPT2_OPTIONS=(--min-sdk-version 29 --target-sdk-version 36 --version-code 36 --version-name 1.0.35)
+JAVAC_OPTIONS=(--release 8 -encoding UTF-8)
+case "$BUILD_MODE" in
+  release) D8_MODE=--release ;;
+  debug)
+    APK_BASENAME="$APK_BASENAME-debug"
+    WEB_DIR="$ANDROID_DIR/build/web-debug"
+    AAPT2_OPTIONS+=(--debug-mode)
+    JAVAC_OPTIONS+=(-g)
+    D8_MODE=--debug
+    ;;
+  *) echo "错误：构建模式只支持 release 或 debug。" >&2; exit 1 ;;
+esac
+APK_NAME="$APK_BASENAME.apk"
 if [[ -n "${SHIGUANG_AMAP_ANDROID_KEY:-}" ]]; then
   if [[ ! "$SHIGUANG_AMAP_ANDROID_KEY" =~ ^[0-9a-fA-F]{32}$ ]]; then
     echo "错误：高德 Android Key 必须为 32 位。" >&2
     exit 1
   fi
-  APK_NAME="Shiguang-1.0.35-personal.apk"
+  APK_NAME="$APK_BASENAME-personal.apk"
 fi
 OUTPUT_APK="$OUTPUT_DIR/$APK_NAME"
 AMAP_ABI="${SHIGUANG_ANDROID_ABI:-all}"
@@ -33,6 +48,9 @@ PASSWORD_FILE="$SIGNING_DIR/test-release.password"
 KEY_ALIAS="shiguang-local-test"
 
 SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+if [[ -z "$SDK_ROOT" && -d "$HOME/Library/Android/sdk" ]]; then
+  SDK_ROOT="$HOME/Library/Android/sdk"
+fi
 if [[ -z "$SDK_ROOT" ]]; then
   echo "错误：请通过 ANDROID_HOME 或 ANDROID_SDK_ROOT 指定 Android SDK。" >&2
   exit 1
@@ -75,7 +93,7 @@ if [[ "$(javac -version 2>&1)" != javac\ 17.* ]]; then
 fi
 
 cd "$ROOT_DIR"
-npm run build:android-web
+npm run build:android-web -- "$BUILD_MODE"
 
 if [[ ! -f "$MANIFEST" ]]; then
   echo "错误：缺少 AndroidManifest.xml：$MANIFEST" >&2
@@ -125,10 +143,7 @@ mkdir -p "$CLASSES_DIR" "$DEX_DIR" "$AMAP_FILES"
   --manifest "$MANIFEST" \
   -I "$ANDROID_JAR" \
   -A "$WEB_DIR" \
-  --min-sdk-version 29 \
-  --target-sdk-version 36 \
-  --version-code 36 \
-  --version-name 1.0.35 \
+  "${AAPT2_OPTIONS[@]}" \
   "$COMPILED_RES"
 
 java_sources=()
@@ -139,13 +154,13 @@ if [[ ${#java_sources[@]} -eq 0 ]]; then
   echo "错误：android/src 下没有 Java 源码。" >&2
   exit 1
 fi
-javac --release 8 -encoding UTF-8 -cp "$ANDROID_JAR:$AMAP_SDK:$BROUTER_SDK" -d "$CLASSES_DIR" "${java_sources[@]}"
+javac "${JAVAC_OPTIONS[@]}" -cp "$ANDROID_JAR:$AMAP_SDK:$BROUTER_SDK" -d "$CLASSES_DIR" "${java_sources[@]}"
 
 class_files=()
 while IFS= read -r -d '' class_file; do
   class_files+=("$class_file")
 done < <(find "$CLASSES_DIR" -type f -name '*.class' -print0)
-"$D8" --release --min-api 29 --lib "$ANDROID_JAR" --output "$DEX_DIR" "$AMAP_SDK" "$BROUTER_SDK" "${class_files[@]}"
+"$D8" "$D8_MODE" --min-api 29 --lib "$ANDROID_JAR" --output "$DEX_DIR" "$AMAP_SDK" "$BROUTER_SDK" "${class_files[@]}"
 (
   cd "$DEX_DIR"
   zip -9 -q "$UNALIGNED_APK" classes*.dex

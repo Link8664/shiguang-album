@@ -22,9 +22,10 @@
 .road-import-button { width:fit-content; margin-top:5px; color:var(--app-text); background:var(--app-control-fill); }
 .road-job-list,.road-tile-list,.trip-connections ul { display:grid; gap:8px; margin:0; padding:0; list-style:none; }
 .road-job-list li { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:5px 10px; align-items:center; padding:10px 11px; border-radius:13px; background:var(--app-control-fill); }
+.road-job-list li > div,.road-job-list li > progress,.road-job-list li > small { grid-column:1; min-width:0; }
 .road-job-list li > div { display:grid; }
 .road-job-list span,.road-job-list small,.road-tile-list small { color:var(--app-muted); font-size:10px; }
-.road-job-list progress { width:100%; height:5px; }
+.road-job-list progress { display:block; width:100%; height:5px; accent-color:var(--app-accent); }
 .road-job-list button { grid-column:2; grid-row:1 / span 3; min-height:31px; color:var(--app-text); background:var(--app-surface); }
 .road-tile-list li { display:flex; align-items:center; justify-content:space-between; gap:10px; min-height:47px; padding:6px 4px 6px 11px; border-radius:12px; background:var(--app-control-fill); }
 .road-tile-list li > span:first-child { display:grid; gap:2px; }

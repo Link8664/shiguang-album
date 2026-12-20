@@ -8,6 +8,7 @@ type BackfillWork = { state: string; done: number; total: number; remaining: num
 type Backfill = { scan?: BackfillWork; weather?: BackfillWork; address?: BackfillWork; route?: BackfillWork; canResume?: boolean };
 type CacheStatus = { locations: number; located: number; addresses: number; bytes: number; backfill?: Backfill };
 type WeatherCacheStatus = { ready: number; pending: number; failed: number; bytes: number };
+const isIOS = document.querySelector<HTMLMetaElement>('meta[name=device-platform]')?.content === 'ios';
 
 function fileSize(bytes: number) {
   if (bytes < 1024) return `${bytes} B`;
@@ -68,9 +69,11 @@ export default function CacheDialog({ path, progress, revision, working, paused,
   const [confirmAddresses, setConfirmAddresses] = useState(false);
   const [confirmWeather, setConfirmWeather] = useState(false);
   const [backfillNotice, setBackfillNotice] = useState('');
+  const [scanChanging, setScanChanging] = useState(false);
   useEffect(() => {
     const queued = (event: Event) => {
-      setBackfillNotice((event as CustomEvent<boolean>).detail ? '已加入后台补全' : '后台补全需要照片位置权限');
+      setBackfillNotice((event as CustomEvent<boolean>).detail ? '已加入后台补全' :
+        isIOS ? '请检查相册权限及历史天气、地址授权或离线路网设置' : '后台补全需要照片位置权限');
       setRefresh(value => value + 1);
     };
     window.addEventListener('album-backfill-queued', queued);
@@ -126,6 +129,19 @@ export default function CacheDialog({ path, progress, revision, working, paused,
   const busy = backfill && [backfill.scan, backfill.weather, backfill.address, backfill.route]
     .some(task => task && waitingStates.has(task.state));
   const routeBusy = [backfill?.scan, backfill?.route].some(task => task && waitingStates.has(task.state));
+  const changeScan = async (value: boolean) => {
+    if (!isIOS) { onPause(value); return; }
+    setScanChanging(true);
+    try {
+      const response = await fetch(path + 'location-scan/' + (value ? 'disable' : 'enable'), { cache: 'no-store' });
+      if (!response.ok) throw new Error('无法修改位置扫描设置');
+      onPause(value);
+    } catch {
+      setBackfillNotice('无法修改位置扫描设置，请稍后重试');
+    } finally {
+      setScanChanging(false);
+    }
+  };
   return <dialog ref={dialog} className="cache-dialog" aria-labelledby="cache-dialog-title"
     onCancel={event => { event.preventDefault(); close(); }}
     onClick={event => { if (event.target === event.currentTarget) close(); }}>
@@ -164,7 +180,7 @@ export default function CacheDialog({ path, progress, revision, working, paused,
         <progress value={progress.resolved} max={progress.total}/>
       </div>}
       <label className="native-setting-row cache-pause"><span>{paused ? '扫描已暂停' : '自动扫描照片位置'}</span>
-        <input type="checkbox" checked={!paused} disabled={working} onChange={event => onPause(!event.target.checked)}/></label>
+        <input type="checkbox" checked={!paused} disabled={working || scanChanging} onChange={event => void changeScan(!event.target.checked)}/></label>
       <div className="cache-actions">
         <a role="button" aria-disabled={working} href={path + 'rebuild-location-cache'} onClick={event => { if (working) event.preventDefault(); }}><RefreshCw size={17}/>重建位置索引</a>
         <a role="button" aria-disabled={working} href={path + 'clear-location-cache'} onClick={event => { if (working) event.preventDefault(); }}>清理位置索引</a>
@@ -180,6 +196,7 @@ export default function CacheDialog({ path, progress, revision, working, paused,
           : <button type="button" disabled={working} onClick={() => setConfirmWeather(true)}>清除历史天气缓存</button>}
       </div>
       <p className="cache-weather-notice">天气按地点和当地日期保存，覆盖全天逐小时数据。开启历史天气后，后台会补全已定位照片对应的天气。</p>
+      {isIOS && <p className="cache-footnote">拾光运行时会继续处理待补全内容，iOS 切入后台时可在系统允许的时间内处理，返回拾光后会恢复未完成的任务。</p>}
       <p className="cache-footnote">清理索引会暂停自动解析。重建会重新读取相册中照片的位置。原始照片、地点相册与个人设置保留。</p>
     </div>
   </dialog>;

@@ -29,7 +29,7 @@ private struct AlbumScreen: View {
     @State private var onlineSession = UUID()
 
     private var defaultKey: String {
-        guard let url = Bundle.main.url(forResource: "ios-map-key", withExtension: "txt", subdirectory: "Resources"),
+        guard let url = Bundle.main.url(forResource: "ios-map-key", withExtension: "txt", subdirectory: "AlbumResources"),
               let value = try? String(contentsOf: url, encoding: .utf8) else { return "" }
         return value.trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -98,6 +98,9 @@ private struct AlbumScreen: View {
                 } else {
                     let current = active ?? shown.first { $0.coordinate != nil }
                     ZStack(alignment: .bottomLeading) {
+                        #if SHIGUANG_OFFLINE
+                        LocalMap(photos: shown, active: current, onSelect: select)
+                        #else
                         if online && !key.isEmpty && consent {
                             AlbumMap(key: key, photos: Array(items.filter { $0.coordinate != nil }.prefix(1_000)),
                                      active: near == nil && viewport == nil ? current : nil, onSelect: select,
@@ -106,6 +109,7 @@ private struct AlbumScreen: View {
                         } else {
                             LocalMap(photos: shown, active: current, onSelect: select)
                         }
+                        #endif
                     }
                     .frame(height: proxy.size.height * 0.40)
                     HStack {
@@ -169,6 +173,11 @@ private struct AlbumScreen: View {
     private var configuration: some View {
         NavigationStack {
             Form {
+                #if SHIGUANG_OFFLINE
+                Section("地图") {
+                    Text("当前构建使用内置离线地图。")
+                }
+                #else
                 Section("高德 iOS Key") {
                     SecureField("填写 iOS 平台 Key", text: $draftKey).textInputAutocapitalization(.never).autocorrectionDisabled()
                     Button("保存 Key") {
@@ -213,6 +222,7 @@ private struct AlbumScreen: View {
                     ForEach(Array(log.enumerated()), id: \.offset) { _, line in Text(line).font(.footnote) }
                     if !log.isEmpty { Button("复制日志") { UIPasteboard.general.string = log.joined(separator: "\n") } }
                 }
+                #endif
             }
             .navigationTitle("设置")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { settings = false } } }

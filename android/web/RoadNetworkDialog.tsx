@@ -37,7 +37,8 @@ export default function RoadNetworkDialog({ path, photos, preferredDownload, onC
     const regions = roadTilesForStops(photos);
     if (!preferredDownload || regions.some(tile => tile.name === preferredDownload)) return regions;
     const preferred = roadTilesForStops(photos, 2592).find(tile => tile.name === preferredDownload);
-    return preferred ? [preferred, ...regions] : regions;
+    return preferred ? [preferred, ...regions] : /^[EW]\d{1,3}_[NS]\d{1,2}\.rd5$/.test(preferredDownload)
+      ? [{ name: preferredDownload, label: `途经区域 ${preferredDownload}`, count: 0 }, ...regions] : regions;
   }, [photos, preferredDownload]);
   const [status, setStatus] = useState<RoadStatus>();
   const [selected, setSelected] = useState(suggestions.find(tile => tile.name === preferredDownload)?.name ?? suggestions[0]?.name ?? '');
@@ -102,7 +103,7 @@ export default function RoadNetworkDialog({ path, photos, preferredDownload, onC
     <div className="road-network-body">
       {error ? <p className="road-network-notice" role="alert">{error}</p> : null}
       <section aria-labelledby="road-suggest-title"><div className="road-section-title"><h3 id="road-suggest-title">建议下载</h3><span>{missing.length} 个区域未安装</span></div>
-        {suggestions.length ? <div className="road-download-row"><div className="road-choice-field"><span>常用区域</span><ChoiceSelect label="常用区域" value={selected} onChange={setSelected} options={suggestions.map(tile => ({ value: tile.name, label: `${tile.label} · ${tile.count.toLocaleString()} 张${installed.has(tile.name) ? ' · 已安装' : ''}` }))}/></div>
+        {suggestions.length ? <div className="road-download-row"><div className="road-choice-field"><span>常用区域</span><ChoiceSelect label="常用区域" value={selected} onChange={setSelected} options={suggestions.map(tile => ({ value: tile.name, label: `${tile.label}${tile.count ? ` · ${tile.count.toLocaleString()} 张` : ''}${installed.has(tile.name) ? ' · 已安装' : ''}` }))}/></div>
           <button type="button" disabled={!selected || installed.has(selected) || Boolean(busy)} onClick={() => void request(`road-download/${encodeURIComponent(selected)}`, `download:${selected}`)}><Download size={17}/>{busy === `download:${selected}` ? '正在请求…' : installed.has(selected) ? '已安装' : '下载'}</button></div>
           : <p className="road-network-empty">相册中还没有可用的照片位置。</p>}
         <p className="road-network-help">此功能可选，不影响照片浏览。建议按定位照片常出现的 5° 区域生成，不会发起在线导航。</p>

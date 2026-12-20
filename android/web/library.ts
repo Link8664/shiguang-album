@@ -1,6 +1,8 @@
 import type { Photo } from '../../src/data';
 
-export type Access = { allowed: boolean; partial: boolean; location: boolean; mapConfigured?: boolean; mapEnabled?: boolean; addressConsent?: boolean; weatherEnabled?: boolean; birthdayEnabled?: boolean };
+export type Access = { allowed: boolean; partial: boolean; location: boolean; mapConfigured?: boolean; mapEnabled?: boolean;
+  mapProvider?: 'offline' | 'apple' | 'amap'; mapProviders?: Array<'offline' | 'apple' | 'amap'>; amapConfigured?: boolean;
+  addressConsent?: boolean; weatherEnabled?: boolean; birthdayEnabled?: boolean };
 export type Album = { id: string; name: string; count: number; coverId?: string };
 type Position = { id: string; status: 'gps' | 'no-gps' | 'denied' | 'error'; lat?: number; lng?: number };
 type Entry = { id: string; takenAt: number; captured: boolean; assetKey?: string; captureGroup?: string;

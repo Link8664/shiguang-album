@@ -10,6 +10,7 @@ import { mapTextVerticalUnits } from './mapText.ts';
 import type { PlaceResult } from './PlaceSearch';
 import type { PrivacyCover } from './privacyCover';
 import { DEFAULT_TRAIL_STYLE, TRAIL_COLORS } from './trailStyle';
+import type { MapStyle } from './mapStyle.ts';
 import CoordinateProgress, { type PhotoProgress } from './CoordinateProgress';
 
 type Lookup = { keyword: string; request: number };
@@ -41,10 +42,12 @@ function clipped(value: string, maximum: number) {
 export default function NativePhotoMap({ path, photos, contextPhotos, selection, viewKey, onSelect, holdCenter, followOutside, onViewportChange, onBrowseViewport,
   onOpenPhoto, onFailure, onMenu, onAlbums, onDiscovery, onShare, shareAvailable, topInset = 0, covered, lookup, onSearch, target, onPlaceArea, trail, onReadyChange,
   devicePosition, onLocateDevice, locateDeviceUrl, locating, progress, onTrailFrame, onInspectProgress, loading, bubbleStyle, trailContext, privacyCover,
-  trailStyle = DEFAULT_TRAIL_STYLE, waitingForTiles }: PhotoMapProps & {
+  trailStyle = DEFAULT_TRAIL_STYLE, waitingForTiles, providerLabel = '高德地图', mapStyle = 'standard' }: PhotoMapProps & {
   path: string;
   covered: boolean;
   waitingForTiles: boolean;
+  providerLabel?: string;
+  mapStyle?: MapStyle;
   privacyCover?: PrivacyCover;
   onFailure: (reason: string) => void;
   onMenu: () => void;
@@ -65,6 +68,8 @@ export default function NativePhotoMap({ path, photos, contextPhotos, selection,
   onTrailFrame: (route: number, step: number, seek: number) => void;
 }) {
   const host = useRef<HTMLElement>(null);
+  const mapStyleRef = useRef(mapStyle);
+  mapStyleRef.current = mapStyle;
   const [instance] = useState(newMapInstance);
   const latest = useRef({ onFailure, onSelect, onViewportChange, onOpenPhoto, photos, contextPhotos, onPlaceArea, onReadyChange, onBrowseViewport });
   latest.current = { onFailure, onSelect, onViewportChange, onOpenPhoto, photos, contextPhotos, onPlaceArea, onReadyChange, onBrowseViewport };
@@ -151,6 +156,8 @@ export default function NativePhotoMap({ path, photos, contextPhotos, selection,
           photoWaitMs: latestRoute.photoWaitMs, duration: latestRoute.duration,
           roadFollow: Boolean(latestRoute.roadFollow),
           cameraMotion: Boolean(latestRoute.cameraMotion), cameraSpeed: latestRoute.cameraSpeed ?? 1,
+          ...(latestRoute.cameraSpanMeters !== undefined && latestRoute.cameraScene !== undefined
+            ? { cameraSpanMeters: latestRoute.cameraSpanMeters, cameraScene: latestRoute.cameraScene } : {}),
           waitForMap: Boolean(latestRoute.waitForMap),
         }).done;
         if (!forwarded && delivery.current === state) { retryTrail(); return; }
@@ -164,6 +171,7 @@ export default function NativePhotoMap({ path, photos, contextPhotos, selection,
     const state = { route: 0, loaded: 0, running: false, requested: false, epoch: 0, retries: 0, lastProgress: performance.now() };
     delivery.current = state;
     activeDelivery.current = false;
+    lastTrailContext.current = undefined;
     transmittedDevice.current = 0;
     setConverting(false);
     setDelivered(undefined);
@@ -288,6 +296,8 @@ export default function NativePhotoMap({ path, photos, contextPhotos, selection,
         top: Math.round((size.top + topRail) * scale),
         width: Math.round(size.width * scale),
         height: Math.round((size.height - topRail - 10) * scale),
+        mapStyle: mapStyleRef.current,
+        initialPoint: point(latest.current.photos.find(photo => photo.lat !== undefined && photo.lng !== undefined)),
         privacyCover: privacyCover && { emoji: privacyCover.emoji, imageRevision: privacyCover.imageRevision, mosaic: privacyCover.mosaic },
       });
     };
@@ -312,6 +322,10 @@ export default function NativePhotoMap({ path, photos, contextPhotos, selection,
   }, [path, instance, ready, covered, target]);
 
   useEffect(() => {
+    if (ready && !covered) command(path, instance, { type: 'map-style', style: mapStyle });
+  }, [path, instance, ready, covered, mapStyle]);
+
+  useEffect(() => {
     if (ready && !covered) sendTrail.current();
   }, [path, instance, ready, covered, trail]);
 
@@ -325,33 +339,40 @@ export default function NativePhotoMap({ path, photos, contextPhotos, selection,
       width: trailStyle.width, glow: trailStyle.glow, simplifyLabels });
   }, [path, instance, ready, covered, trailStyle, simplifyLabels]);
 
+  const context = trailContext
+    ? {
+      language: trailContext.language,
+      readouts: trailContext.readouts.map(({ lines, ...layout }) => ({ ...layout,
+        lines: lines.map(line => {
+          const text = clipped(line, 56);
+          return layout.vertical ? mapTextVerticalUnits(text) : text;
+        }),
+      })),
+      weatherOpacity: trailContext.weatherOpacity,
+      effects: trailContext.effects,
+      animate: trailContext.animate,
+      weather: trailContext.weather && {
+        kind: trailContext.weather.kind,
+        thermal: trailContext.weather.thermal,
+      },
+    }
+    : null;
+  const contextIdentity = JSON.stringify([path, context]);
   useEffect(() => {
     if (!ready || covered) { lastTrailContext.current = undefined; return; }
-    const context = trailContext
-      ? {
-        language: trailContext.language,
-        readouts: trailContext.readouts.map(({ lines, ...layout }) => ({ ...layout,
-          lines: lines.map(line => {
-            const text = clipped(line, 56);
-            return layout.vertical ? mapTextVerticalUnits(text) : text;
-          }),
-        })),
-        weatherOpacity: trailContext.weatherOpacity,
-        effects: trailContext.effects,
-        animate: trailContext.animate,
-        weather: trailContext.weather && {
-          kind: trailContext.weather.kind,
-          thermal: trailContext.weather.thermal,
-        },
-      }
-      : null;
-    const identity = JSON.stringify([path, context]);
+    const identity = contextIdentity;
     if (lastTrailContext.current === identity) return;
     lastTrailContext.current = identity;
-    void command(path, instance, { type: 'trail-context', context }).done.then(success => {
-      if (!success && lastTrailContext.current === identity) lastTrailContext.current = undefined;
-    });
-  }, [path, instance, ready, covered, trailContext]);
+    let active = true, timer: number | undefined;
+    const sendContext = () => {
+      void command(path, instance, { type: 'trail-context', context }).done.then(success => {
+        if (!active) return;
+        if (!success) timer = window.setTimeout(sendContext, 800);
+      });
+    };
+    sendContext();
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [path, instance, ready, covered, contextIdentity]);
 
   useEffect(() => {
     if (!awaitingFrame || waitingForTiles) return;
@@ -395,7 +416,7 @@ export default function NativePhotoMap({ path, photos, contextPhotos, selection,
     });
   }, [path, instance, active, selection, viewKey, ready, holdCenter, followOutside, covered]);
 
-  return <section ref={host} className="photo-map native-map" aria-label="高德原生地图">
+  return <section ref={host} className="photo-map native-map" aria-label={providerLabel}>
     <div className="native-map-tools">
       <button onClick={onAlbums} aria-label="选择相册"><Images size={20}/></button>
       <a className="native-locate" href={locateDeviceUrl} role="button" aria-label="定位到当前位置" aria-disabled={locating}

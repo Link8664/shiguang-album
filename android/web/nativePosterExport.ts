@@ -11,10 +11,10 @@ export type NativeExportResult = {
 
 type Result = { ok: boolean; id?: string; error?: string };
 type NativeExportBridge = {
-  begin(token: string, mime: string, name: string, totalBytes: number): string;
-  write(id: string, encoded: string): string;
-  finish(id: string): string;
-  cancel(id: string): string;
+  begin(token: string, mime: string, name: string, totalBytes: number): string | Promise<string>;
+  write(id: string, encoded: string): string | Promise<string>;
+  finish(id: string): string | Promise<string>;
+  cancel(id: string): string | Promise<string>;
 };
 
 declare global {
@@ -50,7 +50,7 @@ export async function transmitNativePoster(
   signal.throwIfAborted();
   if (blob.size === 0 || blob.size > MAX_EXPORT_BYTES) throw new Error('导出文件超过 128 MB，请调整画质。');
   if (authorization.expiresAt < Date.now()) throw new Error('授权已过期，请重新点击保存或分享。');
-  const id = parse(bridge.begin(authorization.token, blob.type.split(';')[0], name, blob.size)).id;
+  const id = parse(await bridge.begin(authorization.token, blob.type.split(';')[0], name, blob.size)).id;
   if (!id) throw new Error('无法建立导出任务');
   onBegin(id);
   try {
@@ -58,12 +58,12 @@ export async function transmitNativePoster(
       signal.throwIfAborted();
       const bytes = new Uint8Array(await blob.slice(offset, offset + CHUNK_BYTES).arrayBuffer());
       signal.throwIfAborted();
-      parse(bridge.write(id, base64(bytes)));
+      parse(await bridge.write(id, base64(bytes)));
     }
     signal.throwIfAborted();
-    parse(bridge.finish(id));
+    parse(await bridge.finish(id));
   } catch (error) {
-    try { bridge.cancel(id); } catch { /* The native task may have already ended. */ }
+    try { await bridge.cancel(id); } catch { /* The native task may have already ended. */ }
     throw error;
   }
 }

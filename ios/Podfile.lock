@@ -1,0 +1,26 @@
+PODS:
+  - AMap3DMap (11.2.100):
+    - AMapFoundation (>= 1.9.0)
+  - AMapFoundation (1.9.5)
+  - AMapSearch (9.8.1):
+    - AMapFoundation (>= 1.9.0)
+
+DEPENDENCIES:
+  - AMap3DMap (= 11.2.100)
+  - AMapFoundation (= 1.9.5)
+  - AMapSearch (= 9.8.1)
+
+SPEC REPOS:
+  trunk:
+    - AMap3DMap
+    - AMapFoundation
+    - AMapSearch
+
+SPEC CHECKSUMS:
+  AMap3DMap: 4718171fccb20e827d48ce9cefb20d67f35441f1
+  AMapFoundation: e3561d544295f0a59470cd1396985f5f7a15d8aa
+  AMapSearch: bbbaa101ed94f3b51ab3a867d030a5336555138e
+
+PODFILE CHECKSUM: 947d0b29421873bd2013dbe4c98876bd899c326b
+
+COCOAPODS: 1.17.0

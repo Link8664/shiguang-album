@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { PosterMapCapture, type PosterMapFrameRequest } from '../../android/web/posterMapCapture.ts';
+import { PosterMapCapture, posterMapFrameKey, type PosterMapFrameRequest } from '../../android/web/posterMapCapture.ts';
+import { readMapStyle } from '../../android/web/mapStyle.ts';
 
 const baseRequest = (): PosterMapFrameRequest => ({
   camera: { lat: 31, lng: 541, scale: 200, longitudeScale: 0.8 },
@@ -45,11 +46,55 @@ test('capture builds bounded physical request and normalizes date-line longitude
   assert.equal(payload.pixelsPerDegree, 320);
   assert.equal(payload.width, 1440);
   assert.equal(payload.height, 1200);
+  assert.equal(payload.mapStyle, 'standard');
+  assert.equal(frame.mapStyle, 'standard');
   assert.deepEqual(frame.points, [{ x: 12.5, y: -4 }]);
   assert.deepEqual(frame.center, { lat: 31.1, lng: -179 });
   assert.equal(frame.scale, payload.pixelsPerDegree);
   frame.close(); frame.close();
   assert.equal(closed, true);
+  capture.close();
+});
+
+test('卫星截图请求、预览缓存和原生返回样式保持一致', async t => {
+  assert.equal(readMapStyle(null), 'standard');
+  assert.equal(readMapStyle('invalid'), 'standard');
+  assert.equal(readMapStyle('satellite'), 'satellite');
+  const standard = baseRequest();
+  const satellite = { ...standard, mapStyle: 'satellite' as const };
+  assert.equal(posterMapFrameKey(standard), posterMapFrameKey({ ...standard, mapStyle: 'standard' }));
+  assert.notEqual(posterMapFrameKey(standard), posterMapFrameKey(satellite));
+  const originalFetch = globalThis.fetch;
+  const originalBitmap = Object.getOwnPropertyDescriptor(globalThis, 'createImageBitmap');
+  let returnedStyle = 'satellite';
+  let imageRequests = 0;
+  const payloads: Record<string, unknown>[] = [];
+  Object.defineProperty(globalThis, 'createImageBitmap', { configurable: true,
+    value: async () => ({ width: 1440, height: 1200, close: () => {} }) });
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url.includes('/poster-map/')) {
+      const request = decodePayload(url); payloads.push(request);
+      return Response.json({ id: request.id, image: `/phone/test/poster-map-image/${request.generation}/${request.id}`,
+        width: 1440, height: 1200, points: [[0, 0]], approval: '© Apple Maps', logo: [80, 24],
+        center: [31, -179], scale: request.pixelsPerDegree, mapStyle: returnedStyle });
+    }
+    if (url.includes('/poster-map-image/')) imageRequests++;
+    return new Response(new Uint8Array([1]), { headers: { 'content-type': 'image/png' } });
+  }) as typeof fetch;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+    if (originalBitmap) Object.defineProperty(globalThis, 'createImageBitmap', originalBitmap);
+    else Reflect.deleteProperty(globalThis, 'createImageBitmap');
+  });
+  const capture = new PosterMapCapture('/phone/test/');
+  const frame = await capture.capture(satellite);
+  assert.equal(payloads[0].mapStyle, 'satellite');
+  assert.equal(frame.mapStyle, 'satellite');
+  frame.close();
+  returnedStyle = 'standard';
+  await assert.rejects(capture.capture(satellite), /地图样式不匹配/);
+  assert.equal(imageRequests, 1, '错误底图的图片不得进入缓存或渲染');
   capture.close();
 });
 

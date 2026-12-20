@@ -103,7 +103,7 @@ struct AlbumImage: View {
 
     private func load() {
         if let name = photo.example {
-            let url = Bundle.main.url(forResource: name, withExtension: "jpg", subdirectory: "Resources")
+            let url = Bundle.main.url(forResource: name, withExtension: "jpg", subdirectory: "AlbumResources")
             image = url.flatMap { UIImage(contentsOfFile: $0.path) }
             return
         }

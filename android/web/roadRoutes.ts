@@ -1,6 +1,6 @@
 import type { Photo } from '../../src/data.ts';
 import { haversineKm } from '../../src/lib/photos.ts';
-import { loadCityIndex, nearestCity, photoIdentity, type CityIndex, type CityRecord } from './geoAlbums.ts';
+import { loadCityIndex, routeCity, photoIdentity, type CityIndex } from './geoAlbums.ts';
 import type { TrailStop } from './trail.ts';
 
 export type RouteCoordinate = [number, number];
@@ -17,6 +17,10 @@ export type TripEdge = {
   toLabel?: string;
 };
 export type TransportEmoji = '' | '✈️' | '🚄' | '🚗' | '🚢' | '🚌';
+export const TRANSPORT_OPTIONS: readonly { value: TransportEmoji; label: string }[] = [
+  { value: '', label: '不显示' }, { value: '✈️', label: '✈️ 飞机' }, { value: '🚄', label: '🚄 火车' },
+  { value: '🚗', label: '🚗 汽车' }, { value: '🚢', label: '🚢 轮船' }, { value: '🚌', label: '🚌 大巴' },
+];
 export type RoadProfile = 'car' | 'foot';
 export type RoadTileSuggestion = { name: string; count: number; label: string };
 export type RoadStatus = {
@@ -55,11 +59,12 @@ export type ResolveTripEdgeOptions = {
   roadRevision?: string;
   onProgress?: (progress: RoutePreparationProgress) => void;
   onCached?: (edges: readonly TripEdge[]) => void;
+  onMissing?: (tiles: readonly string[]) => void;
   onUpdate?: (edges: readonly TripEdge[], edge: TripEdge, progress: { attempted: number; completed: number; total: number }) => void;
 };
 
 const EMOJI_STORAGE = 'shiguang-trip-emoji-v1';
-const EMOJIS: readonly TransportEmoji[] = ['', '✈️', '🚄', '🚗', '🚢', '🚌'];
+const EMOJIS = TRANSPORT_OPTIONS.map(option => option.value);
 const EARTH_KM = 6371.0088;
 let nativeQueue: Promise<void> = Promise.resolve();
 let routeRequestSequence = Math.floor(Date.now() * 1000);
@@ -141,6 +146,14 @@ export function routeDistanceMeters(points: readonly RouteCoordinate[]): number 
   return distance;
 }
 
+// Both native BRouter adapters accept endpoint distances up to 100 km.
+// Longer trips within a city retain a continuous photo line.
+export function canMatchRoad(edge: TripEdge, minDistanceMeters = 50): boolean {
+  if (edge.kind !== 'local' || edge.points.length < 2) return false;
+  const distance = segmentKm(edge.points[0], edge.points.at(-1)!) * 1000;
+  return distance >= minDistanceMeters && distance <= 100_000;
+}
+
 function geometryLengths(points: readonly RouteCoordinate[]) {
   const lengths = [0];
   for (let index = 1; index < points.length; index += 1) lengths.push(lengths[index - 1] + segmentKm(points[index - 1], points[index]));
@@ -175,8 +188,8 @@ export function routePrefix(points: readonly RouteCoordinate[], fraction: number
 }
 
 export function readTransportEmojis(): Record<string, TransportEmoji> {
-  if (typeof localStorage === 'undefined') return {};
   try {
+    if (typeof localStorage === 'undefined') return {};
     const parsed = JSON.parse(localStorage.getItem(EMOJI_STORAGE) ?? '{}') as unknown;
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
     const result: Record<string, TransportEmoji> = {};
@@ -189,21 +202,32 @@ export function getTransportEmoji(key: string): TransportEmoji {
   return readTransportEmojis()[key] ?? '';
 }
 
-export function setTransportEmoji(key: string, emoji: TransportEmoji): void {
-  if (typeof localStorage === 'undefined' || !EMOJIS.includes(emoji)) return;
-  const values = readTransportEmojis();
-  if (emoji) values[key] = emoji; else delete values[key];
-  localStorage.setItem(EMOJI_STORAGE, JSON.stringify(values));
+export function setTransportEmoji(key: string, emoji: TransportEmoji): boolean {
+  try {
+    if (typeof localStorage === 'undefined' || !EMOJIS.includes(emoji)) return false;
+    const values = readTransportEmojis();
+    if (emoji) values[key] = emoji; else delete values[key];
+    localStorage.setItem(EMOJI_STORAGE, JSON.stringify(values));
+    return true;
+  } catch { return false; }
+}
+
+/** Geometry prepared asynchronously may contain transport selections that have since been changed or cleared. */
+export function restoreTransportEmojis(edges: readonly TripEdge[]): TripEdge[] {
+  const saved = readTransportEmojis();
+  return edges.map(edge => {
+    const emoji = edge.kind === 'transfer' ? saved[edge.key] || undefined : undefined;
+    return edge.emoji === emoji ? edge : { ...edge, emoji };
+  });
 }
 
 export function buildTripEdges(stops: readonly StopLike[], options: BuildTripEdgeOptions = {}): TripEdge[] {
   const edges: TripEdge[] = [];
   const emojis = readTransportEmojis();
-  const cityCache = new Map<string, ReturnType<typeof nearestCity>>();
+  const cityCache = new Map<string, ReturnType<typeof routeCity>>();
   const findCity = (stop: StopLike) => {
-    if (!options.cityIndex) return undefined;
     const key = `${stop.lat.toFixed(4)},${stop.lng.toFixed(4)}`;
-    if (!cityCache.has(key)) cityCache.set(key, nearestCity(options.cityIndex, stop.lat, wrapLongitude(stop.lng), options.cityRadiusKm ?? 75));
+    if (!cityCache.has(key)) cityCache.set(key, routeCity(options.cityIndex, stop.lat, wrapLongitude(stop.lng), options.cityRadiusKm ?? 75));
     return cityCache.get(key);
   };
   for (let index = 1; index < stops.length; index += 1) {
@@ -211,15 +235,19 @@ export function buildTripEdges(stops: readonly StopLike[], options: BuildTripEdg
     const distance = haversineKm(from.lat, wrapLongitude(from.lng), to.lat, wrapLongitude(to.lng));
     const hours = Math.max(0, to.time - from.time) / 3_600_000;
     const fromCity = findCity(from), toCity = findCity(to);
-    const differentCity = Boolean(fromCity && toCity && fromCity[0] !== toCity[0]);
-    const transfer = Boolean(to.startsSegment) || distance > 50 || (distance > 15 && hours > 12) || (differentCity && distance > 15);
-    const key = edgeKey(from, to), emoji = emojis[key] || undefined;
+    const sameCity = Boolean(fromCity && toCity && fromCity.id === toCity.id);
+    const differentCity = Boolean(fromCity && toCity && fromCity.id !== toCity.id
+      && (fromCity.municipality || toCity.municipality || (!fromCity.nearby && !toCity.nearby)));
+    // The location classification takes precedence over time, straight-line distance,
+    // old segment breaks and saved transportation choices within the same city.
+    const transfer = !sameCity && (Boolean(to.startsSegment) || distance > 50 || (distance > 15 && hours > 12) || (differentCity && distance > 15));
+    const key = edgeKey(from, to), emoji = transfer ? emojis[key] || undefined : undefined;
     edges.push({
       index, key, emoji,
       kind: transfer ? 'transfer' : 'local',
       points: transfer ? transferArc([from.lat, from.lng], [to.lat, to.lng], options.arcSamples) : localPoints(from, to),
-      fromLabel: fromCity?.[0] ?? (from.photo.location || undefined),
-      toLabel: toCity?.[0] ?? (to.photo.location || undefined),
+      fromLabel: fromCity?.name ?? (from.photo.location || undefined),
+      toLabel: toCity?.name ?? (to.photo.location || undefined),
     });
   }
   return edges;
@@ -246,6 +274,7 @@ type RouteReply = {
   status?: 'pending' | 'ready' | 'missing' | 'unavailable';
   points?: unknown;
   distanceMeters?: unknown;
+  missing?: unknown;
 };
 type ResolvedGeometry = { points: RouteCoordinate[]; distanceMeters: number };
 
@@ -361,7 +390,8 @@ function pollDelay(milliseconds: number, signal: AbortSignal) {
   });
 }
 
-async function resolveOne(path: string, edge: TripEdge, profile: RoadProfile, timeoutMs: number, outerSignal?: AbortSignal) {
+async function resolveOne(path: string, edge: TripEdge, profile: RoadProfile, timeoutMs: number, outerSignal?: AbortSignal,
+  onMissing?: (tiles: readonly string[]) => void) {
   outerSignal?.throwIfAborted();
   const controller = new AbortController();
   const abort = () => controller.abort(outerSignal?.reason);
@@ -379,6 +409,10 @@ async function resolveOne(path: string, edge: TripEdge, profile: RoadProfile, ti
     while (reply.status === 'pending') {
       await pollDelay(240, controller.signal);
       reply = await fetchJson(`${path}road-route-status/${encodeURIComponent(String(routeId))}`, controller.signal);
+    }
+    if (reply.status === 'missing' && Array.isArray(reply.missing)) {
+      const tiles = reply.missing.filter((tile): tile is string => typeof tile === 'string' && /^[EW]\d{1,3}_[NS]\d{1,2}\.rd5$/.test(tile));
+      if (tiles.length) onMissing?.(tiles);
     }
     return parsedGeometry(reply);
   } finally {
@@ -414,7 +448,7 @@ export async function resolveTripEdges(
   const plannedGeometry = new Map<string, TripEdge>();
   for (let index = 0; index < edges.length; index += 1) {
     const edge = edges[index];
-    if (edge.kind !== 'local' || segmentKm(edge.points[0], edge.points.at(-1)!) * 1000 < (options.minDistanceMeters ?? 50)) continue;
+    if (!canMatchRoad(edge, options.minDistanceMeters ?? 50)) continue;
     if (installed && (!installed.has(roadTileForCoordinate(edge.points[0])) || !installed.has(roadTileForCoordinate(edge.points.at(-1)!)))) continue;
     const geometryKey = geometryRequestKey(edge, profile);
     if (!plannedGeometry.has(geometryKey) && plannedGeometry.size >= limit) continue;
@@ -454,7 +488,7 @@ export async function resolveTripEdges(
         geometry = cacheKey ? recallRoadGeometry(cacheKey) : undefined;
         if (!geometry) {
           attempted += 1;
-          geometry = await queueRoute(() => resolveOne(path, edge, profile, options.timeoutMs ?? 20_000, options.signal));
+          geometry = await queueRoute(() => resolveOne(path, edge, profile, options.timeoutMs ?? 20_000, options.signal, options.onMissing));
           options.signal?.throwIfAborted();
           if (cacheKey && geometry) rememberRoadGeometry(cacheKey, geometry);
         }

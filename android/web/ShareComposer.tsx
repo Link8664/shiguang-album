@@ -13,7 +13,7 @@ import ExportPrivacyReview, { type ExportExposure } from './ExportPrivacyReview'
 import type { TrailStyle } from './trailStyle';
 import { prepareShareReadouts, type ShareReadoutSettings } from './sharePosterContext.ts';
 import { readCachedPhotoWeather } from './usePhotoWeather.ts';
-import { buildTripEdges, prepareTripEdges, resolveTripEdges, roadTileForCoordinate, routeDistanceMeters, type RoadStatus, type TripEdge, type RoadProfile, type RoutePreparationProgress } from './roadRoutes.ts';
+import { buildTripEdges, canMatchRoad, prepareTripEdges, resolveTripEdges, restoreTransportEmojis, roadTileForCoordinate, type RoadStatus, type TransportEmoji, type TripEdge, type RoadProfile, type RoutePreparationProgress } from './roadRoutes.ts';
 import { photoTrail } from './trail.ts';
 import {
   buildSharePosterModel, canExportSharePosterVideo, clearPosterPreviewImages, createSharePosterAnimation, createSharePosterVideo, exportSharePoster,
@@ -22,7 +22,8 @@ import {
   type SharePosterMapLayer, type SharePosterModel, type SharePosterSpec, type SharePosterTemplate,
 } from './sharePoster';
 import { POSTER_MIN_ZOOM, posterZoomLimit, unprojectPosterPoint, type PosterCamera, type PosterCameraMode, type PosterCenter, type PosterInitialView, type PosterViewport } from './posterCamera';
-import { PosterMapCapture, type PosterMapFrame, type PosterMapFrameRequest } from './posterMapCapture';
+import { PosterMapCapture, posterMapFrameKey, type PosterMapFrame, type PosterMapFrameRequest } from './posterMapCapture';
+import { readMapStyle, type MapStyle } from './mapStyle';
 import { transmitNativePoster, type ExportAction, type ExportAuthorization, type NativeExportResult } from './nativePosterExport';
 import './shareComposer.css';
 
@@ -113,33 +114,28 @@ function browserDownload(blob: Blob, name: string) {
 
 type Exported = { result: SharePosterExport; name: string; url: string; exposure: ExportExposure };
 
-function previewFrameKey(request: PosterMapFrameRequest) {
-  return JSON.stringify([request.camera.lat, request.camera.lng, request.camera.scale, request.camera.longitudeScale,
-    request.width, request.height, request.pixelWidth, request.pixelHeight, request.cityNames, request.simplifyLabels,
-    request.points.map(point => [point.lat, point.lng])]);
-}
-
 function mergeTripEdges(base: readonly TripEdge[], resolved: readonly TripEdge[]) {
   const byIndex = new Map(resolved.map(edge => [edge.index, edge]));
-  return base.map(edge => {
+  return restoreTransportEmojis(base.map(edge => {
     const replacement = byIndex.get(edge.index);
-    return replacement && replacement.key === edge.key ? { ...replacement, emoji: edge.emoji } : edge;
-  });
+    return replacement && replacement.key === edge.key ? replacement : edge;
+  }));
 }
 
 function photoLineTripEdges(base: readonly TripEdge[], cached: readonly TripEdge[] | undefined) {
   const byIndex = new Map((cached ?? []).map(edge => [edge.index, edge]));
-  return base.map(edge => {
+  return restoreTransportEmojis(base.map(edge => {
     const previous = byIndex.get(edge.index);
     if (!previous || previous.key !== edge.key) return edge;
-    if (previous.kind === 'transfer') return previous;
-    return { ...edge, emoji: previous.emoji, fromLabel: previous.fromLabel ?? edge.fromLabel, toLabel: previous.toLabel ?? edge.toLabel };
-  });
+    if (previous.kind === 'transfer' && edge.kind === 'transfer') return { ...previous,
+      fromLabel: edge.fromLabel ?? previous.fromLabel, toLabel: edge.toLabel ?? previous.toLabel };
+    return edge;
+  }));
 }
 
-export default function ShareComposer({ source, path, onlineMap = false, bubbleStyle = DEFAULT_BUBBLE_STYLE, readoutSettings,
+export default function ShareComposer({ source, path, onlineMap = false, nativeMapLabel = '高德地图', mapStyle = 'standard', bubbleStyle = DEFAULT_BUBBLE_STYLE, readoutSettings,
   privacyEnabled, privacyCover, onConfigurePrivacy, trailStyle, onConfigureTrailStyle, onClose }: {
-  source: ShareSource; path: string; onlineMap?: boolean; bubbleStyle?: BubbleStyle;
+  source: ShareSource; path: string; onlineMap?: boolean; nativeMapLabel?: string; mapStyle?: MapStyle; bubbleStyle?: BubbleStyle;
   readoutSettings: ShareReadoutSettings;
   privacyEnabled: boolean;
   privacyCover: PrivacyCover;
@@ -188,7 +184,7 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
   const [waitForMap, setWaitForMap] = useState(true);
   const [mapCenter, setMapCenter] = useState<PosterCenter>();
   const [mapZoomScale, setMapZoomScale] = useState(1);
-  const [mapSource, setMapSource] = useState<'amap' | 'offline'>(onlineMap ? 'amap' : 'offline');
+  const [mapSource, setMapSource] = useState<'native' | 'offline'>(onlineMap ? 'native' : 'offline');
   const [includeCityNames, setIncludeCityNames] = useState(true);
   const [precise, setPrecise] = useState(true);
   const [cities, setCities] = useState<CitySummary[]>([]);
@@ -230,21 +226,21 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
   const closed = useRef(false);
   const roadEnabled = native && routeGeometry === 'road' && includeRoute && precise
     && mapLayerMode !== 'heat' && showTrailLine && routeStops.length > 1;
-  const classificationReady = Boolean(source.tripEdges?.length || classifiedEdges);
+  const classificationReady = Boolean(classifiedEdges);
   const roadQuery = useMemo(() => roadEnabled && classificationReady ? {} : null,
     [roadEnabled, classificationReady, path, roadProfile, roadRevision, photoTripEdges, routeStops]);
   const cityDataAvailable = source.citySummary || cities;
   const handleRoadChanged = useCallback(() => setRoadRevision(value => value + 1), []);
-  const handleTripEmoji = useCallback((key: string, emoji: string) => {
-    setTripEdges(current => current.map(edge => edge.key === key ? { ...edge, emoji } : edge));
+  const handleTripEmoji = useCallback((key: string, emoji: TransportEmoji) => {
+    setTripEdges(current => current.map(edge => edge.key === key && edge.kind === 'transfer' ? { ...edge, emoji: emoji || undefined } : edge));
   }, []);
 
   useEffect(() => {
-    if (source.tripEdges?.length || routeStops.length < 2) return;
+    if (routeStops.length < 2) return;
     let active = true;
     void prepareTripEdges(routeStops).catch(() => approximateTripEdges).then(edges => { if (active) setClassifiedEdges(edges); });
     return () => { active = false; };
-  }, [routeStops, source.tripEdges, approximateTripEdges]);
+  }, [routeStops, approximateTripEdges]);
 
   useEffect(() => {
     setTripEdges(current => photoLineTripEdges(photoTripEdges, current.length ? current : photoTripEdges));
@@ -267,7 +263,7 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
       const status = await response.json() as RoadStatus;
       controller.signal.throwIfAborted();
       const installed = new Set((status.tiles ?? []).map(tile => tile.name));
-      const localTiles = photoTripEdges.filter(edge => edge.kind === 'local' && routeDistanceMeters(edge.points) >= 50)
+      const localTiles = photoTripEdges.filter(edge => canMatchRoad(edge))
         .map(edge => [roadTileForCoordinate(edge.points[0]), roadTileForCoordinate(edge.points.at(-1)!)]);
       if (status.available !== false) setMissingRoadTile(localTiles.flat().find(name => !installed.has(name)));
       const total = status.available === false ? 0 : localTiles.filter(tiles => tiles.every(name => installed.has(name))).length;
@@ -278,6 +274,7 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
       const resolved = await resolveTripEdges(path, routeStops, {
         profile: roadProfile, signal: controller.signal, timeoutMs: 27_000,
         initialEdges: photoTripEdges, availableTiles: installed, roadRevision: status.revision,
+        onMissing: tiles => { if (!controller.signal.aborted && tiles.length) setMissingRoadTile(current => current ?? tiles[0]); },
         onCached: edges => {
           if (!controller.signal.aborted) roadCachePreview.current = { query: roadQuery, edges };
         },
@@ -313,13 +310,13 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
     type: source.kind, template, title, subtitle, tag: GENRES[source.kind], keywords,
     selectedPhotoIds: selectedPhotoIds.length ? selectedPhotoIds : undefined,
     photoDisplay, showPhotoBubble, bubbleStyle: posterBubbleStyle, privacyCover: outputPrivacyCover, tripEdges,
-    trailStyle, nativeMapDark: readoutSettings.nativeMapDark,
+    trailStyle, nativeMapDark: readoutSettings.nativeMapDark, mapStyle,
     includePhotos, includeRoute, mapLayerMode, showTrailLine, cameraMode, initialView,
     initialBounds: precise ? source.initialBounds : undefined,
     mapCenter: precise ? mapCenter : undefined, mapZoomScale,
     includeCityNames, includePreciseLocation: precise,
     citySummary: cityDataAvailable,
-  }), [source.kind, source.initialBounds, template, title, subtitle, keywords, selectedPhotoIds, photoDisplay, showPhotoBubble, posterBubbleStyle, outputPrivacyCover, tripEdges, trailStyle, readoutSettings.nativeMapDark, includePhotos, includeRoute, mapLayerMode, showTrailLine, cameraMode, initialView, mapCenter, mapZoomScale, includeCityNames, precise, cityDataAvailable]);
+  }), [source.kind, source.initialBounds, template, title, subtitle, keywords, selectedPhotoIds, photoDisplay, showPhotoBubble, posterBubbleStyle, outputPrivacyCover, tripEdges, trailStyle, readoutSettings.nativeMapDark, mapStyle, includePhotos, includeRoute, mapLayerMode, showTrailLine, cameraMode, initialView, mapCenter, mapZoomScale, includeCityNames, precise, cityDataAvailable]);
   const model = useMemo(() => buildSharePosterModel(source.photos, spec), [source.photos, spec]);
   const posterDuration = useMemo(() => recommendedPosterDuration(model, playbackDuration), [model, playbackDuration]);
   const eligiblePhotos = useMemo(() => source.photos.filter(photo => Boolean(photo.thumbnail || photo.src)), [source.photos]);
@@ -327,7 +324,7 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
   const eligiblePhotoIndex = useMemo(() => new Map(eligiblePhotos.map((photo, index) => [photo.id, index])), [eligiblePhotos]);
   const photoPageCount = Math.max(1, Math.ceil(eligiblePhotos.length / MAX_PICKER_CANDIDATES));
   const candidatePhotos = useMemo(() => pickCandidatePhotos(eligiblePhotos, eligiblePhotoById, selectedPhotoIds, photoPage), [eligiblePhotos, eligiblePhotoById, selectedPhotoIds, photoPage]);
-  const useNativeMap = onlineMap && mapSource === 'amap' && includeRoute && model.points.length > 0;
+  const useNativeMap = onlineMap && mapSource === 'native' && includeRoute && model.points.length > 0;
   const matchingRoads = roadEnabled && (!classificationReady || roadQuery !== completedRoadQuery);
   const matchingProgress = routeProgress?.query === roadQuery ? routeProgress : undefined;
   const matchingRemaining = matchingProgress && matchingProgress.phase === 'matching'
@@ -382,7 +379,7 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
     const rendered = document.createElement('canvas');
     const captureMap = useNativeMap ? {
       async capture(request: PosterMapFrameRequest, signal?: AbortSignal) {
-        const key = previewFrameKey(request), cached = previewFrame.current;
+        const key = posterMapFrameKey(request), cached = previewFrame.current;
         if (cached?.key === key) return { ...cached.frame, close: () => {} };
         previewCapture.current ??= new PosterMapCapture(path);
         const frame = await previewCapture.current.capture(request, signal);
@@ -410,12 +407,12 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
     }, reason => {
       if (!controller.signal.aborted) {
         setPreviewPending(false);
-        setPreviewError(useNativeMap ? '高德地图暂未加载完成，可以重试或切换底图。' : '海报预览失败，请更换样式重试。');
+        setPreviewError(useNativeMap ? `${nativeMapLabel}暂未加载完成，可以重试或切换底图。` : '海报预览失败，请更换样式重试。');
       }
     });
     const timer = window.setTimeout(render, useNativeMap ? 100 : 0);
     return () => { window.clearTimeout(timer); controller.abort(); releaseSharePoster(model); };
-  }, [model, path, useNativeMap, previewRetry, format, readoutSettings, outputReadoutLayers, useWeather, useReadouts]);
+  }, [model, path, useNativeMap, nativeMapLabel, previewRetry, format, readoutSettings, outputReadoutLayers, useWeather, useReadouts]);
 
   useEffect(() => {
     closed.current = false;
@@ -445,7 +442,7 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
       clearTransferTimer();
       transferTimer.current = window.setTimeout(() => {
         controller.abort();
-        if (transferId.current) { try { window.AlbumExport?.cancel(transferId.current); } catch { /* already finished */ } }
+        if (transferId.current) { try { void Promise.resolve(window.AlbumExport?.cancel(transferId.current)).catch(() => {}); } catch { /* already finished */ } }
         resetTransfer(); setError('导出超时，请重试。');
       }, 300000);
       void transmitNativePoster(window.AlbumExport, authorization, selected.result.blob, selected.name, controller.signal,
@@ -465,7 +462,7 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
       window.removeEventListener('album-export-authorized', authorized);
       window.removeEventListener('album-export-result', result);
       clearTransferTimer(); generation.current?.abort(); transfer.current?.abort();
-      if (transferId.current) { try { window.AlbumExport?.cancel(transferId.current); } catch { /* already finished */ } }
+      if (transferId.current) { try { void Promise.resolve(window.AlbumExport?.cancel(transferId.current)).catch(() => {}); } catch { /* already finished */ } }
       if (resultRef.current) URL.revokeObjectURL(resultRef.current.url);
     };
   }, []);
@@ -489,6 +486,7 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
     const captureMap = useNativeMap ? new PosterMapCapture(path) : undefined;
     let loadingMap = false;
     let captureFailed = false;
+    let reusedMap = false;
     let showingMotion = false;
     let mapStatus = { done: 0, total: 0 };
     setMapProgress(undefined);
@@ -513,7 +511,7 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
           async capture(request: PosterMapFrameRequest, signal?: AbortSignal) {
             try {
               const cached = previewFrame.current;
-              const result = cached?.key === previewFrameKey(request)
+              const result = cached?.key === posterMapFrameKey(request)
                 ? { ...cached.frame, close: () => {} } : await captureMap.capture(request, signal);
               if (format === 'png') { loadingMap = false; setMapProgress(undefined); setProgress(.65); }
               return result;
@@ -523,6 +521,14 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
             }
           },
         }, durationSeconds: posterDuration, waitForMap,
+        nativeMapRecovery: captureMap && nativeMapLabel === '苹果地图' && format !== 'png' ? {
+          preview: readMapStyle(previewFrame.current?.frame.mapStyle) === mapStyle ? previewFrame.current?.frame : undefined,
+          onFallback: () => {
+            if (controller.signal.aborted || closed.current) return;
+            reusedMap = true;
+            setNotice('部分苹果地图画面未能加载，已使用完整的缓存地图或总览视角继续生成。');
+          },
+        } : undefined,
         canvasFactory: () => motionCanvas.current ?? document.createElement('canvas'),
         onFrame: () => {
           if (showingMotion || controller.signal.aborted) return;
@@ -561,9 +567,10 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
       const item = { result, name: exportName(result.extension), url: URL.createObjectURL(result.blob), exposure };
       resultRef.current = item; setExported(item);
     } catch (reason) {
-      if (!controller.signal.aborted) setError(loadingMap || captureFailed ? '高德地图未加载完成，请重试或切换离线地图。'
-        : format === 'video' ? '此设备无法完成当前视频规格，请改用较短时长、较低画质或 GIF 动图。'
-          : reason instanceof Error ? reason.message : '生成失败，请重试。');
+      if (!controller.signal.aborted) setError(loadingMap || (captureFailed && !reusedMap) ? `${nativeMapLabel}未加载完成，请重试。`
+        : reason instanceof Error && (reason.name === 'TimeoutError' || reason.message.includes('苹果地图')) ? reason.message
+          : format === 'video' ? '此设备无法完成当前视频规格，请改用较短时长、较低画质或 GIF 动图。'
+            : reason instanceof Error ? reason.message : '生成失败，请重试。');
     } finally {
       captureMap?.close();
       if (generation.current === controller) generation.current = null;
@@ -701,15 +708,15 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
             ? <video src={exported.url} controls autoPlay loop playsInline muted aria-label="路线视频预览"/>
             : <img src={exported.url} alt="生成的分享海报"/>)}
           {!exported && (!renderedModel || maskingPreview) && <div className="share-preview-loading" role="status">
-            {previewError || (maskingPreview ? '正在更新演示封面…' : useNativeMap ? '正在加载高德地图…' : '正在排版')}
+            {previewError || (maskingPreview ? '正在更新演示封面…' : useNativeMap ? `正在加载${nativeMapLabel}…` : '正在排版')}
           </div>}
         </div>
-        {!exported && <span className="share-preview-caption" role="status">{motionPreview ? '成片画面预览' : previewError || (previewPending && useNativeMap ? '正在更新地图…' : `${useNativeMap ? '高德地图' : TEMPLATES.find(item => item.id === template)?.name} · ${model.spec.width} × ${model.spec.height}`)}</span>}
+        {!exported && <span className="share-preview-caption" role="status">{motionPreview ? '成片画面预览' : previewError || (previewPending && useNativeMap ? '正在更新地图…' : `${useNativeMap ? nativeMapLabel : TEMPLATES.find(item => item.id === template)?.name} · ${model.spec.width} × ${model.spec.height}`)}</span>}
         {exported && <span className="share-preview-caption">{exported.result.extension.toUpperCase()} · {exported.result.width} × {exported.result.height}</span>}
         {!exported && includeRoute && <div className="share-camera-panel" aria-label="地图视角设置">
           <div className="share-camera-panel-head"><strong>地图视角</strong><span>{precise ? '在预览地图上拖动 · 双指或滚轮缩放' : '开启精确位置后可手动调整'}</span></div>
           {onlineMap && <div className="share-camera-choice share-basemap-choice" role="radiogroup" aria-label="海报地图底图">
-            <button type="button" role="radio" aria-checked={mapSource === 'amap'} disabled={progress !== undefined} onClick={() => { setMapSource('amap'); setError(''); }}>高德地图</button>
+            <button type="button" role="radio" aria-checked={mapSource === 'native'} disabled={progress !== undefined} onClick={() => { setMapSource('native'); setError(''); }}>{nativeMapLabel}{mapStyle === 'satellite' ? ' · 卫星' : ''}</button>
             <button type="button" role="radio" aria-checked={mapSource === 'offline'} disabled={progress !== undefined} onClick={() => { setMapSource('offline'); setError(''); }}>离线地图</button>
           </div>}
           {previewError && <button className="share-map-retry" type="button" onClick={() => setPreviewRetry(value => value + 1)}>重新加载地图</button>}
@@ -896,7 +903,7 @@ export default function ShareComposer({ source, path, onlineMap = false, bubbleS
     <footer className="share-footer">
       {(error || notice) && <p role={error ? 'alert' : 'status'} className={error ? 'share-error' : 'share-notice'}>{error || notice}</p>}
       {!exported ? progress === undefined ? <button type="button" className="share-primary" onClick={() => void create()} disabled={!ready || cityLoading}><Sparkles size={18}/>生成{format === 'png' ? '海报' : format === 'gif' ? '动图' : '视频'}<ArrowUpRight size={18}/></button>
-        : <div className="share-generating" role="status"><progress value={progress} max={1}/><span>{readingWeather ? '正在读取本机天气…' : mapProgress ? `正在加载地图${mapProgress.total ? ` ${mapProgress.done}/${mapProgress.total}` : '…'}` : `正在生成 ${Math.round(progress * 100)}%`}</span><button type="button" aria-label="取消生成" onClick={() => generation.current?.abort()}><X size={20}/></button></div>
+        : <div className="share-generating" role="status"><progress value={progress} max={1}/><span>{readingWeather ? '正在读取本机天气…' : mapProgress ? `准备地图画面${mapProgress.total ? ` ${mapProgress.done}/${mapProgress.total}` : '…'}` : progress >= 1 && format === 'video' ? '正在封装视频…' : `正在生成 ${Math.round(progress * 100)}%`}</span><button type="button" aria-label="取消生成" onClick={() => generation.current?.abort()}><X size={20}/></button></div>
         : <div className="share-export-actions">
           <button type="button" className="share-secondary" disabled={Boolean(sending)} onClick={() => setReviewAction('save')}><Download size={19}/>{sending === 'save' ? '正在保存…' : '保存到相册'}</button>
           <button type="button" className="share-primary" disabled={Boolean(sending)} onClick={() => setReviewAction('share')}><Share2 size={19}/>{sending === 'share' ? '正在分享…' : '分享'}</button>

@@ -1,5 +1,6 @@
 import SwiftUI
 import CoreLocation
+#if !SHIGUANG_OFFLINE
 import MAMapKit
 import AMapFoundationKit
 
@@ -142,7 +143,7 @@ struct AlbumMap: UIViewRepresentable {
         private typealias CoordinateDistance = (coordinate: CLLocationCoordinate2D, distance: CGFloat)
     }
 }
-
+#endif
 
 struct AlbumViewport {
     let center: CLLocationCoordinate2D
@@ -217,7 +218,7 @@ struct LocalMap: View {
 
 private enum WorldOutline {
     static let shared: [[[[Double]]]]? = {
-        guard let url = Bundle.main.url(forResource: "world-countries", withExtension: "geojson", subdirectory: "Resources"),
+        guard let url = Bundle.main.url(forResource: "world-countries", withExtension: "geojson", subdirectory: "AlbumResources"),
               let data = try? Data(contentsOf: url),
               let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let features = root["features"] as? [[String: Any]] else { return nil }

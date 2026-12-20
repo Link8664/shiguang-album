@@ -1,12 +1,15 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { read } from './library.ts';
 import { PRIVACY_COVER_KEY, readPrivacyCover, resolvePrivacyCover, type PrivacyCoverChoice } from './privacyCover.ts';
 
 export default function usePrivacyCover(path: string) {
   const [choice, setChoice] = useState(() => readPrivacyCover(localStorage.getItem(PRIVACY_COVER_KEY)));
+  const initialChoice = useRef(choice);
   const [image, setImage] = useState<{ path: string; revision: number }>();
   const [error, setError] = useState('');
-  useEffect(() => { localStorage.setItem(PRIVACY_COVER_KEY, JSON.stringify(choice)); }, [choice]);
+  useEffect(() => {
+    if (choice !== initialChoice.current) localStorage.setItem(PRIVACY_COVER_KEY, JSON.stringify(choice));
+  }, [choice]);
 
   const choose = (value: PrivacyCoverChoice) => {
     setChoice(value);

@@ -11,6 +11,7 @@ import { trailWalker, trailWalkerIcon, type TrailAppearance } from './TrailWalke
 import { HEAT_COORDINATE_SCALE, heatBucketsForView, prepareHeatPoints, type HeatBucket } from '../../android/web/heatBuckets';
 import type { BubbleStyle } from '../../android/web/bubbleSettings';
 import { cameraMotionDuration } from '../../android/web/cameraMotion';
+import { groundSpanAtZoom, zoomForGroundSpan, type PlaybackCameraFrame } from '../../android/web/playbackCamera';
 import { routePosition, routePrefix, type RouteCoordinate, type TripEdge } from '../../android/web/roadRoutes';
 import type { TrailMapContext } from '../../android/web/TrailMapContext';
 import { WeatherAtmosphere } from '../../android/web/WeatherReading';
@@ -64,7 +65,7 @@ export type PhotoMapProps = {
     cameraSpeed?: number;
     waitForMap?: boolean;
     appearance: TrailAppearance;
-  };
+  } & Partial<PlaybackCameraFrame>;
   scanLocations?: boolean;
   bubbleStyle?: BubbleStyle;
   trailContext?: TrailMapContext;
@@ -266,6 +267,8 @@ export default function PhotoMap({
   const pendingTrailFit = useRef<readonly RouteCoordinate[] | null>(null);
   const routeAnimation = useRef(0);
   const latestTrailRef = useRef(trail);
+  const adaptiveViewRef = useRef<{tripId: number; scene: number; span: number; multiplier: number; manualScene?: number} | null>(null);
+  const manualZoomRef = useRef(false);
   const onTrailFrameRef = useRef(onTrailFrame);
   const deliveredTrailFrameRef = useRef('');
   const cameraMotionRef = useRef<{
@@ -418,6 +421,8 @@ export default function PhotoMap({
       routeEmojiMarkersRef.current.clear();
       routePointRef.current = null;
       priorRouteRef.current = undefined;
+      adaptiveViewRef.current = null;
+      manualZoomRef.current = false;
       pendingTrailFollow.current = null;
       pendingTrailFit.current = null;
       if (wasPlaying) renderPhotosRef.current?.(latestPhotosRef.current);
@@ -435,6 +440,31 @@ export default function PhotoMap({
     const newTrip = prior?.tripId !== logicalTripId;
     const stepChanged = newRoute || prior.step !== trail.step;
     const jumped = !newRoute && prior.seek !== trail.seek;
+    const previousAdaptive = adaptiveViewRef.current;
+    const adaptiveFrame = typeof trail.cameraSpanMeters === 'number' && trail.cameraSpanMeters > 0 && Number.isFinite(trail.cameraSpanMeters)
+      && typeof trail.cameraScene === 'number' ? { span: trail.cameraSpanMeters, scene: trail.cameraScene } : undefined;
+    const sameAdaptiveTrip = previousAdaptive?.tripId === logicalTripId;
+    const sceneChanged = Boolean(adaptiveFrame && (!sameAdaptiveTrip || previousAdaptive!.scene !== adaptiveFrame.scene));
+    adaptiveViewRef.current = adaptiveFrame ? { tripId: logicalTripId, ...adaptiveFrame,
+      multiplier: sameAdaptiveTrip ? previousAdaptive!.multiplier : 1,
+      manualScene: sameAdaptiveTrip && !sceneChanged ? previousAdaptive!.manualScene : undefined } : null;
+    const manuallyFramed = adaptiveViewRef.current?.manualScene !== undefined;
+    const adaptiveZoom = () => {
+      const framing = adaptiveViewRef.current;
+      const width = map.getSize().x;
+      if (!framing || width <= 0 || framing.manualScene === framing.scene) return undefined;
+      const zoom = zoomForGroundSpan(current[0], width, framing.span * framing.multiplier);
+      return Math.max(map.getMinZoom(), Math.min(map.getMaxZoom(), Math.round(zoom)));
+    };
+    const needsAdaptiveZoom = () => {
+      const zoom = adaptiveZoom();
+      return zoom !== undefined && Math.abs(zoom - map.getZoom()) >= .75;
+    };
+    const setAdaptiveView = (center: L.LatLng, zoom: number) => {
+      restoringCameraZoomRef.current = true;
+      map.setView(center, zoom, { animate: false });
+      restoringCameraZoomRef.current = false;
+    };
     const edgeByIndex = new Map(trail.edges?.map(edge => [edge.index, edge]));
     const routeGeometry = trail.edges?.flatMap(edge => edge.points) ?? trail.points;
     const style = trailStyleRef.current;
@@ -512,6 +542,10 @@ export default function PhotoMap({
       routeShowLineRef.current = trail.showLine;
       if (!newTrip) {
         pendingTrailFit.current = null;
+      } else if (adaptiveFrame) {
+        pendingTrailFit.current = null;
+        const zoom = adaptiveZoom();
+        if (zoom !== undefined && !touching.current) setAdaptiveView(routeLatLng(current, map.getCenter().lng), zoom);
       } else if (touching.current) pendingTrailFit.current = routeGeometry;
       else {
         pendingTrailFit.current = null;
@@ -549,7 +583,9 @@ export default function PhotoMap({
       roadFollowInterruptedRef.current = touching.current;
       if (roadFollowActive && !touching.current
           && !(deviceHold.current?.route === trail.id && deviceHold.current?.step === trail.step)) {
-        map.panTo(start, { animate: false });
+        const zoom = adaptiveZoom();
+        if (zoom !== undefined && needsAdaptiveZoom()) setAdaptiveView(start, zoom);
+        else map.panTo(start, { animate: false });
       }
       const startTime = performance.now();
       routeProgressKind.current = activeEdge?.kind ?? 'road';
@@ -568,6 +604,7 @@ export default function PhotoMap({
         }
         const prefix = leafletEdgePoints(routePrefix(activePoints, eased));
         routeProgressRef.current?.setLatLngs(prefix.length > 1 ? prefix : [start, position]);
+        if (eased >= .5 && activeEdge?.kind === 'transfer') addEdgeEmoji(trail.step, activeEdge);
         routeBubbleRef.current();
         if (progress < 1) routeAnimation.current = requestAnimationFrame(advance);
         else {
@@ -592,7 +629,8 @@ export default function PhotoMap({
       if (touching.current) {
         if (!roadFollowActive) pendingTrailFollow.current = followTarget;
       }
-      else if (!roadFollowActive && (!trail.cameraMotion || jumped) && trailPointOutside(map, followTarget)) {
+      else if (!roadFollowActive && (!trail.cameraMotion || jumped || manuallyFramed)
+          && !needsAdaptiveZoom() && trailPointOutside(map, followTarget)) {
         pendingTrailFollow.current = null;
         map.panTo(followTarget, { animate: trail.duration > 0 && !jumped, duration: Math.min(.25, trail.duration / 1000) });
       }
@@ -607,7 +645,13 @@ export default function PhotoMap({
     if (cameraMotionRef.current?.key === frameKey) return;
     const cameraTarget = trailPointNearMap(map, target);
     const size = map.getSize();
-    if (!trail.cameraMotion || trail.duration === 0 || jumped || touching.current || size.x <= 0 || size.y <= 0) {
+    const requestedZoom = adaptiveZoom();
+    const scaleChanged = needsAdaptiveZoom();
+    if (!trail.cameraMotion || manuallyFramed || trail.duration === 0 || jumped || touching.current || size.x <= 0 || size.y <= 0) {
+      if (requestedZoom !== undefined && scaleChanged && !touching.current && size.x > 0 && size.y > 0
+          && !(deviceHold.current?.route === trail.id && deviceHold.current?.step === trail.step)) {
+        setAdaptiveView(cameraTarget, requestedZoom);
+      }
       acknowledgeFrame();
       return;
     }
@@ -621,15 +665,18 @@ export default function PhotoMap({
     );
     const crossCity = activeEdge?.kind === 'transfer' && viewportRatio >= .45
       && map.distance(routeLatLng(activeEdge.points[0], cameraTarget.lng), cameraTarget) >= 25_000;
-    if (viewportRatio <= 1 && !crossCity) {
+    if (viewportRatio <= 1 && !crossCity && !scaleChanged) {
       acknowledgeFrame();
       return;
     }
     const distance = map.distance(center, cameraTarget) / 1000;
     const duration = cameraMotionDuration(distance, viewportRatio, trail.cameraSpeed ?? 1);
-    const restoreZoom = map.getZoom();
-    const wideZoom = Math.max(map.getMinZoom(), restoreZoom - Math.max(2, Math.ceil(Math.log2(Math.max(1, viewportRatio)) + .6)));
-    let pullingOut = (crossCity || viewportRatio > 1.45) && wideZoom < restoreZoom;
+    const startZoom = map.getZoom();
+    const restoreZoom = requestedZoom ?? startZoom;
+    const wideZoom = Math.max(map.getMinZoom(), Math.min(restoreZoom,
+      startZoom - Math.max(2, Math.ceil(Math.log2(Math.max(1, viewportRatio)) + .6))));
+    let pullingOut = (crossCity || sceneChanged && viewportRatio > .45 || viewportRatio > 1.45)
+      && wideZoom < Math.max(startZoom, restoreZoom);
     let completed = false;
     let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
     const finishCameraMotion = () => {
@@ -661,9 +708,10 @@ export default function PhotoMap({
       finishCameraMotion();
     }, duration + 500);
     if (pullingOut) {
-      const midpoint = map.unproject(map.project(center, restoreZoom).add(map.project(cameraTarget, restoreZoom)).divideBy(2), restoreZoom);
+      const midpoint = map.unproject(map.project(center, startZoom).add(map.project(cameraTarget, startZoom)).divideBy(2), startZoom);
       map.flyTo(midpoint, wideZoom, { animate: true, duration: duration * .45 / 1000 });
-    } else map.panTo(cameraTarget, { animate: true, duration: duration / 1000, easeLinearity: .35 });
+    } else if (scaleChanged) map.flyTo(cameraTarget, restoreZoom, { animate: true, duration: duration / 1000 });
+    else map.panTo(cameraTarget, { animate: true, duration: duration / 1000, easeLinearity: .35 });
   }, [trail, mapReady]);
 
   const refreshTrailPaint = useRef(() => {});
@@ -731,12 +779,25 @@ export default function PhotoMap({
     const startTouch = () => {
       roadFollowInterruptedRef.current = true;
       if (cameraMotionRef.current) skipTrailFollowRef.current = true;
-      cancelCameraMotionRef.current(true);
+      cancelCameraMotionRef.current(!adaptiveViewRef.current);
       touching.current = true;
     };
     const finishTrailGesture = () => {
       touching.current = false;
       roadFollowInterruptedRef.current = false;
+      if (manualZoomRef.current) {
+        manualZoomRef.current = false;
+        const framing = adaptiveViewRef.current;
+        const width = map.getSize().x;
+        if (framing && width > 0) {
+          const multiplier = groundSpanAtZoom(map.getCenter().lat, width, map.getZoom()) / framing.span;
+          if (Number.isFinite(multiplier) && multiplier > 0) {
+            framing.multiplier = Math.max(1 / 1_024, Math.min(1_024, multiplier));
+            framing.manualScene = framing.scene;
+          }
+          skipTrailFollowRef.current = true;
+        }
+      }
       if (skipTrailFollowRef.current) {
         skipTrailFollowRef.current = false;
         pendingTrailFollow.current = null;
@@ -773,11 +834,18 @@ export default function PhotoMap({
     const endTouch = () => {
       if (touching.current && !dragging && !zooming) finishTrailGesture();
     };
-    const startDrag = () => { dragging = true; touching.current = true; roadFollowInterruptedRef.current = true; holdViewport(); };
+    const startDrag = () => {
+      dragging = true; touching.current = true; roadFollowInterruptedRef.current = true;
+      if (adaptiveViewRef.current) skipTrailFollowRef.current = true;
+      holdViewport();
+    };
     const endDrag = () => { dragging = false; if (!zooming) finishTrailGesture(); };
     const startZoom = () => {
       zooming = true;
-      if (!cameraMotionRef.current && !restoringCameraZoomRef.current) touching.current = true;
+      if (!cameraMotionRef.current && !restoringCameraZoomRef.current) {
+        if (touching.current) manualZoomRef.current = true;
+        touching.current = true;
+      }
     };
     const endZoom = () => {
       zooming = false;
@@ -790,7 +858,8 @@ export default function PhotoMap({
       if (event.touches.length > 1) {
         roadFollowInterruptedRef.current = true;
         if (cameraMotionRef.current) skipTrailFollowRef.current = true;
-        cancelCameraMotionRef.current(true);
+        cancelCameraMotionRef.current(!adaptiveViewRef.current);
+        manualZoomRef.current = true;
         touching.current = true;
         holdViewport();
       }
@@ -798,7 +867,8 @@ export default function PhotoMap({
     const handleWheel = () => {
       roadFollowInterruptedRef.current = true;
       if (cameraMotionRef.current) skipTrailFollowRef.current = true;
-      cancelCameraMotionRef.current(true);
+      cancelCameraMotionRef.current(!adaptiveViewRef.current);
+      manualZoomRef.current = true;
       touching.current = true;
       holdViewport();
     };
@@ -806,14 +876,16 @@ export default function PhotoMap({
       if ((event.target as Element | null)?.closest('.leaflet-control-zoom')) {
         roadFollowInterruptedRef.current = true;
         if (cameraMotionRef.current) skipTrailFollowRef.current = true;
-        cancelCameraMotionRef.current(true);
+        cancelCameraMotionRef.current(!adaptiveViewRef.current);
+        manualZoomRef.current = true;
         holdViewport();
       }
     };
     const handleDoubleClick = () => {
       roadFollowInterruptedRef.current = true;
       if (cameraMotionRef.current) skipTrailFollowRef.current = true;
-      cancelCameraMotionRef.current(true);
+      cancelCameraMotionRef.current(!adaptiveViewRef.current);
+      manualZoomRef.current = true;
       holdViewport();
     };
     const handleVisibilityChange = () => {

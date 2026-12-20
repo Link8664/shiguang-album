@@ -11,6 +11,14 @@
 .context-switch.is-on::after { transform: translateX(18px); background: #fff; }
 .context-settings-note { margin: 9px 0 5px; color: var(--app-muted); font-size: 12px; line-height: 1.55; }
 .context-route-setting > .choice-select { max-width: 54%; }
+.weather-main-status {
+  display: flex; flex: none; align-items: center; gap: 7px; min-height: 36px; width: 100%;
+  padding: 5px 12px; border-bottom: 1px solid var(--app-line); background: var(--app-soft-surface);
+  color: var(--app-muted); text-decoration: none; font-size: 13px; text-align: left;
+}
+.weather-main-status > span { flex: 1; min-width: 0; }
+.weather-main-status > small { white-space: nowrap; font-size: 11px; }
+.weather-main-status--action { color: var(--app-accent); }
 
 .trail-context-summary {
   display: flex; align-items: center; gap: 8px; height: 16px; overflow: hidden;
@@ -36,6 +44,11 @@
 .trail-milestones button:active::after { opacity: 1; }
 
 .photo-viewer-context { margin-top: 10px; display: grid; gap: 8px; }
+.photo-weather-activation {
+  display: inline-flex; width: max-content; align-items: center; gap: 6px;
+  min-height: 32px; text-decoration: underline; text-underline-offset: 3px;
+  color: inherit; font-size: 13px;
+}
 .photo-context-date { display: block; color: var(--viewer-muted, var(--app-muted)); font-size: 12px; }
 .photo-context-celebrations { display: flex; flex-wrap: wrap; gap: 6px; }
 .photo-context-chip {

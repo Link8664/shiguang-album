@@ -1,123 +1,1152 @@
 // !$*UTF8*$!
 {
-  archiveVersion = 1;
-  classes = {};
-  objectVersion = 56;
-  objects = {
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
 
 /* Begin PBXBuildFile section */
-    A10000000000000000000001 = {isa = PBXBuildFile; fileRef = A20000000000000000000001; };
-    A10000000000000000000002 = {isa = PBXBuildFile; fileRef = A20000000000000000000002; };
-    A10000000000000000000003 = {isa = PBXBuildFile; fileRef = A20000000000000000000003; };
-    A10000000000000000000004 = {isa = PBXBuildFile; fileRef = A20000000000000000000004; };
-    A10000000000000000000005 = {isa = PBXBuildFile; fileRef = A20000000000000000000007; };
+		00039008C0FCC3773F42E420 /* MobileWidgetSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1FAA7AD20FF35944210E7F6D /* MobileWidgetSupport.swift */; };
+		08A12C2EC7727DB4072FC001 /* MobilePlaybackRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B256F318962EEC4DA486802 /* MobilePlaybackRecorder.swift */; };
+		299A76C87E81A6560BCA32DC /* MobileArtwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B24B55FB27F6528158A49C1 /* MobileArtwork.swift */; };
+		368B62E46A3EFE1693C26071 /* SharedAlbumUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 097914F09A912D9B9FD2A4EF /* SharedAlbumUITests.swift */; };
+		38F6D6A52A2E535A8D0E88D9 /* MobileOfflineRoads.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF89DB3E8C5AA3A9B2A24690 /* MobileOfflineRoads.swift */; };
+		5204B0A2BC487F3988261D4E /* DeviceMapUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BFEE5A97EB34F0F2D7F7F6DC /* DeviceMapUITests.swift */; };
+		52B08E48A202E1EC3AF1B5A5 /* MobileMapText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35167FF71FF9385216BBF073 /* MobileMapText.swift */; };
+		5387B893BF623069B6C839A2 /* MobilePosterMap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C2057252AF8D063C96E6CD4 /* MobilePosterMap.swift */; };
+		56B5F2C076CE8BE55EA5A4C7 /* MobilePhotoContext.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C1D88C407A41F703E7D2DD5 /* MobilePhotoContext.swift */; };
+		58837A7692DC38686E5101A6 /* widget-world.json in Resources */ = {isa = PBXBuildFile; fileRef = 9087EB015C113CDC666A4A6A /* widget-world.json */; };
+		62AE646F794C355FB620F29D /* MobileWidgetSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1FAA7AD20FF35944210E7F6D /* MobileWidgetSupport.swift */; };
+		6695AF01773BAEDFD240797F /* MobileRouteBackfill.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D2B6F26810395702B081F26 /* MobileRouteBackfill.swift */; };
+		6C77EA361A8ABD134729C189 /* widget-cities.json in Resources */ = {isa = PBXBuildFile; fileRef = F8409A844A6E5D57D69431D8 /* widget-cities.json */; };
+		6C9F0DF424B791F08852DD5F /* libPods-Shiguang.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 9D10ADD699BABC20E0BE989E /* libPods-Shiguang.a */; };
+		6FB3F4D2D9C512D2431102F5 /* MobileWeather.swift in Sources */ = {isa = PBXBuildFile; fileRef = 188B006F0BA9DC25F56B8E5B /* MobileWeather.swift */; };
+		8D77D662179B3FD9FBED1BC2 /* MobileMapText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35167FF71FF9385216BBF073 /* MobileMapText.swift */; };
+		8E75707FDB9F842B3A0E0647 /* MobileOfflineRoads.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF89DB3E8C5AA3A9B2A24690 /* MobileOfflineRoads.swift */; };
+		911012A7AC45D04102FB1A82 /* ShiguangWidget.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = D02A47574FFAAEDA51E117A3 /* ShiguangWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, CodeSignOnCopy, ); }; };
+		91FDD229D9D4BB5C21FA5ACB /* MobileRouteBackfill.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D2B6F26810395702B081F26 /* MobileRouteBackfill.swift */; };
+		949FFA96CC1E629AD20C3AB9 /* MobilePhotoContext.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C1D88C407A41F703E7D2DD5 /* MobilePhotoContext.swift */; };
+		990A114956D5F684AC90BBE4 /* MobileWeather.swift in Sources */ = {isa = PBXBuildFile; fileRef = 188B006F0BA9DC25F56B8E5B /* MobileWeather.swift */; };
+		9E0D4D00DB44C6824DFE52F7 /* MobilePosterMap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C2057252AF8D063C96E6CD4 /* MobilePosterMap.swift */; };
+		A10000000000000000000004 /* AlbumResources in Resources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000004 /* AlbumResources */; };
+		A10000000000000000000005 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000007 /* Assets.xcassets */; };
+		A10000000000000000000006 /* ShiguangApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000001 /* ShiguangApp.swift */; };
+		A10000000000000000000007 /* Library.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000002 /* Library.swift */; };
+		A10000000000000000000008 /* MapPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000003 /* MapPane.swift */; };
+		A10000000000000000000009 /* AlbumResources in Resources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000004 /* AlbumResources */; };
+		A1000000000000000000000A /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000007 /* Assets.xcassets */; };
+		A1000000000000000000000B /* PhotoKitCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000009 /* PhotoKitCatalog.swift */; };
+		A1000000000000000000000C /* MobileWebHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000000A /* MobileWebHost.swift */; };
+		A1000000000000000000000D /* SharedAlbumApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000000B /* SharedAlbumApp.swift */; };
+		A1000000000000000000000E /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000007 /* Assets.xcassets */; };
+		A1000000000000000000000F /* MobileMapSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000000D /* MobileMapSurface.swift */; };
+		A10000000000000000000010 /* MobileNativeMap.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000000E /* MobileNativeMap.swift */; };
+		A10000000000000000000011 /* PhotoKitCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000009 /* PhotoKitCatalog.swift */; };
+		A10000000000000000000012 /* MobileWebHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000000A /* MobileWebHost.swift */; };
+		A10000000000000000000013 /* SharedAlbumApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000000B /* SharedAlbumApp.swift */; };
+		A10000000000000000000014 /* MobileMapSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000000D /* MobileMapSurface.swift */; };
+		A10000000000000000000015 /* MobileNativeMap.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000000E /* MobileNativeMap.swift */; };
+		A10000000000000000000016 /* MobileExport.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000000F /* MobileExport.swift */; };
+		A10000000000000000000017 /* MobileExport.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000000F /* MobileExport.swift */; };
+		A1289E4F5CCFC18D3C8518EE /* MobileArtwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B24B55FB27F6528158A49C1 /* MobileArtwork.swift */; };
+		AAC6ABB49CFAA6B09F263203 /* MobileWidgetSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1FAA7AD20FF35944210E7F6D /* MobileWidgetSupport.swift */; };
+		B48E3C7B7429CF507E4E9373 /* ShiguangWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCFA82E41198003018AE10E5 /* ShiguangWidget.swift */; };
+		CF71E9E6B11EEFDF31493FB7 /* MobilePlaybackRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B256F318962EEC4DA486802 /* MobilePlaybackRecorder.swift */; };
+		DDC40CCEFADE627F11D7B5CF /* ShiguangWidget.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = D02A47574FFAAEDA51E117A3 /* ShiguangWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, CodeSignOnCopy, ); }; };
 /* End PBXBuildFile section */
 
+/* Begin PBXContainerItemProxy section */
+		097E55B5A4E109275799FBAE /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A50000000000000000000002 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A50000000000000000000004;
+			remoteInfo = ShiguangShared;
+		};
+		27883C88D358DA3BC1BDA3DC /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A50000000000000000000002 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 377F05EC7C6C1D0B5C77CDF2;
+			remoteInfo = ShiguangWidget;
+		};
+		5FA53AD1897AD494BD5BC315 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A50000000000000000000002 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A50000000000000000000001;
+			remoteInfo = Shiguang;
+		};
+		8C912305F1F90EE93AE1EAD7 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A50000000000000000000002 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 377F05EC7C6C1D0B5C77CDF2;
+			remoteInfo = ShiguangWidget;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		8E1A239A048E755961507299 /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				DDC40CCEFADE627F11D7B5CF /* ShiguangWidget.appex in Embed App Extensions */,
+			);
+			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		9F20D2CA67ADAA4F2F884A32 /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				911012A7AC45D04102FB1A82 /* ShiguangWidget.appex in Embed App Extensions */,
+			);
+			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXFileReference section */
-    A20000000000000000000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShiguangApp.swift; sourceTree = "<group>"; };
-    A20000000000000000000002 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Library.swift; sourceTree = "<group>"; };
-    A20000000000000000000003 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapPane.swift; sourceTree = "<group>"; };
-    A20000000000000000000004 = {isa = PBXFileReference; lastKnownFileType = folder; path = Resources; sourceTree = "<group>"; };
-    A20000000000000000000005 = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
-    A20000000000000000000006 = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Shiguang.app; sourceTree = BUILT_PRODUCTS_DIR; };
-    A20000000000000000000007 = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		097914F09A912D9B9FD2A4EF /* SharedAlbumUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SharedAlbumUITests.swift; sourceTree = "<group>"; };
+		09C0B8F7E85D8E61375CD0F8 /* ShiguangUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ShiguangUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		188B006F0BA9DC25F56B8E5B /* MobileWeather.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MobileWeather.swift; sourceTree = "<group>"; };
+		1B24B55FB27F6528158A49C1 /* MobileArtwork.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MobileArtwork.swift; sourceTree = "<group>"; };
+		1FAA7AD20FF35944210E7F6D /* MobileWidgetSupport.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MobileWidgetSupport.swift; sourceTree = "<group>"; };
+		35167FF71FF9385216BBF073 /* MobileMapText.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MobileMapText.swift; sourceTree = "<group>"; };
+		3B256F318962EEC4DA486802 /* MobilePlaybackRecorder.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MobilePlaybackRecorder.swift; sourceTree = "<group>"; };
+		3DDEE16B429A1756A434D476 /* ShiguangDeviceUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ShiguangDeviceUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		476C48C27468A717CA59807C /* Pods-Shiguang.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Shiguang.debug.xcconfig"; path = "Target Support Files/Pods-Shiguang/Pods-Shiguang.debug.xcconfig"; sourceTree = "<group>"; };
+		478BA3BA8E3E2FA432C96B8F /* AppGroup.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = AppGroup.entitlements; sourceTree = "<group>"; };
+		5D2B6F26810395702B081F26 /* MobileRouteBackfill.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MobileRouteBackfill.swift; sourceTree = "<group>"; };
+		6C1D88C407A41F703E7D2DD5 /* MobilePhotoContext.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MobilePhotoContext.swift; sourceTree = "<group>"; };
+		9087EB015C113CDC666A4A6A /* widget-world.json */ = {isa = PBXFileReference; includeInIndex = 1; path = "widget-world.json"; sourceTree = "<group>"; };
+		9C2057252AF8D063C96E6CD4 /* MobilePosterMap.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MobilePosterMap.swift; sourceTree = "<group>"; };
+		9D10ADD699BABC20E0BE989E /* libPods-Shiguang.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = "libPods-Shiguang.a"; sourceTree = BUILT_PRODUCTS_DIR; };
+		A20000000000000000000001 /* ShiguangApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShiguangApp.swift; sourceTree = "<group>"; };
+		A20000000000000000000002 /* Library.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Library.swift; sourceTree = "<group>"; };
+		A20000000000000000000003 /* MapPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapPane.swift; sourceTree = "<group>"; };
+		A20000000000000000000004 /* AlbumResources */ = {isa = PBXFileReference; lastKnownFileType = folder; path = AlbumResources; sourceTree = "<group>"; };
+		A20000000000000000000005 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		A20000000000000000000006 /* Shiguang.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Shiguang.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A20000000000000000000007 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		A20000000000000000000008 /* ShiguangOffline.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ShiguangOffline.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A20000000000000000000009 /* PhotoKitCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoKitCatalog.swift; sourceTree = "<group>"; };
+		A2000000000000000000000A /* MobileWebHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileWebHost.swift; sourceTree = "<group>"; };
+		A2000000000000000000000B /* SharedAlbumApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedAlbumApp.swift; sourceTree = "<group>"; };
+		A2000000000000000000000C /* ShiguangShared.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ShiguangShared.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A2000000000000000000000D /* MobileMapSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileMapSurface.swift; sourceTree = "<group>"; };
+		A2000000000000000000000E /* MobileNativeMap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileNativeMap.swift; sourceTree = "<group>"; };
+		A2000000000000000000000F /* MobileExport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileExport.swift; sourceTree = "<group>"; };
+		B19FEF45EACD9102DFED8377 /* Pods-Shiguang.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Shiguang.release.xcconfig"; path = "Target Support Files/Pods-Shiguang/Pods-Shiguang.release.xcconfig"; sourceTree = "<group>"; };
+		BCFA82E41198003018AE10E5 /* ShiguangWidget.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ShiguangWidget.swift; sourceTree = "<group>"; };
+		BFEE5A97EB34F0F2D7F7F6DC /* DeviceMapUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DeviceMapUITests.swift; sourceTree = "<group>"; };
+		CF89DB3E8C5AA3A9B2A24690 /* MobileOfflineRoads.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MobileOfflineRoads.swift; sourceTree = "<group>"; };
+		D02A47574FFAAEDA51E117A3 /* ShiguangWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ShiguangWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		E2E730CE28C3E32CCF92FF43 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		F8409A844A6E5D57D69431D8 /* widget-cities.json */ = {isa = PBXFileReference; includeInIndex = 1; path = "widget-cities.json"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
-    A30000000000000000000001 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		0D8E0B34766B94924F7E0A03 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		3C195F68D4114E80A3BA6E27 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A30000000000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				6C9F0DF424B791F08852DD5F /* libPods-Shiguang.a in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A30000000000000000000002 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A30000000000000000000003 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F7817B91A994A5918ED7448E /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
-    A40000000000000000000001 = {isa = PBXGroup; children = (A40000000000000000000002, A40000000000000000000003, ); sourceTree = "<group>"; };
-    A40000000000000000000002 = {isa = PBXGroup; children = (
-      A20000000000000000000001, A20000000000000000000002, A20000000000000000000003,
-      A20000000000000000000004, A20000000000000000000005, A20000000000000000000007,
-    ); path = Shiguang; sourceTree = "<group>"; };
-    A40000000000000000000003 = {isa = PBXGroup; children = (A20000000000000000000006, ); name = Products; sourceTree = "<group>"; };
+		17765F59A48234EF53975C9E /* ShiguangWidget */ = {
+			isa = PBXGroup;
+			children = (
+				BCFA82E41198003018AE10E5 /* ShiguangWidget.swift */,
+				9087EB015C113CDC666A4A6A /* widget-world.json */,
+				F8409A844A6E5D57D69431D8 /* widget-cities.json */,
+				E2E730CE28C3E32CCF92FF43 /* Info.plist */,
+				478BA3BA8E3E2FA432C96B8F /* AppGroup.entitlements */,
+			);
+			name = ShiguangWidget;
+			path = ShiguangWidget;
+			sourceTree = "<group>";
+		};
+		58E6A21EA3F50E034A4FA7DA /* ShiguangDeviceUITests */ = {
+			isa = PBXGroup;
+			children = (
+				BFEE5A97EB34F0F2D7F7F6DC /* DeviceMapUITests.swift */,
+			);
+			name = ShiguangDeviceUITests;
+			path = ShiguangDeviceUITests;
+			sourceTree = "<group>";
+		};
+		6C53A1BAE12D4E4941898B13 /* Pods */ = {
+			isa = PBXGroup;
+			children = (
+				476C48C27468A717CA59807C /* Pods-Shiguang.debug.xcconfig */,
+				B19FEF45EACD9102DFED8377 /* Pods-Shiguang.release.xcconfig */,
+			);
+			name = Pods;
+			path = Pods;
+			sourceTree = "<group>";
+		};
+		A40000000000000000000001 = {
+			isa = PBXGroup;
+			children = (
+				A40000000000000000000002 /* Shiguang */,
+				A40000000000000000000004 /* ShiguangShared */,
+				A40000000000000000000003 /* Products */,
+				6C53A1BAE12D4E4941898B13 /* Pods */,
+				F3A2874A643DAF16F409E7D8 /* Frameworks */,
+				D501DDD9BF710B263ABAA72D /* ShiguangUITests */,
+				17765F59A48234EF53975C9E /* ShiguangWidget */,
+				58E6A21EA3F50E034A4FA7DA /* ShiguangDeviceUITests */,
+			);
+			sourceTree = "<group>";
+		};
+		A40000000000000000000002 /* Shiguang */ = {
+			isa = PBXGroup;
+			children = (
+				A20000000000000000000001 /* ShiguangApp.swift */,
+				A20000000000000000000002 /* Library.swift */,
+				A20000000000000000000003 /* MapPane.swift */,
+				A20000000000000000000004 /* AlbumResources */,
+				A20000000000000000000005 /* Info.plist */,
+				A20000000000000000000007 /* Assets.xcassets */,
+			);
+			path = Shiguang;
+			sourceTree = "<group>";
+		};
+		A40000000000000000000003 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				A20000000000000000000006 /* Shiguang.app */,
+				A20000000000000000000008 /* ShiguangOffline.app */,
+				A2000000000000000000000C /* ShiguangShared.app */,
+				09C0B8F7E85D8E61375CD0F8 /* ShiguangUITests.xctest */,
+				D02A47574FFAAEDA51E117A3 /* ShiguangWidget.appex */,
+				3DDEE16B429A1756A434D476 /* ShiguangDeviceUITests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		A40000000000000000000004 /* ShiguangShared */ = {
+			isa = PBXGroup;
+			children = (
+				A20000000000000000000009 /* PhotoKitCatalog.swift */,
+				A2000000000000000000000A /* MobileWebHost.swift */,
+				A2000000000000000000000B /* SharedAlbumApp.swift */,
+				A2000000000000000000000D /* MobileMapSurface.swift */,
+				A2000000000000000000000E /* MobileNativeMap.swift */,
+				A2000000000000000000000F /* MobileExport.swift */,
+				1B24B55FB27F6528158A49C1 /* MobileArtwork.swift */,
+				188B006F0BA9DC25F56B8E5B /* MobileWeather.swift */,
+				6C1D88C407A41F703E7D2DD5 /* MobilePhotoContext.swift */,
+				35167FF71FF9385216BBF073 /* MobileMapText.swift */,
+				9C2057252AF8D063C96E6CD4 /* MobilePosterMap.swift */,
+				3B256F318962EEC4DA486802 /* MobilePlaybackRecorder.swift */,
+				CF89DB3E8C5AA3A9B2A24690 /* MobileOfflineRoads.swift */,
+				5D2B6F26810395702B081F26 /* MobileRouteBackfill.swift */,
+				1FAA7AD20FF35944210E7F6D /* MobileWidgetSupport.swift */,
+			);
+			path = ShiguangShared;
+			sourceTree = "<group>";
+		};
+		C1BFC733D34ADC9057A276A4 /* iOS */ = {
+			isa = PBXGroup;
+			children = (
+			);
+			name = iOS;
+			sourceTree = "<group>";
+		};
+		D501DDD9BF710B263ABAA72D /* ShiguangUITests */ = {
+			isa = PBXGroup;
+			children = (
+				097914F09A912D9B9FD2A4EF /* SharedAlbumUITests.swift */,
+			);
+			name = ShiguangUITests;
+			path = ShiguangUITests;
+			sourceTree = "<group>";
+		};
+		F3A2874A643DAF16F409E7D8 /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				9D10ADD699BABC20E0BE989E /* libPods-Shiguang.a */,
+				C1BFC733D34ADC9057A276A4 /* iOS */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-    A50000000000000000000001 = {
-      isa = PBXNativeTarget;
-      buildConfigurationList = A80000000000000000000002;
-      buildPhases = (A60000000000000000000001, A30000000000000000000001, A60000000000000000000002, );
-      buildRules = ();
-      dependencies = ();
-      name = Shiguang;
-      productName = Shiguang;
-      productReference = A20000000000000000000006;
-      productType = "com.apple.product-type.application";
-    };
+		377F05EC7C6C1D0B5C77CDF2 /* ShiguangWidget */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D71CBBF1C371F16A5B9700E9 /* Build configuration list for PBXNativeTarget "ShiguangWidget" */;
+			buildPhases = (
+				98EA390254704F165B078571 /* Sources */,
+				F7817B91A994A5918ED7448E /* Frameworks */,
+				A256D3984F4FBE51F79C260E /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = ShiguangWidget;
+			productName = ShiguangWidget;
+			productReference = D02A47574FFAAEDA51E117A3 /* ShiguangWidget.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		A50000000000000000000001 /* Shiguang */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A80000000000000000000002 /* Build configuration list for PBXNativeTarget "Shiguang" */;
+			buildPhases = (
+				B7894074F18578280F9AF7F8 /* Prepare BRouter */,
+				76FCEC5E7A7135DE296662D0 /* [CP] Check Pods Manifest.lock */,
+				A60000000000000000000001 /* Sources */,
+				A30000000000000000000001 /* Frameworks */,
+				A60000000000000000000002 /* Resources */,
+				D282C15EE7DBCAD1EACEAC6F /* [CP] Copy Pods Resources */,
+				A60000000000000000000008 /* Build Shared Mobile UI */,
+				8E1A239A048E755961507299 /* Embed App Extensions */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				1EDA3A7E045233614FA550CC /* PBXTargetDependency */,
+			);
+			name = Shiguang;
+			productName = Shiguang;
+			productReference = A20000000000000000000006 /* Shiguang.app */;
+			productType = "com.apple.product-type.application";
+		};
+		A50000000000000000000003 /* ShiguangOffline */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A80000000000000000000003 /* Build configuration list for PBXNativeTarget "ShiguangOffline" */;
+			buildPhases = (
+				A60000000000000000000003 /* Sources */,
+				A30000000000000000000002 /* Frameworks */,
+				A60000000000000000000004 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = ShiguangOffline;
+			productName = ShiguangOffline;
+			productReference = A20000000000000000000008 /* ShiguangOffline.app */;
+			productType = "com.apple.product-type.application";
+		};
+		A50000000000000000000004 /* ShiguangShared */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A80000000000000000000004 /* Build configuration list for PBXNativeTarget "ShiguangShared" */;
+			buildPhases = (
+				409A741D5E4220D089B3A903 /* Prepare BRouter */,
+				A60000000000000000000005 /* Sources */,
+				A30000000000000000000003 /* Frameworks */,
+				A60000000000000000000006 /* Resources */,
+				A60000000000000000000007 /* Build Shared Mobile UI */,
+				9F20D2CA67ADAA4F2F884A32 /* Embed App Extensions */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				A813450BA42CD706A632DB0E /* PBXTargetDependency */,
+			);
+			name = ShiguangShared;
+			productName = ShiguangShared;
+			productReference = A2000000000000000000000C /* ShiguangShared.app */;
+			productType = "com.apple.product-type.application";
+		};
+		C1A8BCB54A9AF9C097C287B2 /* ShiguangUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = CE4FE05169D88CE0FD4B6849 /* Build configuration list for PBXNativeTarget "ShiguangUITests" */;
+			buildPhases = (
+				972FB2536CD9FCC40796F0D1 /* Sources */,
+				0D8E0B34766B94924F7E0A03 /* Frameworks */,
+				7C9CF3B364FC50A36F6BA18E /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				61A0D071B2D2B6646E5DEE98 /* PBXTargetDependency */,
+			);
+			name = ShiguangUITests;
+			productName = ShiguangUITests;
+			productReference = 09C0B8F7E85D8E61375CD0F8 /* ShiguangUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		FE687C19C8E117B8566EFDAE /* ShiguangDeviceUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 0BC0660926347920ED9DF44E /* Build configuration list for PBXNativeTarget "ShiguangDeviceUITests" */;
+			buildPhases = (
+				BAAC42A1C67E724C2D5C44E3 /* Sources */,
+				3C195F68D4114E80A3BA6E27 /* Frameworks */,
+				DCE8B5178616E71FD6322A72 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				E71ECE7D02E2ECB53410E97A /* PBXTargetDependency */,
+			);
+			name = ShiguangDeviceUITests;
+			productName = ShiguangDeviceUITests;
+			productReference = 3DDEE16B429A1756A434D476 /* ShiguangDeviceUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
-    A50000000000000000000002 = {
-      isa = PBXProject;
-      attributes = { BuildIndependentTargetsInParallel = 1; LastUpgradeCheck = 1600; };
-      buildConfigurationList = A80000000000000000000001;
-      compatibilityVersion = "Xcode 14.0";
-      developmentRegion = zh_CN;
-      hasScannedForEncodings = 0;
-      knownRegions = (zh_CN, en, Base, );
-      mainGroup = A40000000000000000000001;
-      productRefGroup = A40000000000000000000003;
-      projectDirPath = "";
-      projectRoot = "";
-      targets = (A50000000000000000000001, );
-    };
+		A50000000000000000000002 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastUpgradeCheck = 1600;
+			};
+			buildConfigurationList = A80000000000000000000001 /* Build configuration list for PBXProject "Shiguang" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = zh_CN;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				zh_CN,
+				en,
+				Base,
+			);
+			mainGroup = A40000000000000000000001;
+			productRefGroup = A40000000000000000000003 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				A50000000000000000000001 /* Shiguang */,
+				A50000000000000000000003 /* ShiguangOffline */,
+				A50000000000000000000004 /* ShiguangShared */,
+				C1A8BCB54A9AF9C097C287B2 /* ShiguangUITests */,
+				377F05EC7C6C1D0B5C77CDF2 /* ShiguangWidget */,
+				FE687C19C8E117B8566EFDAE /* ShiguangDeviceUITests */,
+			);
+		};
 /* End PBXProject section */
 
-/* Begin PBXSourcesBuildPhase section */
-    A60000000000000000000001 = {
-      isa = PBXSourcesBuildPhase;
-      buildActionMask = 2147483647;
-      files = (A10000000000000000000001, A10000000000000000000002, A10000000000000000000003, );
-      runOnlyForDeploymentPostprocessing = 0;
-    };
-/* End PBXSourcesBuildPhase section */
-
 /* Begin PBXResourcesBuildPhase section */
-    A60000000000000000000002 = {
-      isa = PBXResourcesBuildPhase;
-      buildActionMask = 2147483647;
-      files = (A10000000000000000000004, A10000000000000000000005, );
-      runOnlyForDeploymentPostprocessing = 0;
-    };
+		7C9CF3B364FC50A36F6BA18E /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A256D3984F4FBE51F79C260E /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				58837A7692DC38686E5101A6 /* widget-world.json in Resources */,
+				6C77EA361A8ABD134729C189 /* widget-cities.json in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A60000000000000000000002 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A10000000000000000000004 /* AlbumResources in Resources */,
+				A10000000000000000000005 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A60000000000000000000004 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A10000000000000000000009 /* AlbumResources in Resources */,
+				A1000000000000000000000A /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A60000000000000000000006 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A1000000000000000000000E /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		DCE8B5178616E71FD6322A72 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXResourcesBuildPhase section */
 
+/* Begin PBXShellScriptBuildPhase section */
+		409A741D5E4220D089B3A903 /* Prepare BRouter */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Prepare BRouter";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/bash;
+			shellScript = "/bin/bash \"$SRCROOT/BRouter/build.sh\"";
+		};
+		76FCEC5E7A7135DE296662D0 /* [CP] Check Pods Manifest.lock */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"${PODS_PODFILE_DIR_PATH}/Podfile.lock",
+				"${PODS_ROOT}/Manifest.lock",
+			);
+			name = "[CP] Check Pods Manifest.lock";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(DERIVED_FILE_DIR)/Pods-Shiguang-checkManifestLockResult.txt",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "diff \"${PODS_PODFILE_DIR_PATH}/Podfile.lock\" \"${PODS_ROOT}/Manifest.lock\" > /dev/null\nif [ $? != 0 ] ; then\n    # print error to STDERR\n    echo \"error: The sandbox is not in sync with the Podfile.lock. Run 'pod install' or update your CocoaPods installation.\" >&2\n    exit 1\nfi\n# This output is used by Xcode 'outputs' to avoid re-running this script phase.\necho \"SUCCESS\" > \"${SCRIPT_OUTPUT_FILE_0}\"\n";
+			showEnvVarsInLog = 0;
+		};
+		A60000000000000000000007 /* Build Shared Mobile UI */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/build-shared-web.sh",
+				"$(SRCROOT)/build-web.mjs",
+			);
+			name = "Build Shared Mobile UI";
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/MobileWeb/index.html",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "/bin/sh \"$SRCROOT/build-shared-web.sh\"\n";
+		};
+		A60000000000000000000008 /* Build Shared Mobile UI */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/build-shared-web.sh",
+				"$(SRCROOT)/build-web.mjs",
+			);
+			name = "Build Shared Mobile UI";
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/MobileWeb/index.html",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "/bin/sh \"$SRCROOT/build-shared-web.sh\"\n";
+		};
+		B7894074F18578280F9AF7F8 /* Prepare BRouter */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Prepare BRouter";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/bash;
+			shellScript = "/bin/bash \"$SRCROOT/BRouter/build.sh\"";
+		};
+		D282C15EE7DBCAD1EACEAC6F /* [CP] Copy Pods Resources */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+				"${PODS_ROOT}/Target Support Files/Pods-Shiguang/Pods-Shiguang-resources-${CONFIGURATION}-input-files.xcfilelist",
+			);
+			name = "[CP] Copy Pods Resources";
+			outputFileListPaths = (
+				"${PODS_ROOT}/Target Support Files/Pods-Shiguang/Pods-Shiguang-resources-${CONFIGURATION}-output-files.xcfilelist",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"${PODS_ROOT}/Target Support Files/Pods-Shiguang/Pods-Shiguang-resources.sh\"\n";
+			showEnvVarsInLog = 0;
+		};
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		972FB2536CD9FCC40796F0D1 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				368B62E46A3EFE1693C26071 /* SharedAlbumUITests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		98EA390254704F165B078571 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B48E3C7B7429CF507E4E9373 /* ShiguangWidget.swift in Sources */,
+				AAC6ABB49CFAA6B09F263203 /* MobileWidgetSupport.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A60000000000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A10000000000000000000011 /* PhotoKitCatalog.swift in Sources */,
+				A10000000000000000000012 /* MobileWebHost.swift in Sources */,
+				A10000000000000000000013 /* SharedAlbumApp.swift in Sources */,
+				A10000000000000000000014 /* MobileMapSurface.swift in Sources */,
+				A10000000000000000000015 /* MobileNativeMap.swift in Sources */,
+				A10000000000000000000016 /* MobileExport.swift in Sources */,
+				299A76C87E81A6560BCA32DC /* MobileArtwork.swift in Sources */,
+				990A114956D5F684AC90BBE4 /* MobileWeather.swift in Sources */,
+				56B5F2C076CE8BE55EA5A4C7 /* MobilePhotoContext.swift in Sources */,
+				8D77D662179B3FD9FBED1BC2 /* MobileMapText.swift in Sources */,
+				5387B893BF623069B6C839A2 /* MobilePosterMap.swift in Sources */,
+				08A12C2EC7727DB4072FC001 /* MobilePlaybackRecorder.swift in Sources */,
+				8E75707FDB9F842B3A0E0647 /* MobileOfflineRoads.swift in Sources */,
+				91FDD229D9D4BB5C21FA5ACB /* MobileRouteBackfill.swift in Sources */,
+				62AE646F794C355FB620F29D /* MobileWidgetSupport.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A60000000000000000000003 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A10000000000000000000006 /* ShiguangApp.swift in Sources */,
+				A10000000000000000000007 /* Library.swift in Sources */,
+				A10000000000000000000008 /* MapPane.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A60000000000000000000005 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A1000000000000000000000B /* PhotoKitCatalog.swift in Sources */,
+				A1000000000000000000000C /* MobileWebHost.swift in Sources */,
+				A1000000000000000000000D /* SharedAlbumApp.swift in Sources */,
+				A1000000000000000000000F /* MobileMapSurface.swift in Sources */,
+				A10000000000000000000010 /* MobileNativeMap.swift in Sources */,
+				A10000000000000000000017 /* MobileExport.swift in Sources */,
+				A1289E4F5CCFC18D3C8518EE /* MobileArtwork.swift in Sources */,
+				6FB3F4D2D9C512D2431102F5 /* MobileWeather.swift in Sources */,
+				949FFA96CC1E629AD20C3AB9 /* MobilePhotoContext.swift in Sources */,
+				52B08E48A202E1EC3AF1B5A5 /* MobileMapText.swift in Sources */,
+				9E0D4D00DB44C6824DFE52F7 /* MobilePosterMap.swift in Sources */,
+				CF71E9E6B11EEFDF31493FB7 /* MobilePlaybackRecorder.swift in Sources */,
+				38F6D6A52A2E535A8D0E88D9 /* MobileOfflineRoads.swift in Sources */,
+				6695AF01773BAEDFD240797F /* MobileRouteBackfill.swift in Sources */,
+				00039008C0FCC3773F42E420 /* MobileWidgetSupport.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		BAAC42A1C67E724C2D5C44E3 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5204B0A2BC487F3988261D4E /* DeviceMapUITests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		1EDA3A7E045233614FA550CC /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = ShiguangWidget;
+			target = 377F05EC7C6C1D0B5C77CDF2 /* ShiguangWidget */;
+			targetProxy = 8C912305F1F90EE93AE1EAD7 /* PBXContainerItemProxy */;
+		};
+		61A0D071B2D2B6646E5DEE98 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = ShiguangShared;
+			target = A50000000000000000000004 /* ShiguangShared */;
+			targetProxy = 097E55B5A4E109275799FBAE /* PBXContainerItemProxy */;
+		};
+		A813450BA42CD706A632DB0E /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = ShiguangWidget;
+			target = 377F05EC7C6C1D0B5C77CDF2 /* ShiguangWidget */;
+			targetProxy = 27883C88D358DA3BC1BDA3DC /* PBXContainerItemProxy */;
+		};
+		E71ECE7D02E2ECB53410E97A /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = Shiguang;
+			target = A50000000000000000000001 /* Shiguang */;
+			targetProxy = 5FA53AD1897AD494BD5BC315 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
 /* Begin XCBuildConfiguration section */
-    A70000000000000000000001 = {isa = XCBuildConfiguration; buildSettings = {
-      CLANG_ENABLE_MODULES = YES; IPHONEOS_DEPLOYMENT_TARGET = 16.0; SDKROOT = iphoneos; SWIFT_VERSION = 5.0;
-    }; name = Debug; };
-    A70000000000000000000002 = {isa = XCBuildConfiguration; buildSettings = {
-      CLANG_ENABLE_MODULES = YES; IPHONEOS_DEPLOYMENT_TARGET = 16.0; SDKROOT = iphoneos; SWIFT_VERSION = 5.0;
-      SWIFT_COMPILATION_MODE = wholemodule; VALIDATE_PRODUCT = YES;
-    }; name = Release; };
-    A70000000000000000000003 = {isa = XCBuildConfiguration; buildSettings = {
-      ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-      CODE_SIGN_STYLE = Automatic;
-      INFOPLIST_FILE = Shiguang/Info.plist;
-      LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", );
-      PRODUCT_BUNDLE_IDENTIFIER = cn.shiguang.album;
-      PRODUCT_NAME = "$(TARGET_NAME)";
-      TARGETED_DEVICE_FAMILY = "1,2";
-    }; name = Debug; };
-    A70000000000000000000004 = {isa = XCBuildConfiguration; buildSettings = {
-      ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-      CODE_SIGN_STYLE = Automatic;
-      INFOPLIST_FILE = Shiguang/Info.plist;
-      LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", );
-      PRODUCT_BUNDLE_IDENTIFIER = cn.shiguang.album;
-      PRODUCT_NAME = "$(TARGET_NAME)";
-      TARGETED_DEVICE_FAMILY = "1,2";
-    }; name = Release; };
+		3E6E60FDD4A765BFE71F02FD /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				"CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]" = ShiguangWidget/AppGroup.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = ShiguangWidget/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = cn.shiguang.album.widget;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) SHIGUANG_WIDGET";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		4F49CBECBD1756648821CB22 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = cn.shiguang.album.deviceuitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = Shiguang;
+			};
+			name = Debug;
+		};
+		54E59CFBDF506F1277DFF435 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = cn.shiguang.album.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = ShiguangShared;
+			};
+			name = Debug;
+		};
+		6194C713387BF449111B5DFE /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = cn.shiguang.album.deviceuitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = Shiguang;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		A70000000000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				DEVELOPMENT_TEAM = 2XHV6C32T5;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		A70000000000000000000002 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				DEVELOPMENT_TEAM = 2XHV6C32T5;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_VERSION = 5.0;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		A70000000000000000000003 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 476C48C27468A717CA59807C /* Pods-Shiguang.debug.xcconfig */;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				"CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]" = ShiguangWidget/AppGroup.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				INFOPLIST_FILE = Shiguang/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				LIBRARY_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/build/brouter-native/$(PLATFORM_NAME)",
+				);
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-ObjC",
+					"-lShiguangBRouter",
+					"-ljre_emul",
+					"-lc++",
+					"-lz",
+					"-liconv",
+					"-licucore",
+					"-lsqlite3",
+					"-framework",
+					Security,
+					"-framework",
+					UIKit,
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = cn.shiguang.album;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) SHIGUANG_AMAP";
+				SWIFT_INCLUDE_PATHS = "$(inherited) $(SRCROOT)/BRouter";
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		A70000000000000000000004 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = B19FEF45EACD9102DFED8377 /* Pods-Shiguang.release.xcconfig */;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				"CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]" = ShiguangWidget/AppGroup.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				INFOPLIST_FILE = Shiguang/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				LIBRARY_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/build/brouter-native/$(PLATFORM_NAME)",
+				);
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-ObjC",
+					"-lShiguangBRouter",
+					"-ljre_emul",
+					"-lc++",
+					"-lz",
+					"-liconv",
+					"-licucore",
+					"-lsqlite3",
+					"-framework",
+					Security,
+					"-framework",
+					UIKit,
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = cn.shiguang.album;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) SHIGUANG_AMAP";
+				SWIFT_INCLUDE_PATHS = "$(inherited) $(SRCROOT)/BRouter";
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		A70000000000000000000005 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				INFOPLIST_FILE = Shiguang/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = cn.shiguang.album;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) SHIGUANG_OFFLINE";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		A70000000000000000000006 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				INFOPLIST_FILE = Shiguang/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = cn.shiguang.album;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) SHIGUANG_OFFLINE";
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		A70000000000000000000007 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				"CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]" = ShiguangWidget/AppGroup.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				INFOPLIST_FILE = Shiguang/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				LIBRARY_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/build/brouter-native/$(PLATFORM_NAME)",
+				);
+				ONLY_ACTIVE_ARCH = YES;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-ObjC",
+					"-lShiguangBRouter",
+					"-ljre_emul",
+					"-lc++",
+					"-lz",
+					"-liconv",
+					"-licucore",
+					"-lsqlite3",
+					"-framework",
+					Security,
+					"-framework",
+					UIKit,
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = cn.shiguang.album;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_INCLUDE_PATHS = "$(inherited) $(SRCROOT)/BRouter";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		A70000000000000000000008 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				"CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]" = ShiguangWidget/AppGroup.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				INFOPLIST_FILE = Shiguang/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				LIBRARY_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/build/brouter-native/$(PLATFORM_NAME)",
+				);
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-ObjC",
+					"-lShiguangBRouter",
+					"-ljre_emul",
+					"-lc++",
+					"-lz",
+					"-liconv",
+					"-licucore",
+					"-lsqlite3",
+					"-framework",
+					Security,
+					"-framework",
+					UIKit,
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = cn.shiguang.album;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_INCLUDE_PATHS = "$(inherited) $(SRCROOT)/BRouter";
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		A8BFC0EE21D73EFD3875EECA /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = cn.shiguang.album.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = ShiguangShared;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		D605B0FB0D5F11B0D9829D4E /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				"CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]" = ShiguangWidget/AppGroup.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = ShiguangWidget/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = cn.shiguang.album.widget;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) SHIGUANG_WIDGET";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
-    A80000000000000000000001 = {isa = XCConfigurationList; buildConfigurations = (A70000000000000000000001, A70000000000000000000002, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
-    A80000000000000000000002 = {isa = XCConfigurationList; buildConfigurations = (A70000000000000000000003, A70000000000000000000004, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		0BC0660926347920ED9DF44E /* Build configuration list for PBXNativeTarget "ShiguangDeviceUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				6194C713387BF449111B5DFE /* Release */,
+				4F49CBECBD1756648821CB22 /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A80000000000000000000001 /* Build configuration list for PBXProject "Shiguang" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A70000000000000000000001 /* Debug */,
+				A70000000000000000000002 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A80000000000000000000002 /* Build configuration list for PBXNativeTarget "Shiguang" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A70000000000000000000003 /* Debug */,
+				A70000000000000000000004 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A80000000000000000000003 /* Build configuration list for PBXNativeTarget "ShiguangOffline" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A70000000000000000000005 /* Debug */,
+				A70000000000000000000006 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A80000000000000000000004 /* Build configuration list for PBXNativeTarget "ShiguangShared" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A70000000000000000000007 /* Debug */,
+				A70000000000000000000008 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		CE4FE05169D88CE0FD4B6849 /* Build configuration list for PBXNativeTarget "ShiguangUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A8BFC0EE21D73EFD3875EECA /* Release */,
+				54E59CFBDF506F1277DFF435 /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		D71CBBF1C371F16A5B9700E9 /* Build configuration list for PBXNativeTarget "ShiguangWidget" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				3E6E60FDD4A765BFE71F02FD /* Release */,
+				D605B0FB0D5F11B0D9829D4E /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 /* End XCConfigurationList section */
-
-  };
-  rootObject = A50000000000000000000002;
+	};
+	rootObject = A50000000000000000000002 /* Project object */;
 }

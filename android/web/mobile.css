@@ -241,6 +241,9 @@ body { background:#f5f6f1 }
   border-radius:9px; color:var(--app-accent); background:var(--app-control-fill); font-size:12px; }
 .replay-video-actions button:disabled { opacity:.55; }
 .replay-video-notice { padding-inline:2px; color:var(--app-muted); font-size:11px; }
+.trail-road-notice { display:flex; align-items:center; gap:8px; color:var(--app-warning-text); font-size:12px; padding:4px 2px; }
+.trail-road-notice span { flex:1; min-width:0; }
+.trail-road-notice button { flex:none; min-height:30px; padding:4px 9px; border-radius:8px; background:var(--app-control-fill); color:var(--app-accent); font-weight:650; }
 .trail-speed-dialog { width:min(340px,calc(100% - 28px)); padding:16px; border:0; border-radius:24px;
   background:var(--app-surface); color:var(--app-text); box-shadow:0 16px 48px #13231b44; }
 .trail-speed-dialog::backdrop { background:#101b1666; }
@@ -326,6 +329,8 @@ body { background:#f5f6f1 }
 .map-option p a,.native-setting-row { color:var(--app-text); text-decoration:none; }
 .map-option p a { display:block; min-height:42px; padding:10px 0; color:var(--app-accent); }
 .map-option label { min-height:52px; font-size:16px; font-weight:500; }
+.map-style-setting { display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:52px; font-size:15px; }
+.map-style-setting > .choice-select { max-width:54%; }
 .settings-options .native-setting-row {
   display:flex; align-items:center; justify-content:space-between; gap:12px;
   min-height:58px; font-size:15px; color:var(--app-text); text-decoration:none;

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Photo } from '../data.ts';
-import { MAX_POSTER_ROUTE_POINTS, activePosterPhotoIndex, buildSharePosterModel, encodeAnimatedGif, nativePosterTransition, normalizeCitySummary, normalizeLongitude, planPosterMapKeyframes, posterFramePhoto, posterMapLayout, posterPlaybackPhotos, projectNativePosterPoints, projectPosterRoute, recommendedPosterDuration, sharePosterCamera } from '../../android/web/sharePoster.ts';
+import { MAX_POSTER_ROUTE_POINTS, activePosterPhotoIndex, buildSharePosterModel, encodeAnimatedGif, nativePosterFrameCovers, nativePosterTransition, normalizeCitySummary, normalizeLongitude, planPosterMapKeyframes, posterFramePhoto, posterMapLayout, posterPlaybackPhotos, prepareAnimationMap, projectNativePosterPoints, projectPosterRoute, recommendedPosterDuration, sharePosterCamera } from '../../android/web/sharePoster.ts';
 import type { PosterMapFrame } from '../../android/web/posterMapCapture.ts';
 import { readMapTextPreferences } from '../../android/web/mapText.ts';
 import { createCityIndex } from '../../android/web/geoAlbums.ts';
@@ -331,6 +331,48 @@ test('底图留边支持等倍率平移，非重叠视野无法共用投影', ()
     assert.ok(Math.abs(point.x - 210) < .001 && Math.abs(point.y - 180) < .001);
   }
   assert.equal(nativePosterTransition(frame(121), frame(122.5), rect, 0.5), undefined);
+});
+
+test('苹果地图复用留边截图时保持当前镜头，拒绝未覆盖的视角', () => {
+  const rect = { x: 10, y: 20, width: 400, height: 320 };
+  const frame: PosterMapFrame = {
+    image: {} as ImageBitmap, width: 800, height: 640, points: [], center: { lat: 31, lng: 121 }, scale: 500,
+    approval: 'Apple 地图', logo: { width: 800, height: 30 }, close() {},
+  };
+  const camera = { lat: 31, lng: 121.1, scale: 500, longitudeScale: 1 };
+  assert.equal(nativePosterFrameCovers(frame, rect, camera), true);
+  assert.equal(nativePosterFrameCovers(frame, rect, { ...camera, lng: 122 }), false);
+});
+
+test('苹果地图长路线截图连续失败仍使用已加载苹果地图生成并完成进度', async () => {
+  const model = buildSharePosterModel([
+    photo('start', '2026-01-01T08:00:00Z', 31.23, 121.47),
+    photo('end', '2026-01-02T08:00:00Z', 31.1, 121.8),
+  ], { type: 'route', template: 'atlas', title: '同城', cameraMode: 'follow', initialView: 'start' });
+  const rect = posterMapLayout(model)!;
+  const center = sharePosterCamera(model, rect, 0);
+  let closed = 0;
+  const preview: PosterMapFrame = {
+    image: {} as ImageBitmap, width: rect.width, height: rect.height, center,
+    scale: center.scale * center.longitudeScale, approval: 'Apple 地图', logo: { width: rect.width, height: 44 },
+    points: [{ x: rect.width / 2, y: rect.height / 2 }, { x: 100_000, y: 100_000 }], close() { closed++; },
+  };
+  let attempts = 0, fallback = 0;
+  const progress: [number, number][] = [];
+  const map = prepareAnimationMap(model, {
+    captureMap: { capture: async () => { attempts++; throw new Error('Apple snapshot unavailable'); } },
+    nativeMapRecovery: { preview, onFallback: () => { fallback++; } },
+    onMapProgress: (done, total) => progress.push([done, total]),
+  }, 14);
+  assert.equal((await map.frameAt(0)).frame, preview);
+  assert.equal((await map.frameAt(.5)).frame, preview);
+  assert.equal((await map.frameAt(1)).frame, preview);
+  assert.equal(attempts, 2, '连续失败后停止附加抓图');
+  assert.equal(fallback, 1, '主动提示一次使用已加载底图');
+  assert.equal(progress[0][0], 0);
+  assert.deepEqual(progress.at(-1), [progress[0][1], progress[0][1]]);
+  map.close();
+  assert.equal(closed, 0, '编辑器拥有借用的预览截图');
 });
 
 test('大量跨城路段仍保留真实最后一张照片，匹配道路保留中间几何', () => {

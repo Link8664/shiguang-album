@@ -1,5 +1,6 @@
 import { nativeTrailExtent } from './trail.ts';
 import type { TripEdge } from './roadRoutes.ts';
+import type { PlaybackCameraFrame } from './playbackCamera.ts';
 
 type Route = {
   id: number;
@@ -7,7 +8,7 @@ type Route = {
   points: [number, number][];
   breaks: number[];
   edges?: readonly TripEdge[];
-};
+} & Partial<PlaybackCameraFrame>;
 
 const CHUNK_SIZE = 128;
 export const MAX_TRAIL_CHUNK_SIZE = 512;
@@ -37,7 +38,7 @@ function chunkEdges(route: Route, start: number, end: number) {
         [Math.round(lat * 1e5) / 1e5, Math.round(wrap(lng) * 1e5) / 1e5]),
       ...(Number.isFinite(edge.distanceMeters) && edge.distanceMeters! > 0
         ? { distanceMeters: Math.round(edge.distanceMeters!) } : {}),
-      ...(edge.emoji ? { emoji: edge.emoji.slice(0, 24) } : {}),
+      ...(edge.kind === 'transfer' && edge.emoji ? { emoji: edge.emoji.slice(0, 24) } : {}),
     }));
   return edges;
 }
@@ -66,7 +67,9 @@ export function trailChunk(route: Route, start: number, size = CHUNK_SIZE) {
     const edges = chunkEdges(route, start, end);
     return { type: 'trail', route: route.id, ...(route.tripId !== undefined ? { tripId: route.tripId } : {}), prepare: true, start, points, breaks,
       ...(edges ? { edges } : {}), total: route.points.length,
-      ...(start === 0 ? { reset: true, extent: nativeTrailExtent(route.points) } : {}) };
+      ...(start === 0 ? { reset: true, extent: nativeTrailExtent(route.points),
+        ...(route.cameraSpanMeters !== undefined && route.cameraScene !== undefined
+          ? { cameraSpanMeters: route.cameraSpanMeters, cameraScene: route.cameraScene } : {}) } : {}) };
   };
   let end = maximumEnd;
   let chunk = build(end);

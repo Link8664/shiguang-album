@@ -1,9 +1,10 @@
 import type { Photo } from '../../src/data';
 import { haversineKm } from '../../src/lib/photos.ts';
 import { wholePhotoDays } from './photoDates.ts';
+import type { PlaybackCameraFrame } from './playbackCamera.ts';
 
 export type TrailStop = { photo: Photo; lat: number; lng: number; time: number; startsSegment: boolean };
-export type TrailFrame = { points: [number, number][]; step: number };
+export type TrailFrame = { points: [number, number][]; step: number } & Partial<PlaybackCameraFrame>;
 
 const LOCAL_LINK_KM = 15;
 const REGIONAL_LINK_KM = 50;

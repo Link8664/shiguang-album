@@ -1,5 +1,5 @@
 import { useContext, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
-import { LoaderCircle, MapPin, MapPinOff, Trash2, X } from 'lucide-react';
+import { CloudSun, LoaderCircle, MapPin, MapPinOff, Trash2, X } from 'lucide-react';
 import type { Photo } from '../../src/data';
 import { formatPhotoDate } from '../../src/lib/photos';
 import type { Celebration } from './photoContext';
@@ -27,6 +27,7 @@ type PhotoViewerProps = {
   celebrations?: readonly Celebration[];
   weather?: WeatherDisplay;
   weatherStatus?: string;
+  weatherActivationUrl?: string;
   contextDate?: string;
   estimateStatus?: string;
 };
@@ -52,6 +53,7 @@ export default function PhotoViewer({
   celebrations = [],
   weather,
   weatherStatus,
+  weatherActivationUrl,
   contextDate,
   estimateStatus,
 }: PhotoViewerProps) {
@@ -224,7 +226,7 @@ export default function PhotoViewer({
         </div>
         {estimateStatus && <small className="photo-viewer__estimate-status" role="status">{estimateStatus}</small>}
         {addressError && <p className="photo-viewer__address-error" role="status">{addressError}</p>}
-        {(celebrations.length > 0 || weather || weatherStatus) && <div className="photo-viewer-context">
+        {(celebrations.length > 0 || weather || weatherStatus || weatherActivationUrl) && <div className="photo-viewer-context">
           {contextDate && contextDate !== photo.takenAt.slice(0, 10) && <small className="photo-context-date">拍摄地日期 {contextDate}</small>}
           {celebrations.length > 0 && <div className="photo-context-celebrations">
             {celebrations.slice(0, 4).map(item => <span className="photo-context-chip" key={item.id}>{item.label}</span>)}
@@ -232,6 +234,7 @@ export default function PhotoViewer({
           </div>}
           {weather && <WeatherReading weather={weather}/>}
           {weatherStatus && <small className="photo-context-date" role="status">{weatherStatus}</small>}
+          {weatherActivationUrl && <a className="photo-weather-activation" href={weatherActivationUrl}><CloudSun size={16} aria-hidden="true"/>开启历史天气</a>}
         </div>}
       </footer>
     </section>

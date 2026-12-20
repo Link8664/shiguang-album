@@ -305,11 +305,11 @@ function followCamera(points: readonly PosterMapPoint[], width: number, height: 
   const endScale = localCamera(to, width, height, minimumSpan, zoom).scale;
   const localScale = mixScale(startScale, endScale, eased);
 
-  // A long inter-city jump briefly widens enough to establish both places,
+  // A long movement briefly widens enough to establish both places,
   // then returns to the destination detail scale. Nearby moves only anticipate
   // a small amount of the next motion and therefore retain local detail.
   const kilometers = distanceKm(from, to);
-  const longJump = kilometers >= 200 || (Boolean(to.startsSegment) && kilometers >= 50);
+  const longJump = kilometers >= 50;
   let scale = localScale;
   if (longJump) {
     // User zoom controls local detail; a travel reveal still has to establish

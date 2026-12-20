@@ -41,3 +41,16 @@ BRouter 计算引擎固定为 [v1.7.10](https://github.com/abrensch/brouter/arch
 设置 `ANDROID_HOME` 后执行 `npm run apk`。
 
 构建时设置 `SHIGUANG_AMAP_ANDROID_KEY` 会生成内置默认 Key 的个人包。APK 中的默认 Key 可以被读取，仅私下分发个人包。默认构建包含 ARM64 与 ARMv7，可通过 `SHIGUANG_ANDROID_ABI=arm64-v8a` 生成较小的 ARM64 版本。签名由 `android/.signing/` 保管。
+
+## 本机调试
+
+在 Android SDK Manager 安装 Android SDK Platform-Tools、Android Emulator 与适合开发机架构的 API 36 系统镜像。在 Apple 芯片 Mac 上可创建 ARM64 模拟器。启动模拟器或连接已开启 USB 调试的真机后，在项目根目录执行：
+
+```sh
+npm run apk:debug
+adb install -r android/build/Shiguang-1.0.35-debug.apk
+adb shell am start -n cn.shiguang.album/.MainActivity
+adb logcat
+```
+
+调试包保留 Java 调试信息和前端源码映射。可以在 Android Studio 中使用 Profile or Debug APK 打开调试包，并将 Java 源码目录指定为 `android/src`。通过 Chrome 的 `chrome://inspect/#devices` 可以检查 WebView。发布包使用 `npm run apk` 构建。需要覆盖安装已有版本时使用相同签名。

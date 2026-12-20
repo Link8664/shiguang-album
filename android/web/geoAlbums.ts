@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Photo } from '../../src/data';
 import { haversineKm } from '../../src/lib/photos.ts';
 import { emptyGeoAlbumSnapshot, readGeoAlbumSnapshot, writeGeoAlbumSnapshot, type GeoAlbumSnapshot, type StoredClassification, type StoredPlace } from './geoAlbumStore.ts';
+import municipalityBoundaries from './municipalityBoundaries.json' with { type: 'json' };
 
 export type GeoAlbum = { id: string; name: string; subtitle?: string; level: 'city' | 'region'; photos: Photo[] };
 export type GeoAlbumsState = {
@@ -59,14 +60,15 @@ export function loadCityIndex(): Promise<CityIndex> {
 function squaredDistance(a: readonly number[], b: readonly number[]) {
   const x = a[0] - b[0]; const y = a[1] - b[1]; const z = a[2] - b[2]; return x * x + y * y + z * z;
 }
-export function nearestCity(index: CityIndex, lat: number, lng: number, maxKm = 75): CityRecord | undefined {
+export function nearestCity(index: CityIndex, lat: number, lng: number, maxKm = 75,
+  accepts?: (city: CityRecord) => boolean): CityRecord | undefined {
   if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) return undefined;
   const target = sphericalPoint(lat, lng); const angle = maxKm / 6371.0088;
   let bestSquared = 4 * Math.sin(angle / 2) ** 2; let best: CityRecord | undefined;
   const visit = (node?: KdNode) => {
     if (!node) return;
     const distance = squaredDistance(target, node.value.point);
-    if (distance <= bestSquared) { bestSquared = distance; best = node.value.city; }
+    if (distance <= bestSquared && (!accepts || accepts(node.value.city))) { bestSquared = distance; best = node.value.city; }
     const difference = target[node.axis] - node.value.point[node.axis];
     visit(difference < 0 ? node.left : node.right);
     if (difference * difference <= bestSquared) visit(difference < 0 ? node.right : node.left);
@@ -94,6 +96,58 @@ export function regionForCity(city: CityRecord): StoredPlace {
   const unresolved = country === '中国' ? '省份待确认' : '地区待确认';
   const name = admin || unresolved; const subtitle = admin ? country || undefined : country || '国家待确认';
   return { id: placeId('region', name, subtitle), name, subtitle };
+}
+
+type RouteCity = { id: string; name: string; nearby: boolean; municipality?: boolean };
+type BoundaryRing = readonly (readonly number[])[];
+
+function insideRing(ring: BoundaryRing, lat: number, lng: number) {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [x1, y1] = ring[i], [x2, y2] = ring[j];
+    if ((y1 > lat) !== (y2 > lat) && lng < (x2 - x1) * (lat - y1) / (y2 - y1) + x1) inside = !inside;
+  }
+  return inside;
+}
+
+const routeMunicipalities = municipalityBoundaries.municipalities.map(city => ({
+  name: city.name,
+  polygons: city.polygons.map(rings => ({ rings,
+    west: Math.min(...rings[0].map(point => point[0])), east: Math.max(...rings[0].map(point => point[0])),
+    south: Math.min(...rings[0].map(point => point[1])), north: Math.max(...rings[0].map(point => point[1])),
+  })),
+}));
+
+function municipalityAt(lat: number, lng: number) {
+  return routeMunicipalities.find(city => city.polygons.some(({ rings, west, east, south, north }) =>
+    lng >= west && lng <= east && lat >= south && lat <= north
+    && insideRing(rings[0], lat, lng) && !rings.slice(1).some(ring => insideRing(ring, lat, lng))));
+}
+
+function municipalityCenter(city: CityRecord) {
+  if (regionForCity(city).subtitle !== '中国') return undefined;
+  const name = MUNICIPALITY[city[0]] ?? city[0];
+  return routeMunicipalities.find(item => item.name === name);
+}
+
+/** Route classification uses administrative municipalities before approximate populated-place centers. */
+export function routeCity(index: CityIndex | undefined, lat: number, lng: number, maxKm = 75): RouteCity | undefined {
+  const municipality = municipalityAt(lat, lng);
+  if (municipality) return { id: `municipality:${municipality.name}`, name: municipality.name, nearby: false, municipality: true };
+  if (!index) return undefined;
+  let city = nearestCity(index, lat, lng, maxKm);
+  if (!city) return undefined;
+  const center = municipalityCenter(city);
+  if (center) {
+    // The coordinate is outside the municipal boundary. Prefer a neighboring
+    // city when a sparse populated-place index would otherwise assign it to the municipality.
+    city = nearestCity(index, lat, lng, maxKm, candidate => !municipalityCenter(candidate)) ?? city;
+  }
+  const region = regionForCity(city);
+  const name = city[0].normalize('NFKC').replace(/市$/, '').trim();
+  const direct = municipalityCenter(city);
+  return { id: direct ? `municipality:${direct.name}` : placeId('city', name, region.id),
+    name: direct?.name ?? city[0], nearby: haversineKm(lat, lng, city[3], city[4]) > 22 };
 }
 
 export function playbackPlace(index: CityIndex, { lat, lng }: Pick<Photo, 'lat' | 'lng'>): string[] | undefined {
