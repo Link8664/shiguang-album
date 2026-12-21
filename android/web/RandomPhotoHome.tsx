@@ -4,7 +4,8 @@ import type { Photo } from '../../src/data';
 import { formatPhotoDate } from '../../src/lib/photos';
 import DayPoetry from './DayPoetry';
 import MemoryCover, { memoryGroupTitle, type MemoryCoverDetails } from './MemoryCover';
-import { MemoryGroupGallery, MemoryWall, memoryWallFilters, type MemoryWallFilter } from './MemoryWall';
+import type { MemoryPoem } from './memoryPoetry';
+import { MemoryGroupGallery, MemoryWall, type MemoryWallFilter } from './MemoryWall';
 import { PrivacyCoverContext } from './PrivacyCoverArtwork';
 import { captureDay } from './photoDay';
 import { memoryPhotoOrder, type MemoryDays, type MemoryGroup } from './randomMemories';
@@ -19,16 +20,18 @@ function photoDateLabel(photo: Photo) {
   return captureDay(photo) ? formatPhotoDate(photo) : '日期待确认';
 }
 
-export default function RandomPhotoHome({ source, catalog, filter, detailsFor, showPlace, emptyLabel, hidden, blocked,
+export default function RandomPhotoHome({ source, catalog, filter, detailsFor, poemFor, showPlace, emptyLabel, hidden, blocked, reducedMotion,
   onPhoto, onMap, onSettings, onWeather }: {
   source: readonly Photo[];
   catalog: MemoryDays & { places: MemoryGroup[] };
   filter: string;
   detailsFor: (photo: Photo) => MemoryCoverDetails;
+  poemFor: (photo: Photo) => MemoryPoem | undefined;
   showPlace: boolean;
   emptyLabel: string;
   hidden: boolean;
   blocked: boolean;
+  reducedMotion: boolean;
   onPhoto: (photo: Photo, scope?: readonly Photo[]) => void;
   onMap: () => void;
   onSettings: () => void;
@@ -43,7 +46,6 @@ export default function RandomPhotoHome({ source, catalog, filter, detailsFor, s
   const privacyCover = useContext(PrivacyCoverContext);
   const stage = useRef<HTMLDivElement>(null);
   const wallButton = useRef<HTMLButtonElement>(null);
-  const backButton = useRef<HTMLButtonElement>(null);
   const groups = useMemo(() => [...catalog.days, ...catalog.places], [catalog.days, catalog.places]);
   const activeGroup = groupId ? groups.find(group => group.id === groupId) : undefined;
   if (deck.source !== source || deck.filter !== filter || (!deck.order.length && (catalog.days.length || catalog.undated.length))) {
@@ -56,7 +58,7 @@ export default function RandomPhotoHome({ source, catalog, filter, detailsFor, s
   const { order, index } = deck;
   const selected = order[index];
   const poemPhoto = activeGroup?.kind === 'day' ? activeGroup.photos[0] : undefined;
-  const poemDetails = poemPhoto && detailsFor(poemPhoto);
+  const poem = poemPhoto && poemFor(poemPhoto);
   const cards = useMemo(() => {
     if (!order[index]) return [];
     const slots = [
@@ -108,7 +110,6 @@ export default function RandomPhotoHome({ source, catalog, filter, detailsFor, s
     setSeed(Math.random() * 0x100000000 >>> 0);
     setKind('all');
     setWall(true);
-    requestAnimationFrame(() => backButton.current?.focus({ preventScroll: true }));
   };
   const back = () => {
     if (groupId) setGroupId(undefined);
@@ -126,17 +127,16 @@ export default function RandomPhotoHome({ source, catalog, filter, detailsFor, s
     {selected?.thumbnail && !privacyCover && <div className="random-photo-home__wash" aria-hidden="true">
       <img key={selected.id} src={selected.thumbnail} alt="" decoding="async"/>
     </div>}
-    <header className="random-photo-home__header">
+    {(!wall || activeGroup) && <header className="random-photo-home__header">
       <div className="random-photo-home__heading">
-        {wall && <button type="button" ref={backButton} data-back-random-home className="random-photo-home__settings"
-          aria-label={activeGroup ? '返回回忆墙' : '返回抽取照片'} onClick={back}><ArrowLeft size={21} strokeWidth={1.7}/></button>}
+        {activeGroup && <button type="button" data-back-random-home className="random-photo-home__settings"
+          aria-label="返回回忆墙" onClick={back}><ArrowLeft size={21} strokeWidth={1.7}/></button>}
         <div>
-          <h1>{activeGroup ? memoryGroupTitle(activeGroup) : wall ? '回忆墙' : '拾光'}</h1>
+          <h1>{activeGroup ? memoryGroupTitle(activeGroup) : '拾光'}</h1>
           {activeGroup && <span className="memory-wall__group-size">{activeGroup.photos.length.toLocaleString()} 张照片</span>}
         </div>
       </div>
-      {poemPhoto && activeGroup && <DayPoetry key={activeGroup.id} date={activeGroup.title} photo={poemPhoto}
-        city={poemDetails?.city} weather={poemDetails?.weather?.kind}/>}
+      {poem && activeGroup && <DayPoetry key={activeGroup.id} poem={poem}/>}
       <div className="random-photo-home__tools">
         {wall && <button type="button" className="random-photo-home__settings" aria-label="地图相册" onClick={onMap}>
           <Map size={20} strokeWidth={1.65}/>
@@ -145,14 +145,12 @@ export default function RandomPhotoHome({ source, catalog, filter, detailsFor, s
           <Settings size={21} strokeWidth={1.65}/>
         </button>
       </div>
-    </header>
+    </header>}
     {wall ? <>
-      {!activeGroup && <nav className="memory-wall__filters" aria-label="回忆分组">
-        {memoryWallFilters.map(option => <button type="button" key={option.value} aria-pressed={kind === option.value}
-          onClick={() => setKind(option.value)}>{option.label}</button>)}
-      </nav>}
       <MemoryWall groups={groups} filter={kind} anchor={selected} seed={seed} hidden={Boolean(activeGroup)}
-        detailsFor={detailsFor} showPlace={showPlace} onOpen={group => setGroupId(group.id)} onWeather={onWeather}/>
+        blocked={blocked || hidden} reducedMotion={reducedMotion}
+        detailsFor={detailsFor} showPlace={showPlace} onOpen={group => setGroupId(group.id)} onWeather={onWeather}
+        onFilter={setKind} onBack={back} onMap={onMap} onSettings={onSettings}/>
       {activeGroup && <MemoryGroupGallery key={activeGroup.id} group={activeGroup} openPhoto={onPhoto}/>}
     </> : <>
       <div ref={stage} className="random-photo-home__body" {...gestures}

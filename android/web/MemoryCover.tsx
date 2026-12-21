@@ -3,14 +3,10 @@ import type { Photo } from '../../src/data';
 import PhotoMemoryArtwork from './PhotoMemoryArtwork';
 import { captureDay } from './photoDay';
 import { memoryVariation, type MemoryGroup } from './randomMemories';
+import { formalMemoryCity, memoryCityTitle } from './memoryCityNames';
 import type { WeatherDisplay } from './weatherDisplay';
 
 export type MemoryCoverDetails = { city?: string; season?: string; weather?: WeatherDisplay };
-
-const cityNames: Record<string, string> = {
-  上海: '沪上', 北京: '燕京', 广州: '羊城', 杭州: '钱塘', 南京: '金陵', 苏州: '姑苏',
-  西安: '长安', 成都: '锦官', 武汉: '江城', 重庆: '山城', 厦门: '鹭岛', 济南: '泉城',
-};
 
 // Small original illustrations of the Oriental Pearl, the Hall of Prayer,
 // Leifeng Pagoda, and Canton Tower. These sit within the type and still leave
@@ -64,15 +60,16 @@ export default function MemoryCover({ photo, group, companion, details, showPlac
   featured?: boolean;
 }) {
   const date = captureDay(photo);
-  const city = details.city ? cityKey(details.city) : '';
-  const location = group?.kind === 'city' && showPlace ? cityKey(group.title) : city;
-  const alias = cityNames[location] ?? location;
+  const city = details.city ? formalMemoryCity(details.city) : '';
+  const location = group?.kind === 'city' ? group.title : city;
+  const cityTitle = showPlace ? memoryCityTitle(location, photo.id) : formalMemoryCity(location);
+  const landmark = cityKey(location);
   const hash = memoryVariation(group?.id ?? photo.id);
   const styles = group?.kind === 'region' ? provinceLayouts : group?.kind === 'city' || (!group && location) ? cityLayouts : dayLayouts;
   const variant = (styles[hash % styles.length] === 'diptych' && !companion) ? 'editorial' : styles[hash % styles.length];
   const makeDiptych = companion && (variant === 'diptych' || (variant === 'editorial' && hash % 3 === 1));
-  const title = group && group.kind !== 'day' ? (group.kind === 'city' && showPlace ? alias : group.title)
-    : (variant === 'ink' || variant === 'editorial') && alias && !group ? alias
+  const title = group && group.kind !== 'day' ? (group.kind === 'city' ? cityTitle : group.title)
+    : (variant === 'ink' || variant === 'editorial') && cityTitle && !group ? cityTitle
     : date && variant === 'cinema' && !group ? photo.takenAt.slice(11, 16)
     : date ? date.slice(5).replace('-', ' / ') : city;
   const vertical = variant === 'ink' && /^[\p{Script=Han}]{2,5}$/u.test(title);
@@ -86,7 +83,7 @@ export default function MemoryCover({ photo, group, companion, details, showPlac
     <PhotoMemoryArtwork photo={photo} previewEdge={previewEdge} eager={eager} foreground={featured}/>
     {makeDiptych && <span className="memory-cover__companion"><PhotoMemoryArtwork photo={companion}/></span>}
     <span className="memory-cover__light"/>
-    {showPlace && location && landmarks[location] && variant !== 'editorial' && <Landmark city={location}/>}
+    {showPlace && landmark && landmarks[landmark] && variant !== 'editorial' && <Landmark city={landmark}/>}
     {(title || weatherLine || group) && <span className="memory-cover__type">
       {placeLine && <span className="memory-cover__place">{placeLine}</span>}
       {title && (variant === 'calendar' && date ? <span className="memory-cover__title memory-cover__numbers">

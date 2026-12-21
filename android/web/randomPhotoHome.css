@@ -16,7 +16,7 @@
 }
 
 .random-photo-home[hidden] { display: none; }
-.random-photo-home[data-wall='true'] { grid-template-rows: auto auto minmax(0, 1fr); }
+.random-photo-home[data-wall='true'] { grid-template-rows: minmax(0, 1fr); }
 .random-photo-home[data-group='true'] { grid-template-rows: auto minmax(0, 1fr); }
 
 :root[data-color-scheme='dark'] .random-photo-home {

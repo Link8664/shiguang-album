@@ -13,6 +13,7 @@ import { MAP_STYLE_OPTIONS, MAP_STYLE_STORAGE_KEY, readMapStyle } from './mapSty
 import PhotoViewer from './PhotoViewer';
 import RandomPhotoHome from './RandomPhotoHome';
 import type { MemoryCoverDetails } from './MemoryCover';
+import { memoryPoem, type MemoryPoem } from './memoryPoetry';
 import { RANDOM_HOME_PREFERENCES, hasMemoryPosition, photoSeason, randomCountChoices, randomLocationChoices, readRandomHomePreferences, type RandomHomePreferences } from './randomMemories';
 import useRandomMemories from './useRandomMemories';
 import { captureDay } from './photoDay';
@@ -300,6 +301,8 @@ function App() {
   const [showTrailLine, setShowTrailLine] = useState(() => localStorage.getItem('shiguang-hide-trail') !== 'true');
   const [showTrailPhoto, setShowTrailPhoto] = useState(() => localStorage.getItem('shiguang-hide-trail-photo') !== 'true');
   const [privacyEnabled, setPrivacyEnabled] = useState(() => localStorage.getItem(PRIVACY_ENABLED_KEY) === 'true');
+  const dayPoems = useMemo(() => new globalThis.Map<string, MemoryPoem>(), [album?.id, privacyEnabled]);
+  const [poemSeed] = useState(() => Math.floor(Math.random() * 0x100000000));
   const [privacyCoverOpen, setPrivacyCoverOpen] = useState(false);
   const privacy = usePrivacyCover(path);
   const activePrivacyCover = privacyEnabled ? privacy.cover : undefined;
@@ -1294,6 +1297,18 @@ function App() {
       weather: randomPreferences.weather ? photoWeather.stateFor(photo).display : undefined,
     };
   };
+  const poemFor = (item: Photo) => {
+    const date = captureDay(item);
+    if (!date) return undefined;
+    const saved = dayPoems.get(date);
+    if (saved) return saved;
+    const photo = photoPosition(item);
+    const city = !privacyEnabled && playbackCityIndex && hasMemoryPosition(photo)
+      ? playbackPlace(playbackCityIndex, photo)?.[0] : undefined;
+    const poem = memoryPoem({ date, city, season: photoSeason(photo), weather: photoWeather.stateFor(photo).display?.kind, seed: poemSeed });
+    dayPoems.set(date, poem);
+    return poem;
+  };
   const routeBirthdayYears = useMemo(() => {
     if (!birthdayEnabled) return [];
     const years = new Set<number>();
@@ -1646,7 +1661,8 @@ function App() {
       else if (calendarOpen) setCalendarOpen(false);
       else if (dayOnMap) returnToDay();
       else if (randomHomeVisible) {
-        const randomBack = document.querySelector<HTMLButtonElement>('[data-back-random-home]');
+        const randomBack = document.querySelector<HTMLButtonElement>('[data-close-memory-wall-menu]')
+          ?? document.querySelector<HTMLButtonElement>('[data-back-random-home]');
         if (randomBack) randomBack.click();
         else setRandomHome(false);
       }
@@ -2177,8 +2193,9 @@ function App() {
       {playbackDock}
     </main>
     {randomHome && <RandomPhotoHome source={randomSource} catalog={randomCatalog}
+      reducedMotion={reducedMotion}
       filter={`${randomPreferences.location}:${randomPreferences.count}:${access?.location}`}
-      detailsFor={randomCoverDetails} showPlace={randomPreferences.place} hidden={!randomHomeVisible} onWeather={setRandomWeatherPhotos}
+      detailsFor={randomCoverDetails} poemFor={poemFor} showPlace={randomPreferences.place} hidden={!randomHomeVisible} onWeather={setRandomWeatherPhotos}
       emptyLabel={loading ? '正在打开相册…' : randomWaitingForPositions ? '正在读取拍摄位置…'
         : randomSource.length ? '当前相册没有符合筛选的照片' : '当前相册还没有照片'}
       blocked={Boolean(opened || panel || shareSource || discoveryOpen || albumPickerOpen)}
@@ -2187,7 +2204,7 @@ function App() {
     {preview && <PhotoViewer photo={preview} photos={previewPhotos}
       onClose={() => setOpened(undefined)} onChange={photo => setOpened(photo.id)}
       allowLayers={!isiOS}
-      memoryCity={needsPhotoCityIndex && playbackCityIndex ? playbackPlace(playbackCityIndex, preview)?.[0] : undefined}
+      poemFor={poemFor}
       onOpenDay={previewDay && !dayOnMap ? () => {
         setDayReview({ date: previewDay, anchorId: preview.id, view: 'album' });
       } : undefined}

@@ -8,9 +8,9 @@ import WeatherReading from './WeatherReading';
 import PrivacyCoverArtwork, { PrivacyCoverContext } from './PrivacyCoverArtwork';
 import PhotoDayView, { type PhotoDayViewProps } from './PhotoDayView';
 import PhotoViewerLayers from './PhotoViewerLayers';
-import { captureDay } from './photoDay';
-import { memoryPoem } from './memoryPoetry';
-import { memoryVariation, photoSeason } from './randomMemories';
+import DayPoetry from './DayPoetry';
+import type { MemoryPoem } from './memoryPoetry';
+import { memoryVariation } from './randomMemories';
 import { animatePhotoFlight, capturePhotoFlight } from './photoViewerFlight';
 import usePhotoViewerGestures from './usePhotoViewerGestures';
 import './photoViewer.css';
@@ -38,9 +38,9 @@ type PhotoViewerProps = {
   contextDate?: string;
   estimateStatus?: string;
   allowLayers?: boolean;
-  memoryCity?: string;
+  poemFor?: (photo: Photo) => MemoryPoem | undefined;
   onOpenDay?: () => void;
-  day?: Omit<PhotoDayViewProps, 'anchor' | 'anchorRef' | 'backRef' | 'onSelect' | 'memoryCity' | 'weatherKind'> & { onSelect: (photo: Photo) => void };
+  day?: Omit<PhotoDayViewProps, 'anchor' | 'anchorRef' | 'backRef' | 'onSelect' | 'poem'> & { onSelect: (photo: Photo) => void };
 };
 
 const layersKey = 'shiguang-photo-viewer-layers';
@@ -69,7 +69,7 @@ export default function PhotoViewer({
   contextDate,
   estimateStatus,
   allowLayers,
-  memoryCity,
+  poemFor,
   onOpenDay,
   day,
 }: PhotoViewerProps) {
@@ -89,8 +89,7 @@ export default function PhotoViewer({
   const canLayer = allowLayers && !privacyCover && Boolean(companion?.thumbnail);
   const layered = Boolean(canLayer && showLayers && !showingDay);
   const layout = layerLayouts[memoryVariation(photo.id) % layerLayouts.length];
-  const date = layered ? captureDay(photo) : undefined;
-  const ink = date ? memoryPoem({ date, city: memoryCity, season: photoSeason(photo), weather: weather?.kind, seed: 0 }) : undefined;
+  const poem = layered || showingDay ? poemFor?.(photo) : undefined;
 
   useEffect(() => {
     if (privacyCover || showingDay) return;
@@ -221,8 +220,8 @@ export default function PhotoViewer({
         inert={showingDay}
         {...gestures.events}
       >
-        {layered && companion && <PhotoViewerLayers key={photo.id} photo={photo} companion={companion} layout={layout}
-          ink={ink?.lines[ink.excerpt]}/>}
+        {layered && companion && <PhotoViewerLayers key={photo.id} photo={photo} companion={companion} layout={layout}/>}
+        {layered && poem && <DayPoetry poem={poem} layer/>}
         {privacyCover ? <PrivacyCoverArtwork cover={privacyCover} className="privacy-cover-art--viewer photo-viewer__transfer-art"/>
           : <img
           key={photo.id}
@@ -273,7 +272,7 @@ export default function PhotoViewer({
         </button>}
       </footer>
       {day && <PhotoDayView {...day} key={day.date} anchor={photo} anchorRef={anchorTile} backRef={dayBack}
-        memoryCity={memoryCity} weatherKind={weather?.kind}
+        poem={poem}
         onBack={() => leaveDay()} onSelect={(next, tile) => {
           if (next.id === photo.id) leaveDay(tile);
           else {

@@ -51,7 +51,7 @@
   letter-spacing: .03em;
 }
 
-.photo-viewer__top-center { display: flex; align-items: center; justify-content: center; gap: 12px; }
+.photo-viewer__top-center { display: flex; align-items: center; justify-content: center; gap: 9px; }
 .photo-viewer__layer-toggle {
   display: inline-flex;
   align-items: center;
@@ -125,6 +125,7 @@
   position: relative;
   isolation: isolate;
   touch-action: none;
+  container-type: size;
   background: radial-gradient(ellipse at 5% 78%, #93774d24, transparent 47%),
     radial-gradient(ellipse at 86% 6%, #649aac28, transparent 55%);
 }
@@ -158,14 +159,6 @@
   transform: rotate(-13deg);
   clip-path: polygon(12% 0, 95% 0, 88% 61%, 100% 100%, 0 91%, 17% 47%);
   background: linear-gradient(106deg, #99846907, #b3a58f54 32%, #ddc4a43b 80%, #a9915c04);
-}
-.photo-viewer-layers__paper span {
-  position: absolute;
-  inset: 5% 30%;
-  color: #f0debf8f;
-  font: 400 clamp(15px, 5.8vh, 26px)/1.1 "Shiguang Memory Serif", var(--app-display-font);
-  writing-mode: vertical-rl;
-  letter-spacing: .11em;
 }
 .photo-viewer-layers__edge {
   top: 12%;
