@@ -179,9 +179,15 @@ export default function RandomPhotoHome({ source, catalog, filter, detailsFor, p
         </> : <p className="random-photo-home__empty" role="status">{emptyLabel}</p>}
       </div>
       <footer className="random-photo-home__actions">
-        <button type="button" onClick={onMap}><Map size={17} strokeWidth={1.7}/>地图相册</button>
-        {groups.length > 0 && <button type="button" ref={wallButton} onClick={openWall}><Images size={17} strokeWidth={1.7}/>回忆墙</button>}
-        {order.length > 1 && <button type="button" onClick={() => move(3)}><Shuffle size={17} strokeWidth={1.7}/>换一组</button>}
+        <button type="button" aria-label="地图相册" onClick={onMap}>
+          <Map size={22} strokeWidth={1.65} aria-hidden="true"/>
+        </button>
+        {groups.length > 0 && <button type="button" aria-label="回忆墙" ref={wallButton} onClick={openWall}>
+          <Images size={22} strokeWidth={1.65} aria-hidden="true"/>
+        </button>}
+        {order.length > 1 && <button type="button" className="random-photo-home__shuffle" aria-label="换一组" onClick={() => move(3)}>
+          <Shuffle size={22} strokeWidth={1.65} aria-hidden="true"/>
+        </button>}
       </footer>
     </>}
   </section>;

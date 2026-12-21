@@ -50,14 +50,14 @@
 
 .random-photo-home__header,
 .random-photo-home__actions {
-  display: flex;
   align-items: center;
-  justify-content: space-between;
   width: min(calc(100% - 44px), 32rem);
   margin-inline: auto;
 }
 
 .random-photo-home__header {
+  display: flex;
+  justify-content: space-between;
   padding-top: calc(8px + env(safe-area-inset-top, 0px));
   gap: 4px;
 }
@@ -84,10 +84,8 @@
 
 .random-photo-home__settings,
 .random-photo-home__actions button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
+  display: grid;
+  place-items: center;
   min-width: 44px;
   min-height: 44px;
   padding: 0 4px;
@@ -95,9 +93,6 @@
   border-radius: 9px;
   background: transparent;
   color: var(--app-control);
-  font-size: 13px;
-  font-weight: 550;
-  white-space: nowrap;
 }
 
 .random-photo-home__settings { margin-inline-end: -10px; }
@@ -276,10 +271,15 @@
 }
 
 .random-photo-home__actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  justify-items: center;
   min-height: 58px;
   padding-bottom: max(5px, env(safe-area-inset-bottom, 0px));
-  border-top: 1px solid var(--app-line);
 }
+
+.random-photo-home__actions button { width: 48px; height: 48px; padding: 0; }
+.random-photo-home__shuffle { grid-column: 3; }
 
 .map-random-home-toggle {
   position: absolute;
