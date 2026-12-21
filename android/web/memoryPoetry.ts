@@ -2,9 +2,11 @@ import type { TrailWeatherKind } from './TrailMapContext';
 import { memoryVariation } from './randomMemories.ts';
 
 export type MemoryPoem = {
+  id: string;
   title: string;
   author: string;
   era: string;
+  form?: 'ci';
   lines: readonly string[];
   preface?: string;
   seasons?: string;
@@ -12,7 +14,7 @@ export type MemoryPoem = {
   cities?: readonly string[];
 };
 
-const poems: readonly MemoryPoem[] = [
+const originalPoems: readonly Omit<MemoryPoem, 'id'>[] = [
   { title: '春晓', author: '孟浩然', era: '唐', seasons: '春',
     lines: ['春眠不觉晓，处处闻啼鸟。', '夜来风雨声，花落知多少。'] },
   { title: '绝句二首 · 其一', author: '杜甫', era: '唐', seasons: '春', weather: ['sun'],
@@ -25,7 +27,7 @@ const poems: readonly MemoryPoem[] = [
     lines: ['泉眼无声惜细流，树阴照水爱晴柔。', '小荷才露尖尖角，早有蜻蜓立上头。'] },
   { title: '夏日南亭怀辛大', author: '孟浩然', era: '唐', seasons: '夏',
     lines: ['山光忽西落，池月渐东上。', '散发乘夕凉，开轩卧闲敞。', '荷风送香气，竹露滴清响。', '欲取鸣琴弹，恨无知音赏。', '感此怀故人，中宵劳梦想。'] },
-  { title: '如梦令 · 常记溪亭日暮', author: '李清照', era: '宋', seasons: '夏',
+  { title: '如梦令 · 常记溪亭日暮', author: '李清照', era: '宋', form: 'ci', seasons: '夏',
     lines: ['常记溪亭日暮，沉醉不知归路。', '兴尽晚回舟，误入藕花深处。', '争渡，争渡，惊起一滩鸥鹭。'] },
   { title: '约客', author: '赵师秀', era: '宋', seasons: '夏', weather: ['rain', 'storm'],
     lines: ['黄梅时节家家雨，青草池塘处处蛙。', '有约不来过夜半，闲敲棋子落灯花。'] },
@@ -37,7 +39,7 @@ const poems: readonly MemoryPoem[] = [
     lines: ['远上寒山石径斜，白云生处有人家。', '停车坐爱枫林晚，霜叶红于二月花。'] },
   { title: '夜雨寄北', author: '李商隐', era: '唐', seasons: '秋', weather: ['rain', 'storm'],
     lines: ['君问归期未有期，巴山夜雨涨秋池。', '何当共剪西窗烛，却话巴山夜雨时。'] },
-  { title: '定风波 · 莫听穿林打叶声', author: '苏轼', era: '宋', seasons: '春', weather: ['rain', 'storm'],
+  { title: '定风波 · 莫听穿林打叶声', author: '苏轼', era: '宋', form: 'ci', seasons: '春', weather: ['rain', 'storm'],
     preface: '三月七日，沙湖道中遇雨。雨具先去，同行皆狼狈，余独不觉。已而遂晴，故作此。',
     lines: ['莫听穿林打叶声，何妨吟啸且徐行。', '竹杖芒鞋轻胜马，谁怕？一蓑烟雨任平生。', '料峭春风吹酒醒，微冷，山头斜照却相迎。', '回首向来萧瑟处，归去，也无风雨也无晴。'] },
   { title: '江雪', author: '柳宗元', era: '唐', seasons: '冬', weather: ['snow'],
@@ -66,19 +68,66 @@ const poems: readonly MemoryPoem[] = [
     lines: ['昔人已乘黄鹤去，此地空余黄鹤楼。', '黄鹤一去不复返，白云千载空悠悠。', '晴川历历汉阳树，芳草萋萋鹦鹉洲。', '日暮乡关何处是？烟波江上使人愁。'] },
 ];
 
+export const originalMemoryPoems: readonly MemoryPoem[] = originalPoems.map(poem => ({
+  ...poem, id: 'verified-' + memoryVariation(poem.author + poem.lines.join('')).toString(36),
+}));
+const unthemedPoem = originalMemoryPoems.find(poem => !poem.cities && !poem.weather && !poem.seasons) ?? originalMemoryPoems[0];
+
+export type RecentMemoryPoem = Pick<MemoryPoem, 'id' | 'author'>;
+const recentsKey = 'shiguang-recent-memory-poems-v1';
+const recentLimit = 384;
+let recentPoems: RecentMemoryPoem[] | undefined;
+
+export function recentMemoryPoems(): readonly RecentMemoryPoem[] {
+  if (recentPoems) return recentPoems;
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(recentsKey) ?? '[]');
+    recentPoems = Array.isArray(saved) ? saved.filter((item): item is RecentMemoryPoem =>
+      typeof item?.id === 'string' && typeof item?.author === 'string').slice(-recentLimit) : [];
+  } catch {
+    recentPoems = [];
+  }
+  return recentPoems;
+}
+
+export function recordMemoryPoem({ id, author }: MemoryPoem) {
+  const previous = recentMemoryPoems();
+  if (previous.at(-1)?.id === id) return;
+  recentPoems = [...previous.filter(poem => poem.id !== id).slice(1 - recentLimit), { id, author }];
+  try { localStorage.setItem(recentsKey, JSON.stringify(recentPoems)); }
+  catch { /* Keep the reading history in memory if storage is unavailable. */ }
+}
+
 export function memoryPoem({ date, city, season, weather, seed }: {
   date: string; city?: string; season?: string; weather?: TrailWeatherKind; seed: number;
-}) {
+}, catalog: readonly MemoryPoem[] = originalMemoryPoems, recent: readonly RecentMemoryPoem[] = []) {
   const place = city?.replace(/市$/, '');
-  const candidates = poems.flatMap(poem => {
+  const daySeed = memoryVariation(date, seed);
+  const preferCi = daySeed % 4 !== 0;
+  const seen = new Map(recent.map(({ id }, index) => [id, index]));
+  const lastAuthors = new Set(recent.slice(-4).map(poem => poem.author));
+  let best: MemoryPoem | undefined;
+  let bestRecency = Infinity;
+  let bestScore = -Infinity;
+  for (const poem of catalog) {
     const local = Boolean(place && poem.cities?.includes(place));
-    if (poem.cities && !local) return [];
-    if (season && poem.seasons && !poem.seasons.includes(season)) return [];
-    if (poem.weather && (!weather || !poem.weather.includes(weather))) return [];
+    if (poem.cities && !local) continue;
+    if (season && poem.seasons && !poem.seasons.includes(season)) continue;
+    if (poem.weather && (!weather || !poem.weather.includes(weather))) continue;
+    // Prefer any fresh, relevant work before falling back to the oldest read.
+    const recency = seen.get(poem.id) ?? -1;
+    if (recency > bestRecency) continue;
     const seasonal = Boolean(season && poem.seasons?.includes(season));
-    return [{ poem, score: (local ? 7 : 0) + (seasonal ? 3 : 0) + (poem.weather ? 4 : 0) }];
-  });
-  const best = Math.max(...candidates.map(item => item.score));
-  const options = candidates.filter(item => item.score >= best - 2);
-  return options[memoryVariation(date, seed) % options.length].poem;
+    const theme = (local ? 8 : 0) + (seasonal ? 2 : 0) + (poem.weather ? 3 : 0);
+    const genre = (poem.form === 'ci') === preferCi ? 2.5 : 0;
+    const variety = lastAuthors.has(poem.author) ? 0 : 2;
+    const shuffle = memoryVariation(poem.id, daySeed) / 0x1_0000_0000 * 6;
+    const score = theme + genre + variety + shuffle;
+    if (recency < bestRecency || score > bestScore) {
+      best = poem;
+      bestRecency = recency;
+      bestScore = score;
+    }
+  }
+  return best ?? unthemedPoem;
 }

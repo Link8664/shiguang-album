@@ -1,6 +1,17 @@
+@font-face {
+  font-family: "Shiguang Verse Serif";
+  src: url("../assets/verse-serif.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+
 .photo-day:has(.day-poetry), .random-photo-home[data-group='true'] { isolation: isolate; }
 
-.day-poetry { flex: none; margin-inline-start: auto; }
+.day-poetry {
+  --verse-serif: "Shiguang Verse Serif", "Shiguang Memory Serif", var(--app-display-font);
+  flex: none;
+  margin-inline-start: auto;
+}
 .day-poetry[data-layer] { display: contents; }
 .day-poetry__title {
   display: block;
@@ -12,7 +23,7 @@
   border: 0;
   background: transparent;
   color: var(--app-muted);
-  font: 400 clamp(12px, 3.3vw, 15px)/1.35 "Shiguang Memory Serif", var(--app-display-font);
+  font: 400 clamp(12px, 3.3vw, 15px)/1.35 var(--verse-serif);
   white-space: nowrap;
   text-overflow: ellipsis;
   text-decoration: underline;
@@ -54,10 +65,10 @@
   display: flex;
   flex-direction: row-reverse;
   align-items: flex-start;
-  gap: clamp(7px, 3vw, 20px);
+  gap: clamp(2px, calc(17vw / var(--poem-columns)), 20px);
   overflow: hidden;
   color: var(--app-accent);
-  font: 400 clamp(12px, min(6.9vw, calc(71dvh / var(--poem-longest-line))), 46px)/1.15 "Shiguang Memory Serif", var(--app-display-font);
+  font: 400 clamp(7px, min(6.9vw, calc(64dvh / var(--poem-longest-line)), calc(68vw / var(--poem-columns))), 46px)/1.15 var(--verse-serif);
   opacity: .19;
   pointer-events: none;
   mask-image: linear-gradient(transparent, #000 13% 80%, transparent);
@@ -73,7 +84,8 @@
   display: flex;
   justify-content: space-between;
   color: #f0dfbc;
-  font-size: clamp(10px, min(6cqw, calc(75cqh / var(--poem-longest-line))), 34px);
+  gap: clamp(2px, calc(14cqw / var(--poem-columns)), 14px);
+  font-size: clamp(7px, min(6cqw, calc(67cqh / var(--poem-longest-line)), calc(68cqw / var(--poem-columns))), 34px);
   opacity: .34;
 }
 .day-poetry__watermark[data-layer] span:nth-child(2n) { margin-top: .65em; }
@@ -103,11 +115,13 @@
   background: radial-gradient(ellipse at 94% 0, var(--app-selected), transparent 55%);
 }
 .day-poetry__reader header { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.day-poetry__reader header > div { min-width: 0; }
 .day-poetry__reader header p { margin: 0 0 8px; color: var(--app-muted); font-size: 12px; letter-spacing: .1em; }
 .day-poetry__reader h2 {
   margin: 0;
-  font: 400 clamp(20px, 6.3vw, 32px)/1.18 "Shiguang Memory Serif", var(--app-display-font);
+  font: 400 clamp(20px, 6.3vw, 32px)/1.25 var(--verse-serif);
   letter-spacing: .05em;
+  overflow-wrap: anywhere;
 }
 .day-poetry__reader header button {
   flex: none;
@@ -131,8 +145,9 @@
   margin: 20px auto 4px;
   padding: 15px 0 4px;
   border-top: 1px solid var(--app-line);
-  font: 400 clamp(15px, 4.25vw, 19px)/1.95 "Shiguang Memory Serif", var(--app-display-font);
+  font: 400 clamp(15px, 4.25vw, 19px)/1.95 var(--verse-serif);
   letter-spacing: .035em;
   text-align: center;
 }
 .day-poetry__verse p { margin: 0; }
+.day-poetry__verse[data-lyrics] p + p { margin-top: .4em; }

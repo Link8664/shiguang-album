@@ -1066,6 +1066,15 @@ public final class MainActivity extends Activity {
                     if (path.equals("assets/festival-serif.otf") || path.equals("assets/festival-serif-hant.otf")) {
                         return response("font/otf", asset(path), null);
                     }
+                    if (path.matches("assets/memory-poetry-[A-Za-z0-9_-]+\\.json")) {
+                        return response("application/json", getAssets().open(path), null);
+                    }
+                    if (path.matches("assets/memory-serif-[A-Za-z0-9_-]+\\.woff")) {
+                        return response("font/woff", getAssets().open(path), null);
+                    }
+                    if (path.matches("assets/verse-serif-[A-Za-z0-9_-]+\\.woff2")) {
+                        return response("font/woff2", getAssets().open(path), null);
+                    }
                     if (!path.matches("assets/[A-Za-z0-9_.-]+\\.(js|css)")) return failure(404);
                     return response(path.endsWith(".js") ? "text/javascript" : "text/css", asset(path), null);
                 }
@@ -1650,6 +1659,10 @@ public final class MainActivity extends Activity {
     }
 
     private static WebResourceResponse response(String type, byte[] data, String csp) {
+        return response(type, new ByteArrayInputStream(data), csp);
+    }
+
+    private static WebResourceResponse response(String type, InputStream data, String csp) {
         Map<String, String> headers = new HashMap<>();
         headers.put("Cache-Control", "no-store");
         headers.put("Referrer-Policy", "same-origin");
@@ -1657,6 +1670,6 @@ public final class MainActivity extends Activity {
         if (csp != null) headers.put("Content-Security-Policy", csp);
         if (!type.equals("text/html")) headers.put("Cross-Origin-Resource-Policy", "same-origin");
         return new WebResourceResponse(type, type.startsWith("image/") ? null : "UTF-8",
-                200, "OK", headers, new ByteArrayInputStream(data));
+                200, "OK", headers, data);
     }
 }

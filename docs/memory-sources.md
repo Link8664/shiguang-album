@@ -20,7 +20,15 @@
 - 厦门市使用鹭岛。[厦门市的名称与沿革](<https://zh.wikipedia.org/zh-hans/%E5%8E%A6%E9%97%A8%E5%B8%82>)
 - 济南市使用泉城。[济南市的名称与沿革](<https://zh.wikipedia.org/zh-hans/%E6%B5%8E%E5%8D%97%E5%B8%82>)
 
-## 诗词校对
+## 离线诗词库
+
+拾光 1.0.41 内置 15,663 首古诗词。扩编收录 11,729 首宋词与 3,909 首唐诗，加上原有的 25 首。扩编从 `chinese-poetry` 的固定版本整理，剔除标记残缺和重复的文本，保留每首的正文，统一为简体中文。有些词牌名相同，标题附开篇几字以便区分。城市、季节和天气标签用于匹配照片。古籍转录沿用上游的 MIT 许可。[上游宋词](https://github.com/chinese-poetry/chinese-poetry/tree/b8594f81a89752241442f2ce267d6f66f96704ee/%E5%AE%8B%E8%AF%8D) · [上游全唐诗](https://github.com/chinese-poetry/chinese-poetry/tree/b8594f81a89752241442f2ce267d6f66f96704ee/%E5%85%A8%E5%94%90%E8%AF%97) · [转录许可](../android/assets/memory-poetry.LICENSE.txt)
+
+抽查了苏轼《水调歌头·明月几时有》、柳永《雨霖铃·寒蝉凄切》、姜夔《扬州慢·淮左名都》等作品。苏轼《水调歌头》和姜夔《扬州慢》收录小序。[苏轼原文](https://www.guwendao.net/shiwenv_632c5beb84eb.aspx) · [柳永原文](https://www.guwendao.net/shiwenv_4d795944b856.aspx) · [姜夔原文](https://www.guwendao.net/shiwenv_a8062138a414.aspx)
+
+要重新整理词库，可在安装 `opencc-python-reimplemented==0.1.7` 后运行 `python scripts/prepare-memory-poetry.py <上游版本目录>`。内置衬线字体由思源宋体简体版裁剪，仅覆盖诗词及相关文字。[字体许可](../android/assets/festival-serif.LICENSE.txt)
+
+## 原有选篇校对
 
 正文逐首与公开古籍转录核对，统一使用常见简体字和现代标点。保留「绿蚁」「空蒙」「空余」的通行字形。《定风波》补录小序。《寻隐者不遇》采用通行的贾岛署名，《全唐诗》另收孙革《访羊尊师》。
 

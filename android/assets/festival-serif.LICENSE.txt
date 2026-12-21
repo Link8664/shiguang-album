@@ -2,7 +2,8 @@
 
 Shiguang Festival Serif and Shiguang Festival Serif Hant are glyph subsets of
 Noto Serif CJK SC Bold and Noto Serif CJK TC Bold, respectively.
-Shiguang Memory Serif is a glyph subset of Noto Serif CJK SC Regular.
+Shiguang Memory Serif and Shiguang Verse Serif are glyph subsets of
+Noto Serif CJK SC Regular.
 Upstream: https://github.com/notofonts/noto-cjk/tree/main/Serif
 
 This Font Software is licensed under the SIL Open Font License,

@@ -13,7 +13,7 @@ import { MAP_STYLE_OPTIONS, MAP_STYLE_STORAGE_KEY, readMapStyle } from './mapSty
 import PhotoViewer from './PhotoViewer';
 import RandomPhotoHome from './RandomPhotoHome';
 import type { MemoryCoverDetails } from './MemoryCover';
-import { memoryPoem, type MemoryPoem } from './memoryPoetry';
+import { memoryPoem, originalMemoryPoems, recentMemoryPoems, type MemoryPoem } from './memoryPoetry';
 import { RANDOM_HOME_PREFERENCES, hasMemoryPosition, photoSeason, randomCountChoices, randomLocationChoices, readRandomHomePreferences, type RandomHomePreferences } from './randomMemories';
 import useRandomMemories from './useRandomMemories';
 import { captureDay } from './photoDay';
@@ -303,6 +303,19 @@ function App() {
   const [privacyEnabled, setPrivacyEnabled] = useState(() => localStorage.getItem(PRIVACY_ENABLED_KEY) === 'true');
   const dayPoems = useMemo(() => new globalThis.Map<string, MemoryPoem>(), [album?.id, privacyEnabled]);
   const [poemSeed] = useState(() => Math.floor(Math.random() * 0x100000000));
+  const [poemCatalog, setPoemCatalog] = useState<readonly MemoryPoem[]>();
+  const needsPoetry = !isiOS && (randomHome || Boolean(opened));
+  useEffect(() => {
+    if (!needsPoetry || poemCatalog) return;
+    const controller = new AbortController();
+    const url = new URL('../assets/memory-poetry.json', import.meta.url);
+    read<MemoryPoem[]>(url.href, controller.signal).then(works => {
+      if (!controller.signal.aborted) setPoemCatalog([...originalMemoryPoems, ...works]);
+    }).catch(() => {
+      if (!controller.signal.aborted) setPoemCatalog(originalMemoryPoems);
+    });
+    return () => controller.abort();
+  }, [needsPoetry, poemCatalog]);
   const [privacyCoverOpen, setPrivacyCoverOpen] = useState(false);
   const privacy = usePrivacyCover(path);
   const activePrivacyCover = privacyEnabled ? privacy.cover : undefined;
@@ -1299,13 +1312,16 @@ function App() {
   };
   const poemFor = (item: Photo) => {
     const date = captureDay(item);
-    if (!date) return undefined;
+    if (!date || !poemCatalog) return undefined;
     const saved = dayPoems.get(date);
     if (saved) return saved;
     const photo = photoPosition(item);
     const city = !privacyEnabled && playbackCityIndex && hasMemoryPosition(photo)
       ? playbackPlace(playbackCityIndex, photo)?.[0] : undefined;
-    const poem = memoryPoem({ date, city, season: photoSeason(photo), weather: photoWeather.stateFor(photo).display?.kind, seed: poemSeed });
+    const poem = memoryPoem(
+      { date, city, season: photoSeason(photo), weather: photoWeather.stateFor(photo).display?.kind, seed: poemSeed },
+      poemCatalog, recentMemoryPoems(),
+    );
     dayPoems.set(date, poem);
     return poem;
   };

@@ -32,6 +32,7 @@ export async function buildMobileWeb(outDir, target, { sourcemap = false } = {})
     ['node_modules/lunar-javascript/LICENSE', 'assets/lunar-javascript.LICENSE.txt'],
     ['node_modules/tz-lookup/LICENSE', 'assets/tz-lookup.LICENSE.txt'],
     ['android/assets/festival-serif.LICENSE.txt', 'assets/festival-serif.LICENSE.txt'],
+    ['android/assets/memory-poetry.LICENSE.txt', 'assets/memory-poetry.LICENSE.txt'],
   ];
   for (const [source, destination] of files) {
     await cp(new URL(source, repository), new URL(destination, outDir));
