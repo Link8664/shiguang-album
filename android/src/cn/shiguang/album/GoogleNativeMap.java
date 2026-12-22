@@ -1382,6 +1382,13 @@ final class GoogleNativeMap {
             trailVisualPosition = target;
             trailLineStep = step;
             syncRouteToJs();
+            if (sequential && previousStep >= 0 && previousStep < route.size() && resumed && view != null && view.isShown()) {
+                Coord prev = route.get(previousStep);
+                double directDist = GoogleMapProjection.distanceMeters(prev.lat, prev.lng, target.lat, target.lng);
+                if (directDist >= 15.0) {
+                    callbacks.hapticTrailMove(directDist, duration, activeKind);
+                }
+            }
         } else {
             trailLineStep = previousStep;
             syncRouteToJs();
@@ -1469,6 +1476,7 @@ final class GoogleNativeMap {
         });
         trailAnimator = animator;
         animator.start();
+        callbacks.hapticTrailMove(totalLength, duration, kind);
     }
 
     private void pushProgressLine(List<Coord> geometry, double[] cumulative, double totalLength, float fraction, String kind) {
@@ -1522,6 +1530,7 @@ final class GoogleNativeMap {
 
     private void cancelTrailAnimation() {
         trailAnimationToken++;
+        callbacks.hapticTrailCancel();
         if (trailAnimator != null) {
             ValueAnimator old = trailAnimator;
             trailAnimator = null;

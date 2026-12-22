@@ -1,7 +1,14 @@
 import { useRef, type MouseEvent, type PointerEvent } from 'react';
+import type { CardHapticCue } from './haptics';
 
 type Point = { x: number; y: number };
-type Gesture = { start: Point; time: number; mode: 'pending' | 'sideways' | 'pull' | 'pinch' | 'lift'; distance?: number };
+type Gesture = {
+  start: Point;
+  time: number;
+  mode: 'pending' | 'sideways' | 'pull' | 'pinch' | 'lift';
+  distance?: number;
+  thresholdHit?: boolean;
+};
 const point = (event: PointerEvent): Point => ({ x: event.clientX, y: event.clientY });
 const separation = (points: Iterable<Point>) => {
   const [first, second] = points;
@@ -11,12 +18,13 @@ const PULL_THRESHOLD = 72;
 const PINCH_THRESHOLD = .76;
 const motionVariables = ['--fan-drag-x', '--fan-drag-lift', '--fan-drag-roll', '--fan-drag-yaw', '--fan-pull-y', '--fan-scale'];
 
-export default function useMemoryHomeGestures({ canDraw, canOpen, onMove, onDraw, onOpen }: {
+export default function useMemoryHomeGestures({ canDraw, canOpen, onMove, onDraw, onOpen, onHaptic }: {
   canDraw: boolean;
   canOpen: boolean;
   onMove: (direction: number) => void;
   onDraw: () => void;
   onOpen: () => void;
+  onHaptic?: (cue: CardHapticCue) => void;
 }) {
   const fingers = useRef(new Map<number, Point>());
   const gesture = useRef<Gesture | undefined>(undefined);
@@ -39,13 +47,23 @@ export default function useMemoryHomeGestures({ canDraw, canOpen, onMove, onDraw
     if (!current || current.mode === 'pending') return;
     skipClick.current = true;
     if (cancelled) return;
-    if (current.mode === 'pinch' && ratio <= PINCH_THRESHOLD) onOpen();
-    if (current.mode === 'lift' && current.start.y - event.clientY >= PULL_THRESHOLD) onOpen();
-    if (current.mode === 'pull' && event.clientY - current.start.y >= PULL_THRESHOLD) onDraw();
+    if (current.mode === 'pinch' && ratio <= PINCH_THRESHOLD) {
+      onHaptic?.('pinch-open');
+      onOpen();
+    }
+    if (current.mode === 'lift' && current.start.y - event.clientY >= PULL_THRESHOLD) {
+      onHaptic?.('pinch-open');
+      onOpen();
+    }
+    if (current.mode === 'pull' && event.clientY - current.start.y >= PULL_THRESHOLD) {
+      onHaptic?.('card-refresh');
+      onDraw();
+    }
     if (current.mode === 'sideways') {
       const dx = event.clientX - current.start.x;
       const distance = Math.abs(dx);
       if ((distance >= 25 && event.timeStamp - current.time < 240) || distance >= Math.max(38, target.offsetWidth * .135)) {
+        onHaptic?.('card-swipe');
         onMove(dx < 0 ? 1 : -1);
       }
     }
@@ -77,6 +95,12 @@ export default function useMemoryHomeGestures({ canDraw, canOpen, onMove, onDraw
       if (current.mode === 'pinch') {
         const ratio = separation(points.values()) / (current.distance ?? 1);
         target.style.setProperty('--fan-scale', String(Math.min(1, Math.max(.69, ratio))));
+        if (!current.thresholdHit && ratio <= PINCH_THRESHOLD) {
+          current.thresholdHit = true;
+          onHaptic?.('pinch-threshold');
+        } else if (current.thresholdHit && ratio > PINCH_THRESHOLD + .06) {
+          current.thresholdHit = false;
+        }
         return;
       }
       const dx = event.clientX - current.start.x;
@@ -93,9 +117,22 @@ export default function useMemoryHomeGestures({ canDraw, canOpen, onMove, onDraw
       }
       if (current.mode === 'pull') {
         target.dataset.pulling = '';
-        target.dataset.pullReady = String(dy >= PULL_THRESHOLD);
+        const ready = dy >= PULL_THRESHOLD;
+        target.dataset.pullReady = String(ready);
+        if (!current.thresholdHit && ready) {
+          current.thresholdHit = true;
+          onHaptic?.('pull-threshold');
+        } else if (current.thresholdHit && dy < PULL_THRESHOLD - 12) {
+          current.thresholdHit = false;
+        }
         target.style.setProperty('--fan-pull-y', `${Math.max(0, Math.min(86, dy * .46))}px`);
       } else if (current.mode === 'lift') {
+        if (!current.thresholdHit && -dy >= PULL_THRESHOLD) {
+          current.thresholdHit = true;
+          onHaptic?.('pinch-threshold');
+        } else if (current.thresholdHit && -dy < PULL_THRESHOLD - 12) {
+          current.thresholdHit = false;
+        }
         target.style.setProperty('--fan-pull-y', `${Math.min(0, Math.max(-44, dy * .38))}px`);
         target.style.setProperty('--fan-scale', String(Math.min(1, Math.max(.92, 1 + dy * .001))));
       } else {

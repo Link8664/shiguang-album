@@ -1398,6 +1398,12 @@ final class NativeMap {
             cancelTrailAnimation();
             setTrailPosition(target, 0);
             updateRouteLines(step);
+            if (!jumped && previousPosition != null && step == previousStep + 1 && !samePoint(previousPosition, target)
+                    && resumed && view != null && view.isShown()) {
+                double directDist = GoogleMapProjection.distanceMeters(
+                        previousPosition.latitude, previousPosition.longitude, target.latitude, target.longitude);
+                callbacks.hapticTrailMove(directDist, duration, activeEdge == null ? "local" : activeEdge.kind);
+            }
         } else {
             updateRouteLines(trailLineStep);
             roadFollowInterrupted = fingerDown || touched;
@@ -2121,6 +2127,13 @@ final class NativeMap {
             }
         });
         trailAnimator.start();
+        double totalMeters = 0.0;
+        for (int i = 1; i < geometry.size(); i++) {
+            LatLng a = geometry.get(i - 1);
+            LatLng b = geometry.get(i);
+            totalMeters += GoogleMapProjection.distanceMeters(a.latitude, a.longitude, b.latitude, b.longitude);
+        }
+        callbacks.hapticTrailMove(totalMeters, duration, kind);
     }
 
     private void prepareRoadFollow(LatLng position) {
@@ -2152,6 +2165,7 @@ final class NativeMap {
 
     private void cancelTrailAnimation() {
         trailAnimationToken++;
+        callbacks.hapticTrailCancel();
         removeTrailProgressLine();
         if (trailAnimator != null) {
             trailAnimator.cancel();

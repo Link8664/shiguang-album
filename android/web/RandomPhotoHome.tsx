@@ -10,6 +10,7 @@ import { PrivacyCoverContext } from './PrivacyCoverArtwork';
 import { captureDay } from './photoDay';
 import { memoryPhotoOrder, type MemoryDays, type MemoryGroup } from './randomMemories';
 import useMemoryHomeGestures from './useMemoryHomeGestures';
+import type { CardHapticCue } from './haptics';
 import './randomPhotoHome.css';
 import './memoryWall.css';
 
@@ -21,7 +22,7 @@ function photoDateLabel(photo: Photo) {
 }
 
 export default function RandomPhotoHome({ source, catalog, filter, detailsFor, poemFor, showPlace, emptyLabel, hidden, exiting, blocked, reducedMotion,
-  onPhoto, onMap, onTrail, onSettings, onWeather }: {
+  onPhoto, onMap, onTrail, onHaptic, onSettings, onWeather }: {
   source: readonly Photo[];
   catalog: MemoryDays & { places: MemoryGroup[] };
   filter: string;
@@ -36,6 +37,7 @@ export default function RandomPhotoHome({ source, catalog, filter, detailsFor, p
   onPhoto: (photo: Photo, scope?: readonly Photo[]) => void;
   onMap: (focusPhoto?: Photo) => void;
   onTrail?: (focusPhoto?: Photo) => void;
+  onHaptic?: (cue: CardHapticCue) => void;
   onSettings: () => void;
   onWeather: (photos: readonly Photo[]) => void;
 }) {
@@ -121,7 +123,7 @@ export default function RandomPhotoHome({ source, catalog, filter, detailsFor, p
     }
   };
   const gestures = useMemoryHomeGestures({
-    canDraw: order.length > 1, canOpen: groups.length > 0, onMove: move, onDraw: () => move(3), onOpen: openWall,
+    canDraw: order.length > 1, canOpen: groups.length > 0, onMove: move, onDraw: () => move(3), onOpen: openWall, onHaptic,
   });
 
   return <section className="random-photo-home" aria-label="随机照片首页" data-wall={wall || undefined}
@@ -164,6 +166,7 @@ export default function RandomPhotoHome({ source, catalog, filter, detailsFor, p
           if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
           event.preventDefault();
           event.currentTarget.dataset.interacted = '';
+          onHaptic?.('card-swipe');
           move(event.key === 'ArrowLeft' ? -1 : 1);
           requestAnimationFrame(() => stage.current?.querySelector<HTMLButtonElement>('[data-slot="front"]')?.focus({ preventScroll: true }));
         }}>
@@ -193,11 +196,11 @@ export default function RandomPhotoHome({ source, catalog, filter, detailsFor, p
           <Route size={20} strokeWidth={1.7} aria-hidden="true"/>
           <span>足迹</span>
         </button>}
-        {groups.length > 0 && <button type="button" aria-label="回忆墙" ref={wallButton} onClick={openWall}>
+        {groups.length > 0 && <button type="button" aria-label="回忆墙" ref={wallButton} onClick={() => { onHaptic?.('pinch-open'); openWall(); }}>
           <Images size={20} strokeWidth={1.7} aria-hidden="true"/>
           <span>回忆墙</span>
         </button>}
-        {order.length > 1 && <button type="button" className="random-photo-home__shuffle" aria-label="换一组" onClick={() => move(3)}>
+        {order.length > 1 && <button type="button" className="random-photo-home__shuffle" aria-label="换一组" onClick={() => { onHaptic?.('card-refresh'); move(3); }}>
           <Shuffle size={20} strokeWidth={1.7} aria-hidden="true"/>
           <span>换一组</span>
         </button>}

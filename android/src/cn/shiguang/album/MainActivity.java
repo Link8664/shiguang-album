@@ -115,6 +115,7 @@ public final class MainActivity extends Activity {
     private AlertDialog addressConsentDialog;
     private PosterExportBridge posterExport;
     private ReplayRecorder replayRecorder;
+    private HapticFeedback haptics;
     private long replaySequence;
     private boolean activityResumed;
     private int pendingWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID;
@@ -249,6 +250,7 @@ public final class MainActivity extends Activity {
             String bundled = new String(asset("android-map-key.txt"), StandardCharsets.UTF_8).trim();
             if (bundled.matches("(?i)[a-f0-9]{32}")) defaultKey = bundled;
         } catch (IOException ignored) { }
+        haptics = new HapticFeedback(this);
         nativeMap = new NativeMap(this, content, this, defaultKey);
         String defaultGoogleKey = "";
         try {
@@ -876,6 +878,7 @@ public final class MainActivity extends Activity {
         if (locating) nativeEvent("album-device-position-error", JSONObject.quote("定位已暂停"));
         nativeMap.setResumed(false);
         googleMap.setResumed(false);
+        if (haptics != null) haptics.cancelTrail();
         super.onPause();
     }
 
@@ -888,6 +891,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected synchronized void onDestroy() {
+        if (haptics != null) haptics.cancelTrail();
         if (widgetAppOps != null) widgetAppOps.stopWatchingMode(widgetPermissionListener);
         Session old = session;
         session = null;
@@ -1441,6 +1445,14 @@ public final class MainActivity extends Activity {
         });
     }
 
+    void hapticTrailMove(double distanceMeters, int durationMs, String kind) {
+        if (haptics != null) haptics.playTrailMove(distanceMeters, durationMs, kind);
+    }
+
+    void hapticTrailCancel() {
+        if (haptics != null) haptics.cancelTrail();
+    }
+
     void recordMapFailure(String message) {
         synchronized (mapFailures) {
             long elapsed = SystemClock.elapsedRealtime() - startedAt;
@@ -1729,6 +1741,42 @@ public final class MainActivity extends Activity {
                     .put("addresses", photoAddressLookup.count())
                     .put("backfill", PhotoBackfillJobService.status(this))
                     .put("bytes", status.bytes).toString());
+        }
+        if (route.startsWith("haptic/")) {
+            String cue = route.substring("haptic/".length());
+            if ("trail-cancel".equals(cue)) {
+                if (haptics != null) haptics.cancelTrail();
+                return json("{}");
+            }
+            if (haptics != null) haptics.playCardCue(cue);
+            return json("{}");
+        }
+        if (route.startsWith("haptic-trail/")) {
+            String[] parts = route.substring("haptic-trail/".length()).split("/");
+            if (parts.length >= 3 && haptics != null) {
+                try {
+                    double dist = Double.parseDouble(parts[0]);
+                    int dur = Integer.parseInt(parts[1]);
+                    String kind = parts[2];
+                    haptics.playTrailMove(dist, dur, kind);
+                } catch (NumberFormatException ignored) { }
+            }
+            return json("{}");
+        }
+        if (route.startsWith("haptic-preference/")) {
+            String[] parts = route.substring("haptic-preference/".length()).split("/");
+            if (parts.length == 2 && haptics != null) {
+                boolean enabled = "on".equals(parts[1]);
+                if ("cards".equals(parts[0])) {
+                    haptics.setCardsEnabled(enabled);
+                    return json("{}");
+                }
+                if ("trail".equals(parts[0])) {
+                    haptics.setTrailEnabled(enabled);
+                    return json("{}");
+                }
+            }
+            return failure(400);
         }
         if (route.startsWith("map-preference/")) {
             String target = route.substring("map-preference/".length());
