@@ -1,6 +1,7 @@
 import CoreLocation
 import MapKit
 import UIKit
+import WebKit
 #if SHIGUANG_AMAP
 import AMapFoundationKit
 import MAMapKit
@@ -72,6 +73,7 @@ final class MobilePosterMap {
     private var pending = false
     private var startedAt: TimeInterval = 0
     private var snapshotter: MKMapSnapshotter?
+    private var googleCapture: GooglePosterWebSession?
     private var timeout: Task<Void, Never>?
     #if SHIGUANG_AMAP
     private var amap: MAMapView?
@@ -111,6 +113,7 @@ final class MobilePosterMap {
             #else
             fail(.unavailable, token: active)
             #endif
+        case .google: captureGoogle(request, token: active)
         case .offline: fail(.unavailable, token: active)
         }
         if let failure { throw failure }
@@ -165,6 +168,8 @@ final class MobilePosterMap {
         timeout = nil
         snapshotter?.cancel()
         snapshotter = nil
+        googleCapture?.close()
+        googleCapture = nil
         #if SHIGUANG_AMAP
         amap?.removeFromSuperview()
         amap = nil
@@ -336,5 +341,136 @@ final class MobilePosterMap {
         pending = false
         releaseCapture()
         preferences.log("原生海报地图截图完成（\(Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1000))毫秒）")
+    }
+
+    private func captureGoogle(_ request: Request, token active: Int) {
+        guard let host, preferences.googleConfigured, let html = MobileGoogleCoord.bundledHostHTML() else {
+            fail(.unavailable, token: active, reason: "谷歌地图未就绪")
+            return
+        }
+        let scale = max(1, host.window?.screen.scale ?? UIScreen.main.scale)
+        let viewSize = CGSize(width: CGFloat(request.width) / scale, height: CGFloat(request.height) / scale)
+        let satellite = request.mapStyle == "satellite"
+        let centerGoogle = MobileGoogleCoord.toGoogle(request.center, satellite: satellite)
+        let zoom = max(2.0, min(20.0, log2(360.0 * request.pixelsPerDegree / (256.0 * Double(scale)))))
+        let dark = host.traitCollection.userInterfaceStyle == .dark
+        let cfg: [String: Any] = [
+            "apiKey": preferences.googleKey,
+            "lat": centerGoogle.latitude,
+            "lng": centerGoogle.longitude,
+            "zoom": zoom,
+            "dark": dark,
+            "satellite": satellite,
+            "simplifyLabels": request.simplifyLabels,
+            "cityNames": request.cityNames,
+            "posterMode": true,
+        ]
+        let session = GooglePosterWebSession(
+            host: host, size: viewSize, html: html, config: cfg,
+            onReady: { [weak self] lat, lng, actualZoom, web in
+                guard let self, self.current(active) else { return }
+                let snapConfig = WKSnapshotConfiguration()
+                snapConfig.rect = CGRect(origin: .zero, size: viewSize)
+                snapConfig.snapshotWidth = NSNumber(value: request.width)
+                web.takeSnapshot(with: snapConfig) { [weak self] image, _ in
+                    Task { @MainActor in
+                        guard let self, self.current(active) else { return }
+                        guard let image else { self.fail(.unavailable, token: active, reason: "谷歌截图为空"); return }
+                        let actualCenterGoogle = CLLocationCoordinate2D(latitude: lat, longitude: lng)
+                        let actualWgs = MobileGoogleCoord.fromGoogle(actualCenterGoogle, satellite: satellite)
+                        let project: (CLLocationCoordinate2D) -> CGPoint = { coord in
+                            let pt = MobileGoogleCoord.project(coord, centerGoogle: actualCenterGoogle,
+                                                               zoom: actualZoom, size: viewSize, satellite: satellite)
+                            return CGPoint(x: pt.x * CGFloat(request.width) / max(1, viewSize.width),
+                                           y: pt.y * CGFloat(request.height) / max(1, viewSize.height))
+                        }
+                        let fallbackScale = MobileGoogleCoord.worldPoints(zoom: actualZoom) * Double(scale) / 360.0
+                        self.complete(request, image: image, center: actualWgs, fallbackScale: fallbackScale,
+                                      project: project, approval: "Google Maps", attributionHeight: Int(ceil(28 * scale)),
+                                      token: active)
+                    }
+                }
+            },
+            onFail: { [weak self] reason in
+                self?.fail(.unavailable, token: active, reason: reason)
+            })
+        googleCapture = session
+    }
+}
+
+@MainActor
+private final class GooglePosterWebSession: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+    private let web: WKWebView
+    private let config: [String: Any]
+    private var onReady: ((Double, Double, Double, WKWebView) -> Void)?
+    private var onFail: ((String) -> Void)?
+    private var closed = false
+
+    init(host: UIView, size: CGSize, html: String, config: [String: Any],
+         onReady: @escaping (Double, Double, Double, WKWebView) -> Void,
+         onFail: @escaping (String) -> Void) {
+        self.config = config
+        self.onReady = onReady
+        self.onFail = onFail
+        let wkConfig = WKWebViewConfiguration()
+        wkConfig.websiteDataStore = .default()
+        wkConfig.userContentController.addUserScript(WKUserScript(
+            source: MobileGoogleCoord.bridgeShimScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        web = WKWebView(frame: CGRect(origin: .zero, size: size), configuration: wkConfig)
+        super.init()
+        wkConfig.userContentController.add(self, name: "ShiguangGoogleMap")
+        web.navigationDelegate = self
+        web.alpha = 0.01
+        web.isUserInteractionEnabled = false
+        host.insertSubview(web, at: 0)
+        web.loadHTMLString(html, baseURL: MobileGoogleCoord.hostBaseURL)
+    }
+
+    func close() {
+        guard !closed else { return }
+        closed = true
+        onReady = nil
+        onFail = nil
+        web.configuration.userContentController.removeScriptMessageHandler(forName: "ShiguangGoogleMap")
+        web.stopLoading()
+        web.removeFromSuperview()
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        guard let url = navigationAction.request.url else { decisionHandler(.cancel); return }
+        if url == MobileGoogleCoord.hostBaseURL || (url.scheme?.lowercased() == "https" && MobileGoogleCoord.isAllowedGoogleHost(url.host)) {
+            decisionHandler(.allow)
+            return
+        }
+        decisionHandler(.cancel)
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard !closed,
+              let data = try? JSONSerialization.data(withJSONObject: config),
+              let json = String(data: data, encoding: .utf8) else { return }
+        web.evaluateJavaScript("window.__sgApi&&window.__sgApi.init(\(json))", completionHandler: nil)
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard !closed, let body = message.body as? [String: Any], let name = body["name"] as? String else { return }
+        let args = body["args"] as? [Any] ?? []
+        switch name {
+        case "onPosterReady":
+            guard args.count >= 3,
+                  let lat = (args[0] as? NSNumber)?.doubleValue,
+                  let lng = (args[1] as? NSNumber)?.doubleValue,
+                  let zoom = (args[2] as? NSNumber)?.doubleValue else {
+                onFail?("谷歌底图视角无效")
+                return
+            }
+            onReady?(lat, lng, zoom, web)
+        case "onAuthFailure":
+            onFail?("谷歌地图 API Key 鉴权失败")
+        case "onError":
+            onFail?(args.first as? String ?? "谷歌海报底图加载失败")
+        default: break
+        }
     }
 }

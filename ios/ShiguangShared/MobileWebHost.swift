@@ -1,3 +1,4 @@
+import CoreHaptics
 import CoreLocation
 import Foundation
 import Network
@@ -6,6 +7,236 @@ import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 import WebKit
+
+/// Tactile feedback engine using Apple CoreHaptics (Taptic Engine) with UIImpactFeedbackGenerator fallback.
+/// Mirrors Android's card gestures and distance/duration-synchronized trail haptics.
+@MainActor
+final class MobileHaptics {
+    private let defaults = UserDefaults.standard
+    private var engine: CHHapticEngine?
+    private var activePlayer: CHHapticPatternPlayer?
+    private var cardsEnabled: Bool
+    private var trailEnabled: Bool
+    private var lastCardCue = ""
+    private var lastCardCueAt: TimeInterval = 0
+
+    init() {
+        cardsEnabled = defaults.object(forKey: "shiguang-haptics-cards") as? Bool ?? true
+        trailEnabled = defaults.object(forKey: "shiguang-haptics-trail") as? Bool ?? true
+        prepareEngine()
+    }
+
+    func setCardsEnabled(_ enabled: Bool) {
+        cardsEnabled = enabled
+        defaults.set(enabled, forKey: "shiguang-haptics-cards")
+    }
+
+    func setTrailEnabled(_ enabled: Bool) {
+        trailEnabled = enabled
+        defaults.set(enabled, forKey: "shiguang-haptics-trail")
+        if !enabled { cancelTrail() }
+    }
+
+    func playCardCue(_ cue: String) {
+        guard cardsEnabled, !cue.isEmpty else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if cue == lastCardCue, now - lastCardCueAt < 0.035 { return }
+        lastCardCue = cue
+        lastCardCueAt = now
+
+        if let events = cardEvents(for: cue), playPattern(events: events, curves: []) { return }
+        let style: UIImpactFeedbackGenerator.FeedbackStyle
+        switch cue {
+        case "card-swipe", "pinch-threshold": style = .light
+        case "pull-threshold": style = .rigid
+        default: style = .medium
+        }
+        let generator = UIImpactFeedbackGenerator(style: style)
+        generator.prepare()
+        generator.impactOccurred(intensity: cue == "card-swipe" ? 0.65 : 0.85)
+    }
+
+    func playTrailMove(distanceMeters: Double, durationMs: Int, kind: String) {
+        guard trailEnabled else { return }
+        let dist = distanceMeters.isFinite && distanceMeters > 0 ? distanceMeters : 0
+        let dur = max(0, min(6000, durationMs))
+        let transfer = kind == "transfer" || dist >= 5_000
+
+        if let (events, curves) = trailEvents(distance: dist, durationMs: dur, transfer: transfer),
+           playPattern(events: events, curves: curves) {
+            return
+        }
+        let generator = UIImpactFeedbackGenerator(style: transfer ? .medium : .light)
+        generator.prepare()
+        generator.impactOccurred(intensity: transfer ? 0.85 : 0.6)
+    }
+
+    func cancelTrail() {
+        try? activePlayer?.stop(atTime: CHHapticTimeImmediate)
+        activePlayer = nil
+    }
+
+    private func prepareEngine() {
+        guard CHHapticEngine.capabilitiesForHardware().supportsHaptics else { return }
+        do {
+            let hapticEngine = try CHHapticEngine()
+            hapticEngine.playsHapticsOnly = true
+            hapticEngine.resetHandler = { [weak self] in
+                Task { @MainActor in try? self?.engine?.start() }
+            }
+            hapticEngine.stoppedHandler = { [weak self] _ in
+                Task { @MainActor in self?.activePlayer = nil }
+            }
+            try hapticEngine.start()
+            engine = hapticEngine
+        } catch {
+            engine = nil
+        }
+    }
+
+    private func playPattern(events: [CHHapticEvent], curves: [CHHapticParameterCurve]) -> Bool {
+        guard !events.isEmpty else { return false }
+        if engine == nil { prepareEngine() }
+        guard let engine else { return false }
+        do {
+            try engine.start()
+            let pattern = try CHHapticPattern(events: events, parameterCurves: curves)
+            let player = try engine.makePlayer(with: pattern)
+            try? activePlayer?.stop(atTime: CHHapticTimeImmediate)
+            try player.start(atTime: CHHapticTimeImmediate)
+            activePlayer = player
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    private func transient(at time: TimeInterval, intensity: Float, sharpness: Float) -> CHHapticEvent {
+        CHHapticEvent(
+            eventType: .hapticTransient,
+            parameters: [
+                CHHapticEventParameter(parameterID: .hapticIntensity, value: max(0.05, min(1, intensity))),
+                CHHapticEventParameter(parameterID: .hapticSharpness, value: max(0.05, min(1, sharpness))),
+            ],
+            relativeTime: max(0, time))
+    }
+
+    private func cardEvents(for cue: String) -> [CHHapticEvent]? {
+        switch cue {
+        case "card-swipe":
+            return [transient(at: 0, intensity: 0.52, sharpness: 0.80)]
+        case "pull-threshold":
+            return [transient(at: 0, intensity: 0.68, sharpness: 0.72)]
+        case "card-refresh":
+            return [
+                transient(at: 0.000, intensity: 0.44, sharpness: 0.72),
+                transient(at: 0.044, intensity: 0.62, sharpness: 0.82),
+                transient(at: 0.092, intensity: 0.82, sharpness: 0.48),
+            ]
+        case "pinch-threshold":
+            return [transient(at: 0, intensity: 0.64, sharpness: 0.76)]
+        case "pinch-open":
+            return [
+                transient(at: 0.000, intensity: 0.54, sharpness: 0.42),
+                transient(at: 0.046, intensity: 0.82, sharpness: 0.74),
+            ]
+        default:
+            return nil
+        }
+    }
+
+    private func trailEvents(distance: Double, durationMs: Int, transfer: Bool) -> ([CHHapticEvent], [CHHapticParameterCurve])? {
+        // 1. Micro / stationary step (< 15m)
+        if distance < 15 && !transfer {
+            return ([transient(at: 0, intensity: 0.42, sharpness: 0.78)], [])
+        }
+        // 2. Cross-city transfer (>= 5km): smooth rising continuous glide + grounded landing
+        if transfer {
+            let km = max(1.0, distance / 1000.0)
+            var budget = 0.25 + min(0.35, log10(km + 1.0) * 0.145)
+            if durationMs > 0 { budget = min(budget, max(0.18, Double(durationMs) / 1000.0 - 0.03)) }
+            let glideDur = max(0.12, min(0.56, budget - 0.045))
+            let peak = Float(min(0.76, 0.58 + log10(km + 1.0) * 0.07))
+            let glide = CHHapticEvent(
+                eventType: .hapticContinuous,
+                parameters: [
+                    CHHapticEventParameter(parameterID: .hapticIntensity, value: peak),
+                    CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.45),
+                ],
+                relativeTime: 0,
+                duration: glideDur)
+            let intensityCurve = CHHapticParameterCurve(
+                parameterID: .hapticIntensityControl,
+                controlPoints: [
+                    .init(relativeTime: 0, value: 0.08),
+                    .init(relativeTime: glideDur * 0.35, value: 0.65),
+                    .init(relativeTime: glideDur * 0.72, value: 0.95),
+                    .init(relativeTime: glideDur, value: 0.05),
+                ],
+                relativeTime: 0)
+            let sharpnessCurve = CHHapticParameterCurve(
+                parameterID: .hapticSharpnessControl,
+                controlPoints: [
+                    .init(relativeTime: 0, value: -0.22),
+                    .init(relativeTime: glideDur * 0.5, value: 0.05),
+                    .init(relativeTime: glideDur, value: 0.28),
+                ],
+                relativeTime: 0)
+            let land = transient(at: glideDur + 0.018, intensity: 0.84, sharpness: 0.48)
+            return ([glide, land], [intensityCurve, sharpnessCurve])
+        }
+        // 3. Short snappy hop (< 350m or fast <= 340ms)
+        if distance < 350 || (durationMs > 0 && durationMs <= 340) {
+            let gap = durationMs > 0 ? max(0.028, min(0.058, Double(durationMs) / 4000.0)) : 0.036
+            return ([
+                transient(at: 0, intensity: 0.52, sharpness: 0.84),
+                transient(at: gap + 0.016, intensity: 0.74, sharpness: 0.50),
+            ], [])
+        }
+        // 4. Short-to-medium road (350m..1400m): nimble watch-crown micro-taps + landing
+        if distance < 1_400 {
+            let ratio = max(0, min(1, (distance - 350) / 1_050))
+            let effective = durationMs > 0 ? max(0.18, min(0.90, Double(durationMs) / 1000.0 - 0.036)) : (0.22 + ratio * 0.32)
+            let cadence = 0.056 + ratio * 0.018
+            let count = max(2, min(7, Int((effective - 0.03) / cadence)))
+            let stride = max(0.044, (effective - 0.03) / Double(count))
+            var events: [CHHapticEvent] = []
+            for i in 0..<count {
+                let frac = count <= 1 ? 0.5 : Double(i) / Double(count - 1)
+                let bell = sin(.pi * (0.20 + 0.60 * frac))
+                events.append(transient(at: Double(i) * stride,
+                                        intensity: Float(0.36 + 0.24 * bell),
+                                        sharpness: Float(0.68 + 0.14 * bell)))
+            }
+            events.append(transient(at: Double(count) * stride, intensity: 0.78, sharpness: 0.50))
+            return (events, [])
+        }
+        // 5. Longer road (1400m..5000m): subtle departure -> smooth continuous road glide -> arrival click
+        let longRatio = max(0, min(1, (distance - 1_400) / 3_600))
+        let effective = durationMs > 0 ? max(0.26, min(1.50, Double(durationMs) / 1000.0 - 0.036)) : (0.42 + longRatio * 0.48)
+        let glideDur = max(0.14, min(1.30, effective - 0.064))
+        let startTick = transient(at: 0, intensity: 0.44, sharpness: 0.76)
+        let glide = CHHapticEvent(
+            eventType: .hapticContinuous,
+            parameters: [
+                CHHapticEventParameter(parameterID: .hapticIntensity, value: Float(0.48 + 0.16 * longRatio)),
+                CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.52),
+            ],
+            relativeTime: 0.028,
+            duration: glideDur)
+        let curve = CHHapticParameterCurve(
+            parameterID: .hapticIntensityControl,
+            controlPoints: [
+                .init(relativeTime: 0, value: 0.12),
+                .init(relativeTime: glideDur * 0.30, value: 0.65),
+                .init(relativeTime: glideDur * 0.72, value: 0.88),
+                .init(relativeTime: glideDur, value: 0.08),
+            ],
+            relativeTime: 0.028)
+        let land = transient(at: 0.028 + glideDur + 0.016, intensity: 0.80, sharpness: 0.50)
+        return ([startTick, glide, land], [curve])
+    }
+}
 
 @MainActor
 private final class MobileWebDiagnostics: NSObject, WKScriptMessageHandler {
@@ -121,6 +352,7 @@ private final class MobileWebContent {
         .resolvingSymlinksInPath().standardizedFileURL
     let catalog = MobilePhotoCatalog()
     let mapPreferences = MobileMapPreferences()
+    let haptics = MobileHaptics()
     let webPreferences = MobileWebPreferences()
     lazy var posterMap = MobilePosterMap(preferences: mapPreferences)
     let artwork = MobileArtwork()
@@ -200,6 +432,8 @@ private final class MobileWebContent {
         case "jpg", "jpeg": mime = "image/jpeg"
         case "gif": mime = "image/gif"
         case "otf": mime = "font/otf"
+        case "woff": mime = "font/woff"
+        case "woff2": mime = "font/woff2"
         case "txt": mime = "text/plain; charset=utf-8"
         default: return .failure(404)
         }
@@ -221,6 +455,7 @@ private final class MobileWebContent {
                 state.mapProvider = mapPreferences.selected.rawValue
                 state.mapProviders = mapPreferences.providers.map(\.rawValue)
                 state.amapConfigured = mapPreferences.amapConfigured
+                state.googleConfigured = mapPreferences.googleConfigured
                 state.addressConsent = photoContext.addressConsent
                 state.birthdayEnabled = photoContext.birthdayEnabled
                 state.weatherEnabled = weather.enabled
@@ -349,6 +584,20 @@ private final class MobileWebContent {
                 guard let generation = Int(parts[1]) else { return .failure(400) }
                 posterMap.cancel(generation: generation, id: parts.count == 3 ? Int(parts[2]) : nil, sessionPath: sessionPath)
                 return .rawJSON("{}")
+            case "haptic" where parts.count == 2:
+                if parts[1] == "trail-cancel" { haptics.cancelTrail() }
+                else { haptics.playCardCue(parts[1]) }
+                return .rawJSON("{}")
+            case "haptic-trail" where parts.count == 4:
+                if let dist = Double(parts[1]), let dur = Int(parts[2]) {
+                    haptics.playTrailMove(distanceMeters: dist, durationMs: dur, kind: parts[3])
+                }
+                return .rawJSON("{}")
+            case "haptic-preference" where parts.count == 3:
+                let enabled = parts[2] == "on"
+                if parts[1] == "cards" { haptics.setCardsEnabled(enabled); return .rawJSON("{}") }
+                if parts[1] == "trail" { haptics.setTrailEnabled(enabled); return .rawJSON("{}") }
+                return .failure(400)
             default: return .failure(501)
             }
         } catch MobileCatalogError.denied { return .failure(403) }
@@ -600,7 +849,7 @@ final class MobileAlbumController: UIViewController, WKNavigationDelegate, PHPho
             web.bottomAnchor.constraint(equalTo: safe.bottomAnchor),
         ])
         nativeMap = MobileNativeMap(parent: view, web: web, preferences: content.mapPreferences,
-                                    catalog: content.catalog, artwork: content.artwork) { [weak self] name, detail in self?.event(name, detail: detail) }
+                                    catalog: content.catalog, artwork: content.artwork, haptics: content.haptics) { [weak self] name, detail in self?.event(name, detail: detail) }
         content.mapCommand = { [weak self] value in self?.nativeMap?.command(value) }
         content.mapProviderChanged = { [weak self] in
             self?.nativeMap?.providerChanged()
@@ -818,6 +1067,7 @@ final class MobileAlbumController: UIViewController, WKNavigationDelegate, PHPho
         case "settings":
             if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
         case "map-settings": configureAMap()
+        case "google-map-settings": configureGoogleMap()
         case "widget-pin":
             content.widget.refresh(force: true)
             let message = content.widget.available
@@ -1065,6 +1315,50 @@ final class MobileAlbumController: UIViewController, WKNavigationDelegate, PHPho
             self.content.photoContext.cancelAMapQueries()
             self.content.mapPreferences.saveAMapKey(value)
             self.content.mapPreferences.select(.amap)
+            self.content.mapProviderChanged?()
+            self.event("album-map-config", detail: true)
+        })
+        present(alert, animated: true)
+    }
+
+    private func configureGoogleMap() {
+        guard content.mapPreferences.providers.contains(.google) else { return }
+        let hasBundled = !content.mapPreferences.bundledGoogleKey.isEmpty
+        let alert = UIAlertController(
+            title: "谷歌地图授权",
+            message: "谷歌 Maps JavaScript API 会在独立隔离视图中加载当前视野底图，中国大陆道路底图自动启用 WGS-84 ↔ GCJ-02 纠偏，不会上传照片或本地索引。\(hasBundled ? "可使用内置 Key 或录入自定义 Maps JavaScript API Key。" : "请录入在 Google Cloud 启用的 Maps JavaScript API Key。")",
+            preferredStyle: .alert)
+        alert.addTextField { field in
+            field.isSecureTextEntry = true
+            field.text = self.content.mapPreferences.customGoogleKey
+            field.placeholder = "AIza... Maps JavaScript API Key"
+        }
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+        if hasBundled {
+            alert.addAction(UIAlertAction(title: "同意并使用内置 Key", style: .default) { [weak self] _ in
+                guard let self, self.content.mapPreferences.useBundledGoogleKey() else { return }
+                self.content.mapPreferences.select(.google)
+                self.content.mapProviderChanged?()
+                self.event("album-map-config", detail: true)
+            })
+        }
+        if content.mapPreferences.googleConfigured {
+            alert.addAction(UIAlertAction(title: "停用谷歌地图", style: .destructive) { [weak self] _ in
+                self?.content.mapPreferences.disableGoogle()
+                self?.content.mapProviderChanged?()
+                self?.event("album-map-config", detail: true)
+            })
+        }
+        alert.addAction(UIAlertAction(title: "同意并保存 Key", style: .default) { [weak self, weak alert] _ in
+            guard let self, let value = alert?.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  MobileGoogleCoord.isValidApiKey(value) else {
+                let error = UIAlertController(title: "Key 格式不正确", message: "请输入有效的 Google Maps JavaScript API Key。", preferredStyle: .alert)
+                error.addAction(UIAlertAction(title: "完成", style: .default))
+                self?.present(error, animated: true)
+                return
+            }
+            self.content.mapPreferences.saveGoogleKey(value)
+            self.content.mapPreferences.select(.google)
             self.content.mapProviderChanged?()
             self.event("album-map-config", detail: true)
         })

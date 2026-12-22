@@ -306,7 +306,7 @@ function App() {
   const [resolvingAddress, setResolvingAddress] = useState<string>();
   const [startupEnabled, setStartupEnabled] = useState(() => localStorage.getItem('shiguang-disable-startup') !== 'true');
   const [startup, setStartup] = useState(startupEnabled);
-  const [startupHome, setStartupHome] = useState(() => !isiOS && localStorage.getItem(startupHomeKey) === 'photos' ? 'photos' : 'map');
+  const [startupHome, setStartupHome] = useState(() => localStorage.getItem(startupHomeKey) === 'photos' ? 'photos' : 'map');
   const [randomHome, setRandomHome] = useState(startupHome === 'photos');
   const [randomHomeExiting, setRandomHomeExiting] = useState(false);
   const [mapEntering, setMapEntering] = useState(false);
@@ -340,10 +340,10 @@ function App() {
     });
   };
   useEffect(() => {
-    if (!path || isiOS) return;
+    if (!path) return;
     syncHapticPreference(path, 'cards', hapticCards);
     syncHapticPreference(path, 'trail', hapticTrail);
-  }, [path, isiOS]);
+  }, [path]);
   const randomHomeVisible = randomHome && !startup && !dayOnMap;
   const [showTrailLine, setShowTrailLine] = useState(() => localStorage.getItem('shiguang-hide-trail') !== 'true');
   const [showTrailPhoto, setShowTrailPhoto] = useState(() => localStorage.getItem('shiguang-hide-trail-photo') !== 'true');
@@ -351,7 +351,7 @@ function App() {
   const dayPoems = useMemo(() => new globalThis.Map<string, MemoryPoem>(), [album?.id, privacyEnabled]);
   const [poemSeed] = useState(() => Math.floor(Math.random() * 0x100000000));
   const [poemCatalog, setPoemCatalog] = useState<readonly MemoryPoem[]>();
-  const needsPoetry = !isiOS && (randomHome || Boolean(opened));
+  const needsPoetry = randomHome || Boolean(opened);
   useEffect(() => {
     if (!needsPoetry || poemCatalog) return;
     const controller = new AbortController();
@@ -1042,7 +1042,7 @@ function App() {
   }, [dayOnMap, overviewFit, anniversary, range, loading, located, pending, scanPaused, positionError]);
   const scanning = Boolean((place || bounds || target?.filterViewport) && pending && !positionError && !scanPaused && !cacheWorking);
   const selectedPhoto = opened ? shown.find(photo => photo.id === opened) ?? timePhotos.find(photo => photo.id === opened)
-    ?? (!isiOS ? photos.find(photo => photo.id === opened) : undefined) : undefined;
+    ?? photos.find(photo => photo.id === opened) : undefined;
   const selectedPosition = selectedPhoto && photoPosition(selectedPhoto);
   const previewNeighbors = useMemo(() => selectedPhoto && showEstimatedLocations && access?.location
     ? reader.current?.neighbors(selectedPhoto) : undefined, [selectedPhoto, showEstimatedLocations, access?.location]);
@@ -1076,8 +1076,8 @@ function App() {
     : undefined;
   const previewPhotos = randomHomeVisible ? (randomPreviewPhotos?.some(photo => photo.id === opened) ? randomPreviewPhotos
     : datePhotos.some(photo => photo.id === opened) ? datePhotos : photos) : opened && shown.some(photo => photo.id === opened) ? shown
-    : !isiOS && opened && !timePhotos.some(photo => photo.id === opened) ? photos : timePhotos;
-  const previewDay = !isiOS && selectedPhoto ? captureDay(selectedPhoto) : undefined;
+    : opened && !timePhotos.some(photo => photo.id === opened) ? photos : timePhotos;
+  const previewDay = selectedPhoto ? captureDay(selectedPhoto) : undefined;
   const previewId = preview?.id;
   const previewLat = preview?.lat, previewLng = preview?.lng;
   const cachedAddress = previewId ? addresses[previewId] : undefined;
@@ -1467,7 +1467,7 @@ function App() {
   const isMapCovered = startup || randomHomeVisible || panel || discoveryOpen || albumPickerOpen || searching || calendarOpen || weatherFilterOpen || iconPicker || speedPicker || cacheOpen || roadOpen || connectionsOpen || choiceOpen || playbackOptionsOpen || mapTextSettingsOpen || trailStyleOpen || privacyCoverOpen || Boolean(opened || shareSource || replayReview);
   const offlineHapticStep = useRef<{ id: number; seek: number; step: number } | undefined>(undefined);
   useEffect(() => {
-    if (online || isiOS) return;
+    if (online) return;
     if (!playback || playback.status !== 'playing' || roadMatching || !activePage || isMapCovered || seekDraft !== null) {
       if (offlineHapticStep.current) cancelTrailHaptic(path);
       offlineHapticStep.current = playback ? { id: playback.id, seek: playback.seek, step: playback.step } : undefined;
@@ -1489,7 +1489,7 @@ function App() {
     }
     const dur = reducedMotion ? 0 : (currentEdge?.kind === 'road' ? roadMoveMs : Math.round(baseIntervalMs * .72));
     triggerOfflineTrailHaptic(path, hapticTrail, dist, dur, edge?.kind ?? 'local');
-  }, [online, isiOS, path, hapticTrail, playback?.id, playback?.seek, playback?.step, playback?.status, roadMatching, activePage, isMapCovered, seekDraft, currentEdge, roadMoveMs, baseIntervalMs, reducedMotion]);
+  }, [online, path, hapticTrail, playback?.id, playback?.seek, playback?.step, playback?.status, roadMatching, activePage, isMapCovered, seekDraft, currentEdge, roadMoveMs, baseIntervalMs, reducedMotion]);
   const replay = usePlaybackVideo({ path, id: playback?.recordingId, enabled: recordPlayback,
     finished: playback?.status === 'finished', ready: deliveryReady && (!online || mapReady),
     playing: playback?.status === 'playing' && activePage && !isMapCovered && !roadMatching && !waitingForBasemap && seekDraft === null,
@@ -1824,7 +1824,7 @@ function App() {
   const settings = panel && <section className="chooser settings-page" aria-label="设置" inert={cacheOpen || roadOpen || iconPicker || festivalPicker || mapTextSettingsOpen || trailStyleOpen || privacyCoverOpen}>
     <header><button className="icon-button settings-back" aria-label="返回" onClick={() => setPanel(false)}><ArrowLeft/></button><strong>设置</strong></header>
     <div className="settings-options"><SkinPicker value={skin} onChange={chooseSkin}/></div>
-    {!isiOS && <div className="settings-options">
+    <div className="settings-options">
       <div className="default-album-setting"><span>启动首页</span>
         <ChoiceSelect label="启动首页" value={startupHome} options={homeOptions} onOpenChange={setChoiceOpen}
           onChange={value => {
@@ -1856,7 +1856,7 @@ function App() {
       </div>
       <label className="native-setting-row"><span>卡片与捏合触感反馈</span><input type="checkbox" checked={hapticCards}
         onChange={event => setHapticCards(event.target.checked, true)}/></label>
-    </div>}
+    </div>
     {access && <div className="map-option">
       {access.mapProviders ? <>
         <ChoiceSelect label="地图底图" value={online ? mapProvider : 'offline'} onOpenChange={setChoiceOpen}
@@ -1943,8 +1943,8 @@ function App() {
       <label className="native-setting-row"><span>沿道路移动并跟随视角</span><input type="checkbox" checked={roadFollowing} onChange={event => {
         setRoadFollowing(event.target.checked); localStorage.setItem('shiguang-road-follow', String(event.target.checked));
       }}/></label>
-      {!isiOS && <label className="native-setting-row"><span>轨迹移动触感反馈</span><input type="checkbox" checked={hapticTrail}
-        onChange={event => setHapticTrail(event.target.checked, true)}/></label>}
+      <label className="native-setting-row"><span>轨迹移动触感反馈</span><input type="checkbox" checked={hapticTrail}
+        onChange={event => setHapticTrail(event.target.checked, true)}/></label>
       <div className="native-setting-row context-route-setting"><span>路线移动最长时间</span>
         <ChoiceSelect label="路线移动最长时间" value={String(roadMoveLimit)} disabled={!roadFollowing} onOpenChange={setChoiceOpen}
           options={ROAD_MOVE_LIMITS.map(limit => ({value:String(limit),label:`${limit / 1000} 秒`}))} onChange={value => {
@@ -2042,7 +2042,7 @@ function App() {
 
   const title = loading ? '正在打开相册…' : scrolled && visible[0] ? formatPhotoDate(visible[0])
     : scanning && !shown.length ? '正在查找照片…' : shown.length.toLocaleString() + ' 张照片';
-  const showRandomHomeEntry = !isiOS && !dayOnMap && !playback && !playbackMessage;
+  const showRandomHomeEntry = !dayOnMap && !playback && !playbackMessage;
   const randomWaitingForPositions = randomPreferences.location === 'only' && !scanPaused && !positionError
     && coordinateProgress && coordinateProgress.resolved < coordinateProgress.total;
   const playbackDock = (playback || playbackMessage) && <section className="trail-status" aria-label="轨迹回放">
@@ -2166,10 +2166,10 @@ function App() {
         localStorage.setItem('shiguang-hide-trail', String(!event.target.checked));
       }}/>
     </label>
-    {!isiOS && <label className="playback-option-row">
+    <label className="playback-option-row">
       <span>轨迹移动触感反馈</span><input type="checkbox" checked={hapticTrail}
         onChange={event => setHapticTrail(event.target.checked, true)}/>
-    </label>}
+    </label>
     <button className="playback-option-row" type="button" onClick={() => {
       setPlaybackOptionsOpen(false); setTrailStyleOpen(true);
     }}><span>轨迹线样式</span><ChevronRight size={18}/></button>
@@ -2371,7 +2371,7 @@ function App() {
       onSettings={openSettings} onMap={openMapFromRandom} onTrail={openTrailFromRandom}/>}
     {preview && <PhotoViewer photo={preview} photos={previewPhotos}
       onClose={() => setOpened(undefined)} onChange={photo => setOpened(photo.id)}
-      allowLayers={!isiOS}
+      allowLayers={true}
       poemFor={poemFor}
       onOpenDay={previewDay && !dayOnMap ? () => {
         setDayReview({ date: previewDay, anchorId: preview.id, view: 'album' });

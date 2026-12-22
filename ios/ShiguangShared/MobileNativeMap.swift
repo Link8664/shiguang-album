@@ -94,6 +94,7 @@ private struct MobileAdaptiveCamera {
 private final class MobileMapArt: UIView {
     weak var surface: MobileMapSurface?
     var heat: [MobileHeatPoint] = []
+    var renderHeat = true
     var paths: [MobileRoutePath] = []
     var trailColor = UIColor(red: 0.73, green: 0.27, blue: 0.11, alpha: 1)
     var trailWidth: CGFloat = 4
@@ -105,8 +106,8 @@ private final class MobileMapArt: UIView {
                       UIColor(red: 0.92, green: 0.83, blue: 0.49, alpha: 0.72).cgColor,
                       UIColor(red: 0.34, green: 0.78, blue: 0.74, alpha: 0.48).cgColor,
                       UIColor(red: 0.52, green: 0.44, blue: 0.81, alpha: 0).cgColor]
-        if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors as CFArray,
-                                     locations: [0, 0.34, 0.65, 1]) {
+        if renderHeat, let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors as CFArray,
+                                                 locations: [0, 0.34, 0.65, 1]) {
             for sample in heat {
                 let center = surface.project(sample.coordinate)
                 let weight = log(Double(max(1, sample.count)))
@@ -265,6 +266,7 @@ final class MobileNativeMap: NSObject, UIGestureRecognizerDelegate {
     private let preferences: MobileMapPreferences
     private let catalog: MobilePhotoCatalog
     private let artwork: MobileArtwork
+    private let haptics: MobileHaptics
     private weak var parent: UIView?
     private weak var web: WKWebView?
     private let emit: (String, Any) -> Void
@@ -336,14 +338,19 @@ final class MobileNativeMap: NSObject, UIGestureRecognizerDelegate {
     private var simplifyLabels = false
     private var trailLight = "#bb461b"
     private var trailDark = "#ffac62"
+    private var mapElements: [String: Bool] = [
+        "cities": true, "roads": true, "poi": false, "transit": false, "parks": false, "soften": true,
+    ]
 
     init(parent: UIView, web: WKWebView, preferences: MobileMapPreferences,
-         catalog: MobilePhotoCatalog, artwork: MobileArtwork, emit: @escaping (String, Any) -> Void) {
+         catalog: MobilePhotoCatalog, artwork: MobileArtwork, haptics: MobileHaptics,
+         emit: @escaping (String, Any) -> Void) {
         self.parent = parent
         self.web = web
         self.preferences = preferences
         self.catalog = catalog
         self.artwork = artwork
+        self.haptics = haptics
         self.emit = emit
         super.init()
         container.clipsToBounds = true
@@ -443,6 +450,15 @@ final class MobileNativeMap: NSObject, UIGestureRecognizerDelegate {
         case "trail": updateTrail(value)
         case "map-style":
             if let raw = value["style"] as? String, let style = MobileMapStyle(rawValue: raw) { changeMapStyle(style) }
+        case "map-elements":
+            if let elements = value["elements"] as? [String: Any] {
+                var updated = mapElements
+                for (key, rawVal) in elements {
+                    if let flag = rawVal as? Bool { updated[key] = flag }
+                }
+                mapElements = updated
+                surface?.setMapElements(updated)
+            }
         case "trail-style":
             simplifyLabels = value["simplifyLabels"] as? Bool == true
             trailLight = value["light"] as? String ?? trailLight
@@ -489,9 +505,11 @@ final class MobileNativeMap: NSObject, UIGestureRecognizerDelegate {
         cancelRenderWait()
         stopCameraMotion(restore: false, acknowledge: false)
         stopTrailMotion(finish: false)
+        haptics.cancelTrail()
         loadTimeout?.cancel()
         bubbleTask?.cancel()
         search?.cancel()
+        surface?.tearDown()
         surface?.view.removeFromSuperview()
         surface = nil; provider = nil; art.surface = nil
         art.removeFromSuperview(); readout.removeFromSuperview(); bubble.removeFromSuperview()
@@ -505,7 +523,7 @@ final class MobileNativeMap: NSObject, UIGestureRecognizerDelegate {
         route = 0; routeTrip = 0; routeHasEdges = false
         routePoints.removeAll(); routeBreaks.removeAll(); routeEdges.removeAll()
         lastTrailStep = nil; lastTrailSeek = 0
-        art.paths = []; art.heat = []; focusedPhoto = nil; bubblePoint = nil; focusScope = ""
+        art.paths = []; art.heat = []; art.renderHeat = true; focusedPhoto = nil; bubblePoint = nil; focusScope = ""
         readout.setMapVisible(false)
         readout.update(nil); bubble.isHidden = true; privacyCover = nil
         fingersDown = false; userRegionChanging = false; manualCommand = false
@@ -546,6 +564,7 @@ final class MobileNativeMap: NSObject, UIGestureRecognizerDelegate {
         let next = preferences.selected
         var announceReady = false
         if surface == nil || provider != next {
+            surface?.tearDown()
             surface?.view.removeFromSuperview()
             switch next {
             case .apple: surface = AppleMapSurface()
@@ -555,10 +574,14 @@ final class MobileNativeMap: NSObject, UIGestureRecognizerDelegate {
                 #else
                 surface = nil
                 #endif
+            case .google:
+                surface = preferences.googleConfigured ? GoogleMapSurface(apiKey: preferences.googleKey) : nil
             case .offline: surface = nil
             }
             guard let surface else { failed("在线地图暂时不可用"); return }
             provider = next
+            surface.setMapElements(mapElements)
+            art.renderHeat = !surface.rendersHeatmapInternally
             updateAppearance()
             preferences.log("开始加载 \(next.rawValue) 原生底图")
             surface.view.frame = container.bounds
@@ -569,8 +592,11 @@ final class MobileNativeMap: NSObject, UIGestureRecognizerDelegate {
             container.addSubview(marker); container.addSubview(markerImage)
             container.addSubview(loadingMap)
             container.addSubview(zoomIn); container.addSubview(zoomOut)
-            loadingMap.text = next == .apple ? "正在加载苹果地图…" : "正在加载高德地图…"
+            loadingMap.text = next == .apple ? "正在加载苹果地图…" : next == .google ? "正在加载谷歌地图…" : "正在加载高德地图…"
             loadingMap.isHidden = false
+            if surface.rendersHeatmapInternally, !art.heat.isEmpty {
+                surface.setHeatmap(art.heat.map { ($0.coordinate, $0.count) }, visible: route == 0)
+            }
             surface.onChange = { [weak self] user in self?.changed(user: user) }
             surface.onInteraction = { [weak self] moving in self?.mapInteraction(moving) }
             surface.onLoaded = { [weak self] in
@@ -687,6 +713,9 @@ final class MobileNativeMap: NSObject, UIGestureRecognizerDelegate {
             guard values.count == 3, let coordinate = validCoordinate(values[0] / 100_000, values[1] / 100_000),
                   values[2].isFinite, values[2] >= 1, values[2] <= Double(Int32.max) else { return nil }
             return MobileHeatPoint(coordinate: coordinate, count: Int(values[2]))
+        }
+        if let surface, surface.rendersHeatmapInternally {
+            surface.setHeatmap(art.heat.map { ($0.coordinate, $0.count) }, visible: route == 0)
         }
         art.setNeedsDisplay()
         emit("album-map-heat-ready", [sequence])
@@ -1565,6 +1594,7 @@ final class MobileNativeMap: NSObject, UIGestureRecognizerDelegate {
         guard let total = distances.last, total.isFinite, total > 0.1 else { return false }
         trailMotion = TrailMotion(started: ProcessInfo.processInfo.systemUptime, duration: duration, path: path,
                                   distances: distances, completedPaths: completedPaths, showLine: showLine, roadFollow: roadFollow)
+        haptics.playTrailMove(distanceMeters: total, durationMs: Int((duration * 1000).rounded()), kind: path.kind.rawValue)
         startTrailTimer()
         renderTrailMotion()
         return true
@@ -1606,6 +1636,7 @@ final class MobileNativeMap: NSObject, UIGestureRecognizerDelegate {
         trailTimer = nil
         let motion = trailMotion
         trailMotion = nil
+        if !finish { haptics.cancelTrail() }
         guard finish, let motion, let endpoint = motion.path.points.last else { return }
         markerPoint = endpoint
         art.paths = motion.showLine ? motion.completedPaths + [motion.path] : []

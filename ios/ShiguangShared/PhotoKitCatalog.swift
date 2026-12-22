@@ -12,6 +12,7 @@ struct MobilePhotoAccess: Encodable {
     var mapProvider = "offline"
     var mapProviders: [String] = []
     var amapConfigured = false
+    var googleConfigured = false
     var addressConsent = false
     var weatherEnabled = false
     var birthdayEnabled = false

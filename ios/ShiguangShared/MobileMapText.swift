@@ -207,41 +207,157 @@ final class MobileMapText: UIView {
             context.drawRadialGradient(gradient, startCenter: .zero, startRadius: 0, endCenter: .zero, endRadius: 1, options: [])
             context.restoreGState()
         }
+        func drawLensDrop(x: CGFloat, y: CGFloat, radius: CGFloat, stretch: CGFloat, alpha: CGFloat, darkMode: Bool) {
+            guard radius >= 1.5, alpha > 0.02 else { return }
+            let rx = radius
+            let ry = radius * stretch
+            let rect = CGRect(x: x - rx, y: y - ry, width: rx * 2, height: ry * 2)
+            // Soft outer shadow giving physical glass lens depth
+            context.saveGState()
+            context.setFillColor(color(0x0c1a26, alpha: (darkMode ? 0.34 : 0.17) * alpha).cgColor)
+            context.fillEllipse(in: rect.offsetBy(dx: rx * 0.10, dy: ry * 0.16))
+            // Refractive translucent water body
+            let bodyPath = UIBezierPath(ovalIn: rect)
+            context.addPath(bodyPath.cgPath)
+            context.clip()
+            let topTint = color(darkMode ? 0x162a3d : 0x5c7c92, alpha: (darkMode ? 0.36 : 0.18) * alpha).cgColor
+            let midTint = color(darkMode ? 0xaad4f5 : 0xf4fbff, alpha: (darkMode ? 0.18 : 0.24) * alpha).cgColor
+            let caustic = color(darkMode ? 0xdff2ff : 0xffffff, alpha: (darkMode ? 0.62 : 0.74) * alpha).cgColor
+            if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                                     colors: [topTint, midTint, caustic] as CFArray,
+                                     locations: [0.0, 0.56, 1.0]) {
+                context.drawLinearGradient(grad,
+                                           start: CGPoint(x: x - rx * 0.2, y: y - ry),
+                                           end: CGPoint(x: x + rx * 0.2, y: y + ry),
+                                           options: [])
+            }
+            context.restoreGState()
+            // Subtle refractive glass rim
+            context.setStrokeColor(color(darkMode ? 0xcce8ff : 0xffffff, alpha: (darkMode ? 0.34 : 0.56) * alpha).cgColor)
+            context.setLineWidth(max(0.7, radius * 0.12))
+            context.strokeEllipse(in: rect)
+            // Crisp top-left specular glint
+            let glintR = max(0.85, radius * 0.24)
+            let glintRect = CGRect(x: x - rx * 0.38 - glintR, y: y - ry * 0.40 - glintR * 0.8,
+                                   width: glintR * 2, height: glintR * 1.55)
+            context.setFillColor(color(0xffffff, alpha: (darkMode ? 0.78 : 0.90) * alpha).cgColor)
+            context.fillEllipse(in: glintRect)
+        }
         if weatherThermal == "hot" { glow(0xffd998, 0.29, 0.24, 0, 0.67, 0.60) }
         if weatherThermal == "cold" { glow(0xa8cde2, 0.30, 0.76, 0, 0.67, 0.60) }
         switch weatherKind {
-        case "sun": glow(0xffd998, 0.29, 0.86 + drift * 0.045, 0.08, 0.57, 0.60)
+        case "sun":
+            let sunX = 0.84 + drift * 0.04
+            glow(0xffd998, 0.34, sunX, 0.07, 0.62, 0.62)
+            glow(0xfff1c9, 0.24, sunX - 0.04, 0.12, 0.28, 0.28)
+            // Subtle warm optical lens-flare rings along diagonal axis
+            for ring in 0..<3 {
+                let frac = CGFloat(ring + 1) * 0.18
+                let cx = (sunX - frac * 0.52) * w
+                let cy = (0.08 + frac * 0.44) * h
+                let r = CGFloat(14 + ring * 10)
+                let a = (0.14 - CGFloat(ring) * 0.032) * (0.85 + 0.15 * sin(time * 0.7 + Double(ring)))
+                context.setStrokeColor(color(0xffe6b0, alpha: a).cgColor)
+                context.setLineWidth(1.2)
+                context.strokeEllipse(in: CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2))
+            }
         case "cloud":
             glow(dark ? 0x304464 : 0xa8cde2, 0.30, 0.26 + drift * 0.12, 0.14, 0.76, 0.30)
             glow(0xa8cde2, 0.30, 0.82 - drift * 0.075, 0.32, 0.62, 0.24)
         case "fog":
-            glow(0xe5f5f3, 0.38, 0.20 + drift * 0.13, 0.33, 0.74, 0.30)
-            glow(0xe5f5f3, 0.38, 0.88 - drift * 0.10, 0.66, 0.73, 0.30)
+            glow(0xe5f5f3, 0.40, 0.20 + drift * 0.13, 0.26, 0.78, 0.28)
+            glow(0xedf7f5, 0.34, 0.84 - drift * 0.11, 0.52, 0.76, 0.30)
+            glow(0xe2f2f0, 0.36, 0.36 + drift * 0.09, 0.78, 0.82, 0.28)
         case "rain", "storm":
             let storm = weatherKind == "storm"
-            glow(dark || storm ? 0x304464 : 0xa8cde2, 0.32, 0.62 - drift * 0.10, 0.34, 0.77, 0.26)
-            context.setStrokeColor(color(dark ? 0xd2eafb : 0x709aaf, alpha: 0.6).cgColor)
+            glow(dark || storm ? 0x263a56 : 0x9ec4d9, storm ? 0.36 : 0.28, 0.60 - drift * 0.10, 0.30, 0.80, 0.32)
+            // 1) Depth-layered rain streaks
             context.setLineCap(.round)
-            context.setLineWidth(1)
-            for index in 0..<(storm ? 34 : 26) {
-                let depth = 0.65 + Double(index % 5) * 0.17
-                let phase = (Double(index * 47 % 101) / 101 + time * (storm ? 0.84 : 0.62) * depth).truncatingRemainder(dividingBy: 1)
-                let x = CGFloat((index * 37 + 9) % 101) / 101 * w + (1 - phase) * w * 0.14
+            let streakCount = storm ? 36 : 24
+            for index in 0..<streakCount {
+                let depth = 0.62 + Double(index % 5) * 0.18
+                let phase = (Double(index * 47 % 101) / 101 + time * (storm ? 0.90 : 0.66) * depth).truncatingRemainder(dividingBy: 1)
+                let x = CGFloat((index * 37 + 9) % 101) / 101 * w + (1 - phase) * w * 0.12
                 let y = phase * h
-                let length = (storm ? 19 : 14) * depth
-                context.move(to: CGPoint(x: x + length * 0.22, y: y - length))
+                let length = (storm ? 21 : 15) * depth
+                context.setStrokeColor(color(dark ? 0xd2eafb : 0x6f99ae, alpha: CGFloat(0.24 + 0.32 * (depth - 0.5))).cgColor)
+                context.setLineWidth(CGFloat(0.8 + 0.55 * depth))
+                context.move(to: CGPoint(x: x + length * 0.20, y: y - length))
                 context.addLine(to: CGPoint(x: x, y: y))
+                context.strokePath()
             }
-            context.strokePath()
+            // 2) Static/pulsing refractive water droplets clinging to the camera lens
+            let staticCount = storm ? 16 : 11
+            for i in 0..<staticCount {
+                let seedA = Double((i * 73 + 19) % 97) / 97.0
+                let seedB = Double((i * 41 + 11) % 89) / 89.0
+                let cycle = (seedA * 4.2 + time * 0.14).truncatingRemainder(dividingBy: 1.0)
+                let fade = min(1.0, cycle * 5.0) * min(1.0, (1.0 - cycle) * 4.0)
+                let rx = CGFloat(0.06 + seedA * 0.88) * w
+                let ry = CGFloat(0.08 + seedB * 0.82) * h
+                let radius = CGFloat(3.4 + Double(i % 4) * 1.9) * CGFloat(0.85 + 0.15 * fade)
+                drawLensDrop(x: rx, y: ry, radius: radius, stretch: 1.12, alpha: CGFloat(fade * 0.92), darkMode: dark)
+            }
+            // 3) Heavy gravity-rolling lens drops with wet micro-bead wakes
+            let rollerCount = storm ? 6 : 4
+            for i in 0..<rollerCount {
+                let lane = Double((i * 59 + 17) % 83) / 83.0
+                let speed = 0.085 + Double(i % 3) * 0.028
+                let rawPhase = (lane * 3.1 + time * speed).truncatingRemainder(dividingBy: 1.0)
+                // Stick-slip gravity acceleration curve
+                let slip = pow(rawPhase, 1.38)
+                let x = CGFloat(0.10 + lane * 0.80) * w + CGFloat(sin(rawPhase * 9.0 + Double(i) * 2.1) * 4.2)
+                let y = CGFloat(-0.04 + slip * 1.08) * h
+                let headR = CGFloat(5.2 + Double(i % 3) * 1.6)
+                // Wet wake beads trailing behind the rolling droplet
+                for trail in 1...4 {
+                    let tf = max(0.0, rawPhase - Double(trail) * 0.038)
+                    let ts = pow(tf, 1.38)
+                    let tx = CGFloat(0.10 + lane * 0.80) * w + CGFloat(sin(tf * 9.0 + Double(i) * 2.1) * 4.2)
+                    let ty = CGFloat(-0.04 + ts * 1.08) * h
+                    let tr = max(1.4, headR * CGFloat(0.46 - Double(trail) * 0.08))
+                    drawLensDrop(x: tx, y: ty, radius: tr, stretch: 1.05, alpha: CGFloat(0.55 - Double(trail) * 0.11), darkMode: dark)
+                }
+                drawLensDrop(x: x, y: y, radius: headR, stretch: 1.28, alpha: 0.96, darkMode: dark)
+            }
+            // 4) Radial glass impact crown splashes
+            let splashCount = storm ? 7 : 5
+            for i in 0..<splashCount {
+                let rate = storm ? 0.82 : 0.58
+                let phase = (Double((i * 61 + 7) % 89) / 89.0 + time * rate).truncatingRemainder(dividingBy: 1.0)
+                guard phase < 0.42 else { continue }
+                let norm = phase / 0.42
+                let alpha = CGFloat((1.0 - norm) * (1.0 - norm))
+                let sx = CGFloat(Double((i * 53 + 23) % 91) / 91.0 * 0.84 + 0.08) * w
+                let sy = CGFloat(Double((i * 31 + 13) % 79) / 79.0 * 0.78 + 0.10) * h
+                let ringR = CGFloat(3.0 + norm * (storm ? 19.0 : 14.0))
+                context.setStrokeColor(color(dark ? 0xdff2ff : 0xffffff, alpha: alpha * (dark ? 0.52 : 0.72)).cgColor)
+                context.setLineWidth(max(0.7, 1.5 * (1 - CGFloat(norm))))
+                context.strokeEllipse(in: CGRect(x: sx - ringR, y: sy - ringR * 0.86, width: ringR * 2, height: ringR * 1.72))
+                for spoke in 0..<6 {
+                    let angle = Double(spoke) * (.pi / 3.0) + Double(i) * 0.5
+                    let dist = ringR * 1.18
+                    let dx = sx + CGFloat(cos(angle)) * dist
+                    let dy = sy + CGFloat(sin(angle)) * dist * 0.86
+                    let bead = max(0.9, 2.0 * (1 - CGFloat(norm)))
+                    context.setFillColor(color(dark ? 0xe4f5ff : 0xffffff, alpha: alpha * 0.82).cgColor)
+                    context.fillEllipse(in: CGRect(x: dx - bead, y: dy - bead, width: bead * 2, height: bead * 2))
+                }
+            }
         case "snow":
             glow(0xa8cde2, 0.30, 0.65, 0.03, 0.70, 0.64)
-            color(0xf8fcff, alpha: 0.8).setFill()
-            for index in 0..<24 {
-                let depth = 0.65 + Double(index % 4) * 0.22
-                let phase = (Double(index * 47 % 101) / 101 + time * 0.12 * depth).truncatingRemainder(dividingBy: 1)
-                let x = CGFloat(index * 37 % 101) / 101 * w + sin(time * 0.75 + Double(index)) * 7
-                let radius = 2 * depth
-                UIBezierPath(ovalIn: CGRect(x: x - radius, y: phase * h - radius, width: 2 * radius, height: 2 * radius)).fill()
+            for index in 0..<28 {
+                let depth = 0.55 + Double(index % 4) * 0.28
+                let phase = (Double(index * 47 % 101) / 101 + time * 0.11 * depth).truncatingRemainder(dividingBy: 1)
+                let x = CGFloat(index * 37 % 101) / 101 * w + CGFloat(sin(time * 0.72 + Double(index)) * (6 + 4 * depth))
+                let y = phase * h
+                let radius = CGFloat(1.9 * depth)
+                // Soft outer bokeh halo + crisp snow core
+                let haloR = radius * 2.15
+                context.setFillColor(color(0xf4fbff, alpha: CGFloat(0.18 + 0.14 * depth)).cgColor)
+                context.fillEllipse(in: CGRect(x: x - haloR, y: y - haloR, width: haloR * 2, height: haloR * 2))
+                context.setFillColor(color(0xffffff, alpha: CGFloat(0.68 + 0.22 * depth)).cgColor)
+                context.fillEllipse(in: CGRect(x: x - radius, y: y - radius, width: radius * 2, height: radius * 2))
             }
         default: break
         }
