@@ -46,7 +46,7 @@ BRouter 计算引擎固定为 [v1.7.10](https://github.com/abrensch/brouter/arch
 
 构建时设置 `SHIGUANG_AMAP_ANDROID_KEY` 或 `SHIGUANG_GOOGLE_MAPS_ANDROID_KEY` 会生成内置默认 Key 的个人包。APK 中的默认 Key 可以被读取，仅私下分发个人包。默认构建包含 ARM64 与 ARMv7，可通过 `SHIGUANG_ANDROID_ABI=arm64-v8a` 生成较小的 ARM64 版本。签名由 `android/.signing/` 保管。
 
-每批拾光 Android 功能或修复验证通过后，提升版本号并完成发布。使用已有发布签名构建通用 APK，从同一 Git 提交导出源码 ZIP。把两个资产上传到私有仓库对应版本的 GitHub Release，校验签名、SHA-256 和下载结果后正式发布。发布完成后向约定邮箱发送一封中文通知，附上 APK 和源码 ZIP 的 GitHub 下载链接，提醒登录有权限的 GitHub 账号。iOS 开发签名 IPA 保存在本机用于测试。
+每批拾光 Android 功能或修复验证通过后，同步提升 `AndroidManifest.xml`、`android/build.sh` 与本说明中的版本号并推送到 `main`，然后推送对应的 `v<版本号>` 标签（或在 GitHub **Actions → Android Release** 手动触发）。工作流 [.github/workflows/android-release.yml](../.github/workflows/android-release.yml) 会自动运行测试、使用仓库 Secrets 中的原发布签名（SHA1 `8B:8F:37:...`）构建通用 APK、校验签名并从同一 Git 提交导出源码 ZIP，随后自动发布至私有仓库对应版本的 GitHub Release（仓库开启 **Watch → Custom → Releases** 即可由 GitHub 自动向绑定邮箱发送通知，亦可选配 SMTP Secrets 启用自定义中文邮件）。如需本机手工发布，也可在本地打包后上传两个资产。iOS 开发签名 IPA 保存在本机用于测试。
 
 ## 本机调试
 
