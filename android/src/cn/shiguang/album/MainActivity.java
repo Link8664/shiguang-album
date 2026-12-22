@@ -251,6 +251,7 @@ public final class MainActivity extends Activity {
             if (bundled.matches("(?i)[a-f0-9]{32}")) defaultKey = bundled;
         } catch (IOException ignored) { }
         haptics = new HapticFeedback(this);
+        haptics.attachView(browser);
         nativeMap = new NativeMap(this, content, this, defaultKey);
         String defaultGoogleKey = "";
         try {
@@ -1743,22 +1744,22 @@ public final class MainActivity extends Activity {
                     .put("bytes", status.bytes).toString());
         }
         if (route.startsWith("haptic/")) {
-            String cue = route.substring("haptic/".length());
+            final String cue = route.substring("haptic/".length());
             if ("trail-cancel".equals(cue)) {
-                if (haptics != null) haptics.cancelTrail();
+                runOnUiThread(() -> { if (haptics != null) haptics.cancelTrail(); });
                 return json("{}");
             }
-            if (haptics != null) haptics.playCardCue(cue);
+            runOnUiThread(() -> { if (haptics != null) haptics.playCardCue(cue); });
             return json("{}");
         }
         if (route.startsWith("haptic-trail/")) {
             String[] parts = route.substring("haptic-trail/".length()).split("/");
-            if (parts.length >= 3 && haptics != null) {
+            if (parts.length >= 3) {
                 try {
-                    double dist = Double.parseDouble(parts[0]);
-                    int dur = Integer.parseInt(parts[1]);
-                    String kind = parts[2];
-                    haptics.playTrailMove(dist, dur, kind);
+                    final double dist = Double.parseDouble(parts[0]);
+                    final int dur = Integer.parseInt(parts[1]);
+                    final String kind = parts[2];
+                    runOnUiThread(() -> { if (haptics != null) haptics.playTrailMove(dist, dur, kind); });
                 } catch (NumberFormatException ignored) { }
             }
             return json("{}");

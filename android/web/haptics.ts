@@ -12,9 +12,10 @@ export function readHapticPreference(raw: string | null): boolean {
   return raw !== 'false';
 }
 
-export function syncHapticPreference(path: string, scope: 'cards' | 'trail', enabled: boolean) {
-  if (!path) return;
-  void fetch(`${path}haptic-preference/${scope}/${enabled ? 'on' : 'off'}`, { cache: 'no-store' }).catch(() => {});
+export function syncHapticPreference(path: string, scope: 'cards' | 'trail', enabled: boolean): Promise<void> {
+  if (!path) return Promise.resolve();
+  return fetch(`${path}haptic-preference/${scope}/${enabled ? 'on' : 'off'}`, { cache: 'no-store' })
+    .then(() => undefined, () => undefined);
 }
 
 export function triggerCardHaptic(path: string, enabled: boolean, cue: CardHapticCue) {

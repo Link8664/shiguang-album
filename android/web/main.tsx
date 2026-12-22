@@ -325,15 +325,19 @@ function App() {
   };
   const [hapticCards, setHapticCardsState] = useState(() => readHapticPreference(localStorage.getItem(HAPTIC_CARDS_STORAGE_KEY)));
   const [hapticTrail, setHapticTrailState] = useState(() => readHapticPreference(localStorage.getItem(HAPTIC_TRAIL_STORAGE_KEY)));
-  const setHapticCards = (enabled: boolean) => {
+  const setHapticCards = (enabled: boolean, preview = false) => {
     localStorage.setItem(HAPTIC_CARDS_STORAGE_KEY, String(enabled));
     setHapticCardsState(enabled);
-    syncHapticPreference(path, 'cards', enabled);
+    void syncHapticPreference(path, 'cards', enabled).then(() => {
+      if (enabled && preview) triggerCardHaptic(path, true, 'card-refresh');
+    });
   };
-  const setHapticTrail = (enabled: boolean) => {
+  const setHapticTrail = (enabled: boolean, preview = false) => {
     localStorage.setItem(HAPTIC_TRAIL_STORAGE_KEY, String(enabled));
     setHapticTrailState(enabled);
-    syncHapticPreference(path, 'trail', enabled);
+    void syncHapticPreference(path, 'trail', enabled).then(() => {
+      if (enabled && preview) triggerOfflineTrailHaptic(path, true, 1200, 620, 'road');
+    });
   };
   useEffect(() => {
     if (!path || isiOS) return;
@@ -1851,10 +1855,7 @@ function App() {
         </div>
       </div>
       <label className="native-setting-row"><span>卡片与捏合触感反馈</span><input type="checkbox" checked={hapticCards}
-        onChange={event => {
-          setHapticCards(event.target.checked);
-          if (event.target.checked) triggerCardHaptic(path, true, 'card-swipe');
-        }}/></label>
+        onChange={event => setHapticCards(event.target.checked, true)}/></label>
     </div>}
     {access && <div className="map-option">
       {access.mapProviders ? <>
@@ -1943,7 +1944,7 @@ function App() {
         setRoadFollowing(event.target.checked); localStorage.setItem('shiguang-road-follow', String(event.target.checked));
       }}/></label>
       {!isiOS && <label className="native-setting-row"><span>轨迹移动触感反馈</span><input type="checkbox" checked={hapticTrail}
-        onChange={event => setHapticTrail(event.target.checked)}/></label>}
+        onChange={event => setHapticTrail(event.target.checked, true)}/></label>}
       <div className="native-setting-row context-route-setting"><span>路线移动最长时间</span>
         <ChoiceSelect label="路线移动最长时间" value={String(roadMoveLimit)} disabled={!roadFollowing} onOpenChange={setChoiceOpen}
           options={ROAD_MOVE_LIMITS.map(limit => ({value:String(limit),label:`${limit / 1000} 秒`}))} onChange={value => {
@@ -2167,7 +2168,7 @@ function App() {
     </label>
     {!isiOS && <label className="playback-option-row">
       <span>轨迹移动触感反馈</span><input type="checkbox" checked={hapticTrail}
-        onChange={event => setHapticTrail(event.target.checked)}/>
+        onChange={event => setHapticTrail(event.target.checked, true)}/>
     </label>}
     <button className="playback-option-row" type="button" onClick={() => {
       setPlaybackOptionsOpen(false); setTrailStyleOpen(true);
