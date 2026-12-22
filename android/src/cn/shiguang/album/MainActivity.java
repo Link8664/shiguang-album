@@ -556,7 +556,9 @@ public final class MainActivity extends Activity {
                 .setPositiveButton("同意并启用", (dialog, which) -> {
                     weather.setEnabled(true);
                     weather.resume();
+                    boolean queued = PhotoBackfillJobService.schedule(MainActivity.this);
                     contextPreference(false, null);
+                    if (queued) nativeEvent("album-backfill-queued", "true");
                 }).create();
         weatherConsentDialog.setOnDismissListener(dialog -> weatherConsentDialog = null);
         weatherConsentDialog.show();

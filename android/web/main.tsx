@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ArrowLeft, Check, Download, Images, Image as ImageIcon, CalendarDays, CloudSun, Search, Play, Pause, Maximize2, Minimize2, X, Database, ChevronRight, Settings, Share2, PanelsTopLeft, Pin, Map, Train, MoreHorizontal, Shuffle } from 'lucide-react';
+import { ArrowLeft, Check, Download, Images, Image as ImageIcon, CalendarDays, CloudSun, Search, Play, Pause, Maximize2, Minimize2, X, Database, ChevronRight, Settings, Share2, PanelsTopLeft, Pin, Map, Train, MoreHorizontal, Shuffle, Sparkles } from 'lucide-react';
 import { demoAlbums, type Photo } from '../../src/data';
 import { localDemoPhotos } from '../../src/localExamples';
 import { filterPhotos, formatPhotoDate, haversineKm } from '../../src/lib/photos';
@@ -73,8 +73,9 @@ import { ADAPTIVE_CAMERA_KEY, playbackCameraFrames } from './playbackCamera';
 import { pickStartupAlbum, readDefaultAlbumPreference, readLastAlbumId, saveDefaultAlbumPreference, saveLastAlbumId, type DefaultAlbumPreference } from './defaultAlbum';
 import { loadCityIndex, playbackPlace, useGeoAlbums, type CityIndex, type GeoAlbum } from './geoAlbums';
 import { encodeWidgetPlaces, parseWidgetOpenRequest, resolveWidgetTimeRange, summarizeWidgetPlaces, widgetBoundsView, type WidgetOpenRequest } from './widgetSync';
-import { buildTripEdges, restoreTransportEmojis, TRANSPORT_OPTIONS, type TripEdge, type TransportEmoji } from './roadRoutes';
+import { buildTripEdges, restoreTransportEmojis, roadTilesForStops, TRANSPORT_OPTIONS, type RoadStatus, type TripEdge, type TransportEmoji } from './roadRoutes';
 import RoadNetworkDialog from './RoadNetworkDialog';
+import ColdStartGuide from './ColdStartGuide';
 import TripConnections from './TripConnections';
 import { readPlaybackRouteMode, usePlaybackRoutes, type PlaybackRouteMode } from './usePlaybackRoutes';
 import { ROAD_MOVE_LIMITS, readRoadMoveLimit, roadMotionDuration } from './routeMotion';
@@ -279,8 +280,28 @@ function App() {
   const deleteRef = useRef<PendingDelete | null>(null);
   const [cacheOpen, setCacheOpen] = useState(false);
   const [roadOpen, setRoadOpen] = useState(false);
-  const [preferredRoadTile, setPreferredRoadTile] = useState<string>();
-  const openRoadNetwork = (tile?: string) => { setPreferredRoadTile(tile); setRoadOpen(true); };
+  const [preferredRoadTiles, setPreferredRoadTiles] = useState<readonly string[]>();
+  const openRoadNetwork = (tiles?: string | readonly string[]) => {
+    setPreferredRoadTiles(typeof tiles === 'string' ? [tiles] : tiles?.length ? [...tiles] : undefined);
+    setRoadOpen(true);
+  };
+  const [guideOpen, setGuideOpen] = useState(false);
+  const coldGuideAutoChecked = useRef(false);
+  const dismissGuide = () => {
+    try { localStorage.setItem('shiguang-cold-start-guide-v1', 'done'); } catch { /* ignore */ }
+    setGuideOpen(false);
+  };
+  const [livePrep, setLivePrep] = useState<{
+    backfill?: {
+      scan?: { state: string; done: number; total: number; remaining: number; skipped?: number };
+      weather?: { state: string; done: number; total: number; remaining: number; skipped?: number };
+      address?: { state: string; done: number; total: number; remaining: number; skipped?: number };
+      route?: { state: string; done: number; total: number; remaining: number; skipped?: number };
+    };
+    installedTiles: string[];
+    roadActiveJobs: { tile: string; status: string; loaded: number; total: number }[];
+  }>({ installedTiles: [], roadActiveJobs: [] });
+  const [livePrepPulse, setLivePrepPulse] = useState(0);
   const [connectionsOpen, setConnectionsOpen] = useState(false);
   const [cacheWorking, setCacheWorking] = useState(false);
   const [cacheRevision, setCacheRevision] = useState(0);
@@ -654,7 +675,9 @@ function App() {
       setAccess(current => current ? { ...current, weatherEnabled: detail.weatherEnabled, birthdayEnabled: detail.birthdayEnabled } : current);
       if (detail.refreshBirthdays) setBirthdayRefresh(value => value + 1);
       if (detail.error) setDeletedNotice(detail.error);
+      setLivePrepPulse(value => value + 1);
     };
+    const backfillQueued = () => { setLivePrepPulse(value => value + 1); };
     const weatherCleared = () => {
       if (activeWeatherFilter.current) { stopPlayback(); follow.reset(); setVisible([]); }
       setCacheRevision(value => value + 1);
@@ -667,6 +690,7 @@ function App() {
     window.addEventListener('album-photo-address-cleared', cleared);
     window.addEventListener('album-address-preference', addressPreference);
     window.addEventListener('album-context-preference', contextPreference);
+    window.addEventListener('album-backfill-queued', backfillQueued);
     window.addEventListener('album-weather-cleared', weatherCleared);
     return () => {
       window.removeEventListener('album-device-position',position);
@@ -676,6 +700,7 @@ function App() {
       window.removeEventListener('album-photo-address-cleared',cleared);
       window.removeEventListener('album-address-preference', addressPreference);
       window.removeEventListener('album-context-preference', contextPreference);
+      window.removeEventListener('album-backfill-queued', backfillQueued);
       window.removeEventListener('album-weather-cleared', weatherCleared);
       window.clearTimeout(locateReset.current);
     };
@@ -685,6 +710,48 @@ function App() {
     const timer = window.setTimeout(() => setDeletedNotice(''), 3500);
     return () => window.clearTimeout(timer);
   }, [deletedNotice]);
+  useEffect(() => {
+    if (!access?.allowed || !activePage || cacheWorking) return;
+    const controller = new AbortController();
+    let active = true, timer = 0;
+    const activeBackfillStates = new Set(['queued', 'preparing', 'running']);
+    const activeRoadStates = new Set(['queued', 'downloading', 'importing']);
+    const poll = async () => {
+      let keepPolling = guideOpen;
+      try {
+        const [cacheRes, roadRes] = await Promise.allSettled([
+          read<{ backfill?: typeof livePrep.backfill }>(path + 'cache-stats', controller.signal),
+          read<RoadStatus>(path + 'road-status', controller.signal),
+        ]);
+        if (!active) return;
+        const backfill = cacheRes.status === 'fulfilled' ? cacheRes.value?.backfill : undefined;
+        const road = roadRes.status === 'fulfilled' ? roadRes.value : undefined;
+        const installedTiles = road?.tiles?.map(tile => tile.name) ?? [];
+        const roadActiveJobs = (road?.jobs ?? []).filter(job => activeRoadStates.has(job.status.toLowerCase()));
+        setLivePrep(current => ({
+          backfill: backfill ?? current.backfill,
+          installedTiles: road ? installedTiles : current.installedTiles,
+          roadActiveJobs: road ? roadActiveJobs : current.roadActiveJobs,
+        }));
+        const bfBusy = Boolean(backfill && [backfill.scan, backfill.weather, backfill.address, backfill.route]
+          .some(task => task && activeBackfillStates.has(task.state)));
+        if (bfBusy || roadActiveJobs.length > 0) keepPolling = true;
+      } catch {
+        // Ignore transient native read failures while polling background prep.
+      }
+      if (active && keepPolling) timer = window.setTimeout(poll, 3000);
+    };
+    void poll();
+    return () => { active = false; controller.abort(); window.clearTimeout(timer); };
+  }, [path, access?.allowed, activePage, cacheWorking, guideOpen, cacheOpen, roadOpen, routeRevision, cacheRevision, livePrepPulse]);
+  useEffect(() => {
+    if (coldGuideAutoChecked.current || startup || !album || !access?.allowed || panel || discoveryOpen || shareSource || opened || playback) return;
+    coldGuideAutoChecked.current = true;
+    try {
+      if (localStorage.getItem('shiguang-cold-start-guide-v1') === 'done') return;
+    } catch { return; }
+    setGuideOpen(true);
+  }, [startup, album, access?.allowed, panel, discoveryOpen, shareSource, opened, playback]);
   useEffect(() => {
     const resetSession = (newPath: string) => {
       reader.current?.close(); reader.current = undefined;
@@ -983,8 +1050,8 @@ function App() {
     if (weatherEnabled || !weatherFilter.length) return;
     stopPlayback(); follow.reset(); setWeatherFilter([]); setVisible([]);
   }, [weatherEnabled, weatherFilter.length]);
-  const roadLibrary = useMemo(() => roadOpen ? (reader.current ? photos.map(reader.current.lookup) : photos) : emptyPhotos,
-    [roadOpen, photos, heatRevision]);
+  const roadLibrary = useMemo(() => (roadOpen || guideOpen) ? (reader.current ? photos.map(reader.current.lookup) : photos) : emptyPhotos,
+    [roadOpen, guideOpen, photos, heatRevision]);
   // Refresh individual bubbles during scrolling and rebuild the full heat input
   // once the scroll settles.
   useEffect(() => {
@@ -1308,7 +1375,7 @@ function App() {
   const slowBasemap = tileWait?.slow || (!mapReady && mapInitialSlow);
   const mapLoading = waitingForBasemap ? (slowBasemap ? 'slow' : 'loading') : undefined;
   useEffect(() => {
-    if (playback?.status !== 'playing' || roadMatching || choiceOpen || playbackOptionsOpen || mapTextSettingsOpen || trailStyleOpen || privacyCoverOpen || seekDraft !== null || !activePage || startup || randomHomeVisible || panel || discoveryOpen || albumPickerOpen || opened || searching || calendarOpen || weatherFilterOpen || iconPicker || speedPicker || cacheOpen || roadOpen || connectionsOpen || shareSource
+    if (playback?.status !== 'playing' || roadMatching || choiceOpen || playbackOptionsOpen || mapTextSettingsOpen || trailStyleOpen || privacyCoverOpen || seekDraft !== null || !activePage || startup || randomHomeVisible || panel || discoveryOpen || albumPickerOpen || opened || searching || calendarOpen || weatherFilterOpen || iconPicker || speedPicker || cacheOpen || roadOpen || guideOpen || connectionsOpen || shareSource
         || !deliveryReady || waitingForBasemap) return;
     const advance = () => setPlayback(current => {
       if (!current || current.status !== 'playing') return current;
@@ -1317,7 +1384,7 @@ function App() {
     });
     const timer = window.setTimeout(advance, intervalMs);
     return () => window.clearTimeout(timer);
-  }, [playback?.id, playback?.step, playback?.seek, playback?.status, roadMatching, choiceOpen, playbackOptionsOpen, mapTextSettingsOpen, trailStyleOpen, privacyCoverOpen, seekDraft !== null, deliveryReady, activePage, startup, randomHomeVisible, panel, discoveryOpen, albumPickerOpen, opened, searching, calendarOpen, weatherFilterOpen, iconPicker, speedPicker, cacheOpen, roadOpen, connectionsOpen, shareSource, waitingForBasemap, intervalMs]);
+  }, [playback?.id, playback?.step, playback?.seek, playback?.status, roadMatching, choiceOpen, playbackOptionsOpen, mapTextSettingsOpen, trailStyleOpen, privacyCoverOpen, seekDraft !== null, deliveryReady, activePage, startup, randomHomeVisible, panel, discoveryOpen, albumPickerOpen, opened, searching, calendarOpen, weatherFilterOpen, iconPicker, speedPicker, cacheOpen, roadOpen, guideOpen, connectionsOpen, shareSource, waitingForBasemap, intervalMs]);
 
   const activeStop = playback?.stops[playback.step];
   const showPlaybackPlace = Boolean(activeStop && mapText.placeEnabled);
@@ -1464,7 +1531,7 @@ function App() {
     }
     return false;
   }, [playback?.status, playbackArea, playbackPhotos, heatRevision]);
-  const isMapCovered = startup || randomHomeVisible || panel || discoveryOpen || albumPickerOpen || searching || calendarOpen || weatherFilterOpen || iconPicker || speedPicker || cacheOpen || roadOpen || connectionsOpen || choiceOpen || playbackOptionsOpen || mapTextSettingsOpen || trailStyleOpen || privacyCoverOpen || Boolean(opened || shareSource || replayReview);
+  const isMapCovered = startup || randomHomeVisible || panel || discoveryOpen || albumPickerOpen || searching || calendarOpen || weatherFilterOpen || iconPicker || speedPicker || cacheOpen || roadOpen || guideOpen || connectionsOpen || choiceOpen || playbackOptionsOpen || mapTextSettingsOpen || trailStyleOpen || privacyCoverOpen || Boolean(opened || shareSource || replayReview);
   const offlineHapticStep = useRef<{ id: number; seek: number; step: number } | undefined>(undefined);
   useEffect(() => {
     if (online) return;
@@ -1722,6 +1789,7 @@ function App() {
       if (roadDialog) roadDialog.click();
       else if (connectionsOpen) setConnectionsOpen(false);
       else if (roadOpen) setRoadOpen(false);
+      else if (guideOpen) dismissGuide();
       else if (privacyCoverOpen) setPrivacyCoverOpen(false);
       else if (trailStyleOpen) setTrailStyleOpen(false);
       else if (weatherFilterOpen) setWeatherFilterOpen(false);
@@ -1765,7 +1833,7 @@ function App() {
     };
     return () => { delete window.albumBack; };
   });
-  usePageSwipe(Boolean(album) && !startup && !randomHomeVisible && !dayOnMap && !panel && !albumPickerOpen && !cacheOpen && !roadOpen && !connectionsOpen && !searching && !calendarOpen && !weatherFilterOpen && !iconPicker && !speedPicker && !choiceOpen && !playbackOptionsOpen && !mapTextSettingsOpen && !trailStyleOpen && !privacyCoverOpen && !opened && !shareSource,
+  usePageSwipe(Boolean(album) && !startup && !randomHomeVisible && !dayOnMap && !panel && !albumPickerOpen && !cacheOpen && !roadOpen && !guideOpen && !connectionsOpen && !searching && !calendarOpen && !weatherFilterOpen && !iconPicker && !speedPicker && !choiceOpen && !playbackOptionsOpen && !mapTextSettingsOpen && !trailStyleOpen && !privacyCoverOpen && !opened && !shareSource,
     discoveryOpen, openDiscovery, () => setDiscoveryOpen(false));
   const listItem = (item: Album) => {
     const cover = item.coverId ? path + 'thumb/' + item.coverId : newestDemo.find(p => p.albumId === item.id)?.thumbnail;
@@ -1929,6 +1997,7 @@ function App() {
       </div>}
       {access && <button className="native-setting-row settings-entry" type="button" onClick={() => setCacheOpen(true)}><span><Database size={19}/> 缓存管理</span><ChevronRight size={18}/></button>}
       <button className="native-setting-row settings-entry" type="button" onClick={() => openRoadNetwork()}><span><Map size={19}/> 离线路网</span><ChevronRight size={18}/></button>
+      <button className="native-setting-row settings-entry" type="button" onClick={() => { setPanel(false); setGuideOpen(true); }}><span><Sparkles size={19}/> 新手引导与准备清单</span><ChevronRight size={18}/></button>
       <a className="native-setting-row settings-entry" href={path+'widget-pin'}><span><PanelsTopLeft size={19}/> 添加桌面小组件</span><ChevronRight size={18}/></a>
       <label className="native-setting-row"><span>回放照片气泡</span>
         <input type="checkbox" checked={showTrailPhoto} onChange={event => toggleTrailPhoto(event.target.checked)}/></label>
@@ -2006,8 +2075,30 @@ function App() {
     working={cacheWorking} paused={scanPaused} onPause={pauseScan}
     onRoadNetwork={() => { setCacheOpen(false); openRoadNetwork(); }} onClose={() => setCacheOpen(false)}/>;
   const roadDialog = roadOpen && <RoadNetworkDialog path={path} photos={tripStops?.length ? tripStops.map(stop => stop.photo) : roadLibrary}
-    preferredDownload={preferredRoadTile}
-    onClose={() => setRoadOpen(false)} onChanged={() => setRouteRevision(value => value + 1)}/>;
+    preferredDownloads={preferredRoadTiles}
+    onClose={() => setRoadOpen(false)} onChanged={() => { setRouteRevision(value => value + 1); setLivePrepPulse(value => value + 1); }}/>;
+  const activeBackfillStates = ['queued', 'preparing', 'running'];
+  const backfillActive = Boolean(livePrep.backfill && [
+    livePrep.backfill.scan, livePrep.backfill.weather, livePrep.backfill.address, livePrep.backfill.route,
+  ].some(task => task && activeBackfillStates.includes(task.state)));
+  const guideInstalledSet = guideOpen ? new Set(livePrep.installedTiles) : undefined;
+  const guideMissingRoadCount = guideOpen && guideInstalledSet
+    ? roadTilesForStops(roadLibrary, 48).filter(tile => !guideInstalledSet.has(tile.name)).length
+    : 0;
+  const guideDialog = guideOpen && <ColdStartGuide
+    path={path}
+    hasLocationPermission={Boolean(access?.location)}
+    weatherEnabled={Boolean(access?.weatherEnabled)}
+    mapProviderLabel={mapProviderLabel}
+    isIOS={isiOS}
+    progress={coordinateProgress}
+    missingRoadCount={guideMissingRoadCount}
+    installedRoadCount={livePrep.installedTiles.length}
+    backfillActive={backfillActive}
+    onOpenRoads={() => { dismissGuide(); openRoadNetwork(); }}
+    onOpenCache={() => { dismissGuide(); setCacheOpen(true); }}
+    onOpenSettings={() => { dismissGuide(); openSettings(); }}
+    onClose={dismissGuide}/>;
   const connectionsDialog = connectionsOpen && playback?.edges && <TripConnectionsSheet edges={playback.edges}
     onChange={changeTransferEmoji} onClose={() => setConnectionsOpen(false)}/>;
   const festivalDialog = festivalPicker && <FestivalPicker selection={festivalSelection} onClose={() => setFestivalPicker(false)}
@@ -2037,7 +2128,7 @@ function App() {
   const trailStyleDialog = trailStyleOpen && <TrailStyleSettings value={trailStyle} dark={nativeMapDark}
     onChange={setTrailStyle} onClose={() => setTrailStyleOpen(false)}/>;
   if (!album) return <PrivacyCoverContext.Provider value={activePrivacyCover}>
-    {chooser}{settings}{iconDialog}{cacheDialog}{roadDialog}{festivalDialog}{mapTextDialog}{privacyDialog}{trailStyleDialog}{welcome}
+    {chooser}{settings}{iconDialog}{cacheDialog}{roadDialog}{guideDialog}{festivalDialog}{mapTextDialog}{privacyDialog}{trailStyleDialog}{welcome}
   </PrivacyCoverContext.Provider>;
 
   const title = loading ? '正在打开相册…' : scrolled && visible[0] ? formatPhotoDate(visible[0])
@@ -2087,7 +2178,7 @@ function App() {
     {playback && routeMode !== 'photo' && missingPlaybackTiles.length > 0 && !roadMatching &&
       <div className="trail-road-notice" role="status">
         <span>缺少 {missingPlaybackTiles.length} 个离线路网区域，相关路段暂用照片连线</span>
-        <button type="button" onClick={() => openRoadNetwork(missingPlaybackTiles[0])}>下载路网</button>
+        <button type="button" onClick={() => openRoadNetwork(missingPlaybackTiles)}>批量下载路网</button>
       </div>}
     <div className="trail-controls">
       {playback?.status === 'loading' && <button type="button" className="trail-play-now"
@@ -2122,7 +2213,7 @@ function App() {
       {routeMode !== 'photo' && !roadMatching && (playbackRoutes.status === 'unavailable' || playbackRoutes.status === 'approximate'
         || playbackRoutes.plan?.edges.some(edge => edge.kind === 'local')) &&
         <button type="button" className="playback-option-link" onClick={() => {
-          setPlaybackOptionsOpen(false); openRoadNetwork(missingPlaybackTiles[0]);
+          setPlaybackOptionsOpen(false); openRoadNetwork(missingPlaybackTiles);
         }}>离线路网</button>}
     </div>
     {online && <label className="playback-option-row">
@@ -2259,6 +2350,68 @@ function App() {
     });
   };
 
+  const coldStatusPill = (() => {
+    if (mapExpanded || playback || loading || !access?.allowed) return null;
+    if (livePrep.roadActiveJobs.length > 0) {
+      const current = livePrep.roadActiveJobs.find(job => job.status.toLowerCase() === 'downloading') ?? livePrep.roadActiveJobs[0];
+      const pct = current.total > 0 ? Math.min(100, Math.round((current.loaded / current.total) * 100)) : undefined;
+      return <div className="cold-status-pill" role="status">
+        <span className="cold-status-pill__icon"><Download size={15}/></span>
+        <div className="cold-status-pill__copy">
+          <strong>正在下载离线路网 · {livePrep.roadActiveJobs.length} 个区域进行中</strong>
+          <small>{current.tile}{pct !== undefined ? `（${pct}%）` : ' · 排队中'} · 下载后支持沿道路回放</small>
+        </div>
+        <button type="button" className="cold-status-pill__action" onClick={() => openRoadNetwork()}>管理<ChevronRight size={13}/></button>
+        {current.total > 0 && <progress className="cold-status-pill__bar" value={current.loaded} max={current.total}/>}
+      </div>;
+    }
+    if (coordinateProgress && coordinateProgress.total > 0 && coordinateProgress.resolved < coordinateProgress.total && !scanPaused && !positionError) {
+      const pct = Math.min(100, Math.round((coordinateProgress.resolved / coordinateProgress.total) * 100));
+      return <div className="cold-status-pill" role="status">
+        <span className="cold-status-pill__icon"><Database size={15}/></span>
+        <div className="cold-status-pill__copy">
+          <strong>正在建立相册位置索引 · {coordinateProgress.resolved.toLocaleString()} / {coordinateProgress.total.toLocaleString()}（{pct}%）</strong>
+          <small>首次索引需稍候，可边浏览边等待，切后台也能继续</small>
+        </div>
+        <button type="button" className="cold-status-pill__action" onClick={() => setCacheOpen(true)}>详情<ChevronRight size={13}/></button>
+        <progress className="cold-status-pill__bar" value={coordinateProgress.resolved} max={coordinateProgress.total}/>
+      </div>;
+    }
+    if (backfillActive && livePrep.backfill) {
+      const parts: string[] = [];
+      let totalDone = 0, totalWork = 0;
+      const entries: [string, typeof livePrep.backfill.weather][] = [
+        ['位置', livePrep.backfill.scan],
+        ['天气', livePrep.backfill.weather],
+        ['地址', livePrep.backfill.address],
+        ['路线', livePrep.backfill.route],
+      ];
+      for (const [label, task] of entries) {
+        if (!task || !activeBackfillStates.includes(task.state)) continue;
+        if (task.total > 0) {
+          const done = task.done + (task.skipped ?? 0);
+          totalDone += done;
+          totalWork += task.total;
+          parts.push(`${label} ${Math.min(100, Math.round((done / task.total) * 100))}%`);
+        } else {
+          parts.push(`${label}准备中`);
+        }
+      }
+      if (parts.length > 0) {
+        return <div className="cold-status-pill" role="status">
+          <span className="cold-status-pill__icon"><CloudSun size={15}/></span>
+          <div className="cold-status-pill__copy">
+            <strong>后台补全进行中 · {parts.join(' · ')}</strong>
+            <small>支持断点续传，补全后天气特效与足迹检索更完整</small>
+          </div>
+          <button type="button" className="cold-status-pill__action" onClick={() => setCacheOpen(true)}>查看<ChevronRight size={13}/></button>
+          {totalWork > 0 && <progress className="cold-status-pill__bar" value={totalDone} max={totalWork}/>}
+        </div>;
+      }
+    }
+    return null;
+  })();
+
   return <PrivacyCoverContext.Provider value={activePrivacyCover}>
     <main className={'album-map-view' + (mapExpanded ? ' is-map-expanded' : '') + (mapEntering ? ' album-map-view--entering' : '')} style={{ '--map-height': mapHeight + '%' } as React.CSSProperties} inert={isMapCovered}>
       <div className="album-workspace">
@@ -2336,6 +2489,7 @@ function App() {
             }}>重试</button>
             <button onClick={() => { setError(''); setMapError(''); setPositionError(false); }}>关闭</button>
           </div>}
+          {coldStatusPill}
           <section key={scope} className="gallery-section" ref={gallery} aria-label="照片列表" inert={mapExpanded} aria-hidden={mapExpanded || undefined}>
             {!loading && <DayGrid photos={shown} onOpen={openPhoto} scrollRoot={gallery}
               collapsed={mapExpanded}
@@ -2423,6 +2577,7 @@ function App() {
       onClose={() => setReplayReview(undefined)}/>}
     {cacheDialog}
     {roadDialog}
+    {guideDialog}
     {connectionsDialog}
     {iconDialog}
     {speedPicker && <TrailSpeedPicker speed={playbackSpeed} onChoose={chooseSpeed} onClose={() => setSpeedPicker(false)}/>}

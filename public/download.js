@@ -2,7 +2,7 @@ const downloadLink = document.getElementById('apk-download');
 const copyButton = document.getElementById('copy-download');
 const copyStatus = document.getElementById('copy-status');
 const urlField = document.getElementById('download-url');
-const downloadUrl = new URL(downloadLink.getAttribute('href'), downloadLink.dataset.publicOrigin).href;
+const downloadUrl = new URL(downloadLink.getAttribute('href'), downloadLink.dataset.publicOrigin || window.location.origin).href;
 
 function showCopied() {
   urlField.hidden = true;

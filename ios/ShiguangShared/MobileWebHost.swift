@@ -1206,8 +1206,15 @@ final class MobileAlbumController: UIViewController, WKNavigationDelegate, PHPho
                                       preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "取消", style: .cancel))
         alert.addAction(UIAlertAction(title: "同意并启用", style: .default) { [weak self] _ in
-            self?.content.weather.setEnabled(true)
-            self?.publishContext()
+            guard let self else { return }
+            self.content.weather.setEnabled(true)
+            self.publishContext()
+            Task { [weak self] in
+                guard let self else { return }
+                if await self.content.weather.backfillAll() {
+                    self.event("album-backfill-queued", detail: true)
+                }
+            }
         })
         present(alert, animated: true)
     }

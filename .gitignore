@@ -22,3 +22,8 @@ ios/Shiguang.xcodeproj/xcuserdata/
 ios/BRouter/__pycache__/
 ios/Shiguang/Resources/ios-map-key.txt
 ios/Shiguang/AlbumResources/ios-map-key.txt
+ios/Shiguang/Resources/google-map-key.txt
+ios/Shiguang/AlbumResources/google-map-key.txt
+android/assets/android-map-key.txt
+android/assets/google-map-key.txt
+.openai/hosting.json
