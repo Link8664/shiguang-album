@@ -12,27 +12,35 @@ import android.os.VibratorManager;
 import android.view.HapticFeedbackConstants;
 import android.view.View;
 
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Method;
+
 /**
- * Tactile haptic feedback engine tuned for modern Android X-axis linear motors (including Xiaomi HyperOS).
- * Uses direct amplitude-shaped VibrationEffect waveforms with USAGE_MEDIA/USAGE_GAME so HyperOS never
- * silently suppresses WebView-originated haptics or quantizes low-scale Composition primitives to zero.
+ * Refined tactile haptic feedback engine optimized for Xiaomi HyperOS X-axis linear motors
+ * (Snapdragon / PM8550B / AAC RichTap) with graceful multi-tier fallbacks:
+ *
+ * 1) Xiaomi MiHaptic / RichTap HD engine (android.os.DynamicEffect + android.os.HapticPlayer,
+ *    unlocked via optional <uses-library android:name="richtap-api" android:required="false"/>):
+ *    48kHz/16bit PCM DSP synthesis with true per-event frequency & 4-point intensity curves.
+ * 2) Hardware active-braking predefined clicks (EFFECT_TICK / EFFECT_CLICK) + 5ms/10ms curved
+ *    amplitude waveforms via VibrationAttributes.USAGE_MEDIA (never coarse 25ms square waves).
+ * 3) View.performHapticFeedback fallback.
  */
 final class HapticFeedback {
-    static final class TrailPlan {
-        final long[] timings;
-        final int[] amplitudes;
-        final int pulseCount;
-        final int cadenceMs;
-        final boolean transfer;
-        final boolean snappy;
+    private static final class RichTapBridge {
+        final Method createEffect;
+        final Constructor<?> playerCtor;
+        final Method startNoArgs;
+        final Method startWithParams;
+        final Method stop;
 
-        TrailPlan(long[] timings, int[] amplitudes, int pulseCount, int cadenceMs, boolean transfer, boolean snappy) {
-            this.timings = timings;
-            this.amplitudes = amplitudes;
-            this.pulseCount = pulseCount;
-            this.cadenceMs = cadenceMs;
-            this.transfer = transfer;
-            this.snappy = snappy;
+        RichTapBridge(Method createEffect, Constructor<?> playerCtor,
+                      Method startNoArgs, Method startWithParams, Method stop) {
+            this.createEffect = createEffect;
+            this.playerCtor = playerCtor;
+            this.startNoArgs = startNoArgs;
+            this.startWithParams = startWithParams;
+            this.stop = stop;
         }
     }
 
@@ -40,6 +48,8 @@ final class HapticFeedback {
     private final Vibrator vibrator;
     private final boolean hasVibrator;
     private final boolean hasAmplitude;
+    private volatile RichTapBridge richTap;
+    private volatile Object activeRichTapPlayer;
     private View hostView;
 
     private volatile boolean cardsEnabled;
@@ -65,6 +75,7 @@ final class HapticFeedback {
         this.vibrator = v;
         this.hasVibrator = v != null && v.hasVibrator();
         this.hasAmplitude = hasVibrator && v.hasAmplitudeControl();
+        this.richTap = hasVibrator ? probeRichTap() : null;
     }
 
     void attachView(View view) {
@@ -84,6 +95,7 @@ final class HapticFeedback {
 
     boolean isCardsEnabled() { return cardsEnabled; }
     boolean isTrailEnabled() { return trailEnabled; }
+    boolean isRichTapEnabled() { return richTap != null; }
 
     void playCardCue(String cue) {
         if (!cardsEnabled || cue == null || cue.isEmpty()) return;
@@ -92,144 +104,119 @@ final class HapticFeedback {
         lastCardCue = cue;
         lastCardCueAt = now;
 
-        switch (cue) {
-            case "card-swipe":
-                playOneShot(22, 178);
-                break;
-            case "pull-threshold":
-                playOneShot(26, 198);
-                break;
-            case "card-refresh":
-                playWaveform(
-                        new long[] { 0, 18, 42, 22, 42, 30 },
-                        new int[] { 0, 150, 0, 198, 0, 245 });
-                break;
-            case "pinch-threshold":
-                playOneShot(26, 202);
-                break;
-            case "pinch-open":
-                playWaveform(
-                        new long[] { 0, 22, 34, 32 },
-                        new int[] { 0, 168, 0, 242 });
-                break;
-            default:
-                break;
+        if (richTap != null) {
+            String heJson = HapticPattern.buildCardHeJson(cue);
+            if (heJson != null && playRichTap(heJson)) return;
         }
+        playWaveformPlan(HapticPattern.buildCardWaveform(cue));
     }
 
     /**
-     * Plays a trail movement haptic tightly synchronized to path distance, actual animation duration, and leg kind.
-     * Deliberately avoids calling cancel() immediately prior to vibrate() to prevent HyperOS async-cancel races;
-     * Android Vibrator.vibrate() atomically replaces any ongoing waveform.
+     * Plays trail movement haptics tightly synchronized to path distance, actual animation duration, and leg kind.
+     * Deliberately avoids calling stop()/cancel() immediately before starting a new effect to avoid HyperOS
+     * async-cancel races; both HapticPlayer.start() and Vibrator.vibrate() atomically replace active tracks.
      */
     void playTrailMove(double distanceMeters, int durationMs, String kind) {
         if (!trailEnabled) return;
-        TrailPlan plan = buildTrailPlan(distanceMeters, durationMs, kind);
-        if (plan == null) return;
-        playWaveform(plan.timings, plan.amplitudes);
+        if (richTap != null) {
+            String heJson = HapticPattern.buildTrailHeJson(distanceMeters, durationMs, kind);
+            if (heJson != null && playRichTap(heJson)) return;
+        }
+        playWaveformPlan(HapticPattern.buildTrailWaveform(distanceMeters, durationMs, kind));
     }
 
     void cancelTrail() {
+        RichTapBridge bridge = richTap;
+        Object player = activeRichTapPlayer;
+        activeRichTapPlayer = null;
+        if (bridge != null && player != null && bridge.stop != null) {
+            try {
+                bridge.stop.invoke(player);
+            } catch (Throwable ignored) { }
+        }
         if (!hasVibrator) return;
         try {
             vibrator.cancel();
         } catch (RuntimeException ignored) { }
     }
 
-    /** Pure deterministic planner mapping (distanceMeters, durationMs, kind) -> tangible, synchronized tactile envelope. */
-    static TrailPlan buildTrailPlan(double distanceMeters, int durationMs, String kind) {
-        double dist = Double.isFinite(distanceMeters) && distanceMeters > 0 ? distanceMeters : 0.0;
-        int dur = Math.max(0, Math.min(6000, durationMs));
-        boolean transfer = "transfer".equals(kind) || dist >= 5_000.0;
+    private static RichTapBridge probeRichTap() {
+        try {
+            Class<?> hpClass = Class.forName("android.os.HapticPlayer");
+            Class<?> deClass = Class.forName("android.os.DynamicEffect");
+            Method isAvailable = hpClass.getMethod("isAvailable");
+            if (!Boolean.TRUE.equals(isAvailable.invoke(null))) return null;
 
-        // Micro / stationary step: single crisp shutter click
-        if (dist < 15.0 && !transfer) {
-            return new TrailPlan(new long[] { 0, 20 }, new int[] { 0, 156 }, 1, 0, false, true);
-        }
+            Method createEffect = deClass.getMethod("create", String.class);
+            Constructor<?> playerCtor = hpClass.getConstructor(deClass);
+            Method startNoArgs = findMethod(hpClass, "start");
+            Method startWithParams = findMethod(hpClass, "start", int.class, int.class, int.class);
+            Method stop = findMethod(hpClass, "stop");
+            if (startNoArgs == null && startWithParams == null) return null;
 
-        // Cross-city or long jump (>= 5km): smooth expansive rising glide proportional to log10(km) + solid touchdown
-        if (transfer) {
-            double km = Math.max(1.0, dist / 1000.0);
-            int targetMs = (int) Math.round(220.0 + Math.min(360.0, Math.log10(km + 1.0) * 155.0));
-            if (dur > 0) targetMs = Math.min(targetMs, Math.max(180, dur - 35));
-            int glideTicks = Math.max(3, Math.min(7, targetMs / 68));
-            int onMs = 24;
-            int gap = Math.max(34, (targetMs - glideTicks * onMs) / glideTicks);
-            long[] timings = new long[(glideTicks + 1) * 2];
-            int[] amps = new int[(glideTicks + 1) * 2];
-            for (int i = 0; i < glideTicks; i++) {
-                float frac = glideTicks <= 1 ? 0.5f : i / (float) (glideTicks - 1);
-                float env = (float) Math.sin(Math.PI * (0.15 + 0.70 * frac));
-                timings[i * 2] = i == 0 ? 0 : gap;
-                timings[i * 2 + 1] = onMs;
-                amps[i * 2] = 0;
-                amps[i * 2 + 1] = Math.round(142 + 76 * env);
+            // Dry-run parse (without calling start) to verify hidden-API access and non-empty HE 1.0 decoding
+            Object probeEffect = createEffect.invoke(null, HapticPattern.probeHeJson());
+            if (probeEffect == null) return null;
+            Method encapsulate = findMethod(deClass, "encapsulate");
+            if (encapsulate != null) {
+                Object raw = encapsulate.invoke(probeEffect);
+                if (raw instanceof int[] && ((int[]) raw).length <= 6) return null;
             }
-            int last = glideTicks * 2;
-            timings[last] = Math.max(32, gap - 6);
-            timings[last + 1] = 34;
-            amps[last] = 0;
-            amps[last + 1] = 248;
-            return new TrailPlan(timings, amps, glideTicks + 1, gap, true, false);
+            return new RichTapBridge(createEffect, playerCtor, startNoArgs, startWithParams, stop);
+        } catch (Throwable ignored) {
+            return null;
         }
-
-        // Short snappy hop (< 350m or fast duration <= 340ms): brisk, crisp double-tap
-        if (dist < 350.0 || (dur > 0 && dur <= 340)) {
-            int gap = dur > 0 ? Math.max(28, Math.min(56, dur / 4)) : 36;
-            return new TrailPlan(
-                    new long[] { 0, 20, gap, 28 },
-                    new int[] { 0, 176, 0, 238 },
-                    2, gap, false, true);
-        }
-
-        // Walking / driving road segment (350m .. 5000m): rhythmic tactile detents synced tightly to animation duration
-        double distRatio = Math.min(1.0, (dist - 350.0) / 4650.0);
-        int effectiveMs = dur > 0
-                ? Math.min(Math.max(200, dur - 40), 1650)
-                : (int) Math.round(260.0 + distRatio * 580.0);
-        // Shorter paths beat brisker (58ms); longer paths glide smoothly (84ms)
-        int cadence = (int) Math.round(58.0 + distRatio * 26.0);
-        int rollingSteps = Math.max(2, Math.min(12, effectiveMs / cadence));
-        int onMs = 20;
-        int offMs = Math.max(36, (effectiveMs - (rollingSteps + 1) * onMs) / rollingSteps);
-
-        long[] timings = new long[(rollingSteps + 1) * 2];
-        int[] amps = new int[(rollingSteps + 1) * 2];
-        for (int i = 0; i < rollingSteps; i++) {
-            float frac = rollingSteps <= 1 ? 0.5f : i / (float) (rollingSteps - 1);
-            float bell = (float) Math.sin(Math.PI * (0.18 + 0.64 * frac));
-            timings[i * 2] = i == 0 ? 0 : offMs;
-            timings[i * 2 + 1] = onMs;
-            amps[i * 2] = 0;
-            amps[i * 2 + 1] = Math.round(138 + 68 * bell);
-        }
-        int endIdx = rollingSteps * 2;
-        timings[endIdx] = Math.max(32, offMs - 6);
-        timings[endIdx + 1] = 30;
-        amps[endIdx] = 0;
-        amps[endIdx + 1] = 242;
-        return new TrailPlan(timings, amps, rollingSteps + 1, offMs, false, false);
     }
 
-    private void playOneShot(long ms, int amp) {
+    private static Method findMethod(Class<?> cls, String name, Class<?>... params) {
+        try {
+            return cls.getMethod(name, params);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private boolean playRichTap(String heJson) {
+        RichTapBridge bridge = richTap;
+        if (bridge == null || heJson == null) return false;
+        try {
+            Object effect = bridge.createEffect.invoke(null, heJson);
+            if (effect == null) return false;
+            Object player = bridge.playerCtor.newInstance(effect);
+            if (bridge.startNoArgs != null) {
+                bridge.startNoArgs.invoke(player);
+            } else if (bridge.startWithParams != null) {
+                bridge.startWithParams.invoke(player, 1, 0, 255);
+            } else {
+                return false;
+            }
+            activeRichTapPlayer = player;
+            return true;
+        } catch (Throwable ignored) {
+            // Gracefully downgrade to Tier 2 (predefined active-braking + 5ms curved waveforms)
+            richTap = null;
+            activeRichTapPlayer = null;
+            return false;
+        }
+    }
+
+    private void playWaveformPlan(HapticPattern.Waveform plan) {
+        if (plan == null) return;
         if (!hasVibrator) {
             fallbackViewTick();
             return;
         }
-        int a = hasAmplitude ? Math.max(1, Math.min(255, amp)) : VibrationEffect.DEFAULT_AMPLITUDE;
-        vibrate(VibrationEffect.createOneShot(ms, a));
-    }
-
-    private void playWaveform(long[] timings, int[] amplitudes) {
-        if (!hasVibrator) {
-            fallbackViewTick();
-            return;
+        if (plan.predefinedEffect != HapticPattern.PREDEFINED_NONE && Build.VERSION.SDK_INT >= 29) {
+            try {
+                vibrate(VibrationEffect.createPredefined(plan.predefinedEffect));
+                return;
+            } catch (RuntimeException ignored) { }
         }
-        if (timings == null || timings.length < 2) return;
-        if (hasAmplitude && amplitudes != null && amplitudes.length == timings.length) {
-            vibrate(VibrationEffect.createWaveform(timings, amplitudes, -1));
+        if (plan.timings == null || plan.timings.length == 0) return;
+        if (hasAmplitude && plan.amplitudes != null && plan.amplitudes.length == plan.timings.length) {
+            vibrate(VibrationEffect.createWaveform(plan.timings, plan.amplitudes, -1));
         } else {
-            vibrate(VibrationEffect.createWaveform(timings, -1));
+            vibrate(VibrationEffect.createWaveform(plan.timings, -1));
         }
     }
 
@@ -260,8 +247,8 @@ final class HapticFeedback {
                         .setUsage(AudioAttributes.USAGE_GAME)
                         .build();
                 @SuppressWarnings("deprecation")
-                Vibrator target = vibrator;
-                target.vibrate(effect, audioAttrs);
+                Vibrator legacy = vibrator;
+                legacy.vibrate(effect, audioAttrs);
             }
         } catch (RuntimeException ignored) {
             fallbackViewTick();
