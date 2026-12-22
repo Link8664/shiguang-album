@@ -1,102 +1,202 @@
-<h1 align="center">拾光 · 地图相册</h1>
+<div align="center">
+  <img src="public/touch-icon.png" width="104" height="104" alt="拾光相册图标" />
+  <h1>拾光 · Shiguang Album</h1>
+  <p><strong>把照片、时间、足迹、天气与诗词装进同一幅地图的跨平台本机相册</strong></p>
+  <p>按地点与日期翻阅旧照 · 沿离线路网重走旅程 · 双指捏合展开当天相片墙 · 一键生成旅迹海报与视频</p>
 
-<p align="center">按拍摄日期和地点找照片，沿地图回放行程，再把喜欢的一段做成海报或视频。</p>
+  <p>
+    <a href="https://github.com/Link8664/shiguang-album/releases/latest">
+      <img src="https://img.shields.io/github/v/release/Link8664/shiguang-album?style=flat-square&color=c96442&label=Release" alt="Latest Release" />
+    </a>
+    <a href="LICENSE">
+      <img src="https://img.shields.io/badge/License-GPLv3-3b7a57?style=flat-square" alt="GPL-3.0 License" />
+    </a>
+    <img src="https://img.shields.io/badge/Android-10%2B-3ddc84?style=flat-square&logo=android&logoColor=white" alt="Android 10+" />
+    <img src="https://img.shields.io/badge/iOS-16%2B-111111?style=flat-square&logo=apple&logoColor=white" alt="iOS 16+" />
+    <img src="https://img.shields.io/badge/Web-React%2019%20%2B%20Vite-3178c6?style=flat-square&logo=react&logoColor=white" alt="Web" />
+    <a href="https://github.com/Link8664/shiguang-album/actions/workflows/android-release.yml">
+      <img src="https://img.shields.io/github/actions/workflow/status/Link8664/shiguang-album/android-release.yml?style=flat-square&label=Android%20CI" alt="Android Release CI" />
+    </a>
+  </p>
 
-<p align="center">
-  <a href="https://github.com/Link8664/shiguang-android/releases/latest"><strong>下载 Android</strong></a> ·
-  <a href="#功能说明">主要功能</a> ·
-  <a href="#设置选项">设置选项</a> ·
-  <a href="#设计思路">设计思路</a> ·
-  <a href="#安装与开发">安装与开发</a>
-</p>
+  <p>
+    <a href="https://github.com/Link8664/shiguang-album/releases/latest"><strong>立即下载 Android APK</strong></a> ·
+    <a href="#-界面预览">界面预览</a> ·
+    <a href="#-核心特性">核心特性</a> ·
+    <a href="#-多底图引擎">多底图引擎</a> ·
+    <a href="#-本地构建与开发">本地开发</a> ·
+    <a href="#-开源协议">GPLv3 协议</a>
+  </p>
+</div>
+
+---
+
+## ✨ 界面预览
+
+<div align="center">
+<table>
+  <tr>
+    <th align="center">🗺️ 地图相册</th>
+    <th align="center">🧭 轨迹回放</th>
+    <th align="center">🎨 旅迹海报</th>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/readme/map-album.jpg" width="248" alt="拾光地图相册，展示热区、当天天气与按日分组照片"></td>
+    <td align="center"><img src="docs/readme/route-playback.jpg" width="248" alt="拾光轨迹回放，沿道路动态绘制足迹与时间轴控制"></td>
+    <td align="center"><img src="docs/readme/share-poster.jpg" width="248" alt="拾光海报编辑器，自定义路线、镜头与精选照片"></td>
+  </tr>
+  <tr>
+    <td align="center">滑动照片，地图镜头同步跟随拍摄地点</td>
+    <td align="center">沿离线路网重走旅程，拖动时间轴直达瞬间</td>
+    <td align="center">自由裁切视角与隐私精度，导出高清图/GIF/视频</td>
+  </tr>
+</table>
+<sub>* 截图使用项目内置示例照片与离线底图渲染。</sub>
+</div>
+
+---
+
+## 🌟 核心特性
 
 <table>
   <tr>
-    <th>地图相册</th>
-    <th>轨迹回放</th>
-    <th>制作海报</th>
+    <td width="50%" valign="top">
+      <h3>🃏 随机回忆卡片墙 · 双指捏合 · 古诗词</h3>
+      <ul>
+        <li><strong>沉浸卡片首页</strong>：按地点与日期智能抽取回忆卡片，支持横滑切换、下拉刷新与一键直达当天足迹。</li>
+        <li><strong>双指捏合照片墙</strong>：卡片页或大图预览双指捏合，平滑缩进当天完整相片墙，支持<strong>叠影双曝</strong>浏览。</li>
+        <li><strong>15,663 首离线古诗词</strong>：含 11,731 首宋词，按季节、天气与城市智能配词，竖排衬线背景并支持离线读全文。</li>
+      </ul>
+    </td>
+    <td width="50%" valign="top">
+      <h3>🗺️ 多底图引擎 · 离线路网回放</h3>
+      <ul>
+        <li><strong>多平台自由切换底图</strong>：内置离线轮廓底图，支持 <strong>谷歌地图、高德地图、Apple MapKit</strong>，标准/卫星样式一键切换。</li>
+        <li><strong>内置 BRouter 离线步行/驾车算路</strong>：无需联网或消耗路径 API 配额，本机离线还原真实沿街轨迹，跨城自动平滑拉远转场。</li>
+        <li><strong>全平台桌面小组件</strong>：Android 与 iOS 17+ 桌面足迹地图小组件，点击直达对应相册、时段或区域。</li>
+      </ul>
+    </td>
   </tr>
   <tr>
-    <td><img src="docs/readme/map-album.jpg" width="248" alt="拾光地图相册，地图左上显示拍摄当天的天气和节日，下方照片按天分组"></td>
-    <td><img src="docs/readme/route-playback.jpg" width="248" alt="拾光轨迹回放，地图显示照片足迹，底部保留时间轴和播放控制"></td>
-    <td><img src="docs/readme/share-poster.jpg" width="248" alt="拾光海报编辑器，画面包含旅程日期、地图路线和精选照片"></td>
-  </tr>
-  <tr>
-    <td>滑动照片，地图跟随拍摄地点。</td>
-    <td>拖动时间轴，跳到想看的那一程。</td>
-    <td>选定画面和镜头，再保存或分享。</td>
+    <td width="50%" valign="top">
+      <h3>🌧️ 镜头感天气特效 · 日出日落 · 历年今日</h3>
+      <ul>
+        <li><strong>摄影级天气动效</strong>：雨天模拟镜头折射水珠、重力滑落水痕与玻璃撞击水花；雪天焦外柔光、晴天光学光晕与多层体积雾。</li>
+        <li><strong>时间与天气记忆</strong>：自动关联拍摄当日的逐小时天气、日出日落、传统节气/节日与系统日历生日，支持按天气多选筛选。</li>
+        <li><strong>回忆维度</strong>：「历年今日」「地点相册」「欢愉时光」与年度足迹回顾，随时重温不同年份的同一天。</li>
+      </ul>
+    </td>
+    <td width="50%" valign="top">
+      <h3>📳 旗舰级线性马达触感 · 本地隐私优先</h3>
+      <ul>
+        <li><strong>原生高精触感反馈</strong>：Android 适配小米 <strong>MiHaptic / RichTap 48kHz HD</strong> 频幅包络与 5ms 细粒度波形；iOS 接入 <strong>CoreHaptics（Taptic Engine）</strong>。</li>
+        <li><strong>节奏与路径同步</strong>：卡片滑切、下拉/捏合阈值均有清脆回弹，轨迹移动随距离长短与动画时长实时变化触感。</li>
+        <li><strong>本地优先与安全隔离</strong>：相册索引、缩略图、热力图、离线路网与导出均在本机完成；支持演示封面、马赛克与导出位置精度控制。</li>
+      </ul>
+    </td>
   </tr>
 </table>
 
-*截图使用项目内置的示例照片和演示拍摄数据，地图为离线模式。*
+---
 
-## 为什么做拾光
+## 🗺️ 多底图引擎
 
-想找一次旅行里的照片，有时只记得在哪条街拍过，有时只记得是某个节日。拾光把拍摄地点和日期放在同一屏。从地图找到那条街，就能翻回当天附近拍的照片，再顺着拍摄顺序回看那一程。
+| 底图选项 | 支持平台 | 特点与适配说明 |
+| :--- | :---: | :--- |
+| **离线底图** | Android / iOS / Web | 内置 Natural Earth 轮廓与城市索引，零网络、零 Key、零配额限制。 |
+| **谷歌地图** | Android / iOS | 独立隔离 WebView 渲染；**中国大陆道路自动 WGS-84 ↔ GCJ-02 纠偏**（排除港澳台及海外，卫星图纯 WGS-84）；支持 **6 项底图元素自定义**与内置贴合热力图；运行期配置个人 API Key。 |
+| **高德地图** | Android / iOS | 原生 SDK 高帧率渲染，支持深浅色与卫星底图、标注密度控制与地点搜索。 |
+| **苹果地图** | iOS | 系统原生 MapKit 渲染与 `MKLocalSearch`，免 Key 即开即用。 |
 
-平时的散步、去年同一天在做什么、一整年去过哪些城市，也可以直接从已有的相册里回看。第一次打开，可以在「示例相册」点一个地图热区，再试试足迹播放。
+---
 
-## 功能说明
-
-| 我想做什么 | 怎么用拾光 |
-| --- | --- |
-| 从地点或日期找照片 | 切换设备相册，用日历跳日期，或搜索地名、拖地图、点热区查看范围内照片。滑动照片时，地图也会跟到拍摄地。 |
-| 回顾一段日常 | 「历年今日」按月日比较不同年份，地点相册按城市和省份浏览。「欢愉时光」按拍摄日整理照片，年度回顾可以播放全年足迹。 |
-| 从一张照片回看那一天 | Android 大图点「看这一天」或双指捏合可进入当天相册，照片有多个拍摄点时可一键播放当天足迹。 |
-| 重看怎么走过一趟 | 按拍摄顺序播放足迹，拖时间轴跳到一张照片。可按照片分布自动取景，跨城时拉远，到目的地后重新取景。 |
-| 想起当天的细节 | 看拍摄地的时段、日出日落、天气和节日。也可以按天气筛选照片，或从时间轴跳到标出的节日。 |
-| 留一张图或一段视频 | 用「旅迹图册」「风物手账」「城市夜航」制作海报，先预览，再保存图片、GIF 或设备支持的视频。支持时也可在回放过程中同步生成视频。 |
-| 从桌面打开常看的照片 | 给足迹小组件选相册、时间、地区和热力或足迹视图，点按即可打开对应范围。Android 与 iOS 17 及以上提供小组件。 |
-
-## 设置选项
-
-| 我想调整什么 | 在哪里调、可以调什么 |
-| --- | --- |
-| 打开就是想看的相册 | **设置 → 启动默认相册**。指定一个相册，或记住上次打开的相册。外观可选暖阳、远海、石墨，启动动画可以关闭。 |
-| 打开先看几张旧照片 | **Android 设置 → 启动首页**。选择随机照片或地图相册。随机照片页可以换一组，也可直接进入地图。 |
-| 选适合这一程的底图 | **设置 → 地图底图或使用高德地图**。内置离线底图用于看地理轮廓。Android 可配置高德，iOS 可选苹果地图或已配置的高德。在线地图可切换标准和卫星样式。 |
-| 控制路线和镜头节奏 | **设置、回放选项**。选照片连线、沿道路步行或驾车，设定镜头速度、自动取景、跨地点缩放转场、沿路跟随和每段最长移动时间。根据底图情况可以开启「底图就绪再移动」。 |
-| 决定地图上看见哪些照片和线条 | **回放选项、轨迹线样式**。照片气泡与轨迹线各自开关。气泡可调大小和形状，轨迹可调颜色、粗细、微光和高德标注密度。回放图标可用位置点、Emoji、头像或 GIF。 |
-| 看日期、地名或天气细节 | **设置 → 地图文字样式**。调整日期、节日、天气、地名和日出日落的样式、字号、位置及横竖排，可选简繁体。日期可跟随照片或显示今天，并选公历、星期和农历。天气显示浓度、动效、节假日和日历生日可分别设置。 |
-| 挑好给别人看的内容 | **隐私演示、分享编辑器**。可换成演示封面或给照片气泡打马赛克。导出时单独选择精选照片、地图气泡、城市名称、位置精度、标题与关键词，并调整图层、镜头、时长和画质。 |
-| 提前把数据准备到手机 | **设置 → 离线路网、缓存管理**。按区域下载或导入路网，查看位置索引、地址、天气及路线缓存，按需后台补全、暂停或清理。可单独开启相近照片的推测位置。 |
-
-## 设计思路
-
-- **浏览时留住地图的参照。** 翻照片时保留你选好的缩放，方便认出当前这一带。回放时可以让镜头随照片分布取景，也可以关掉自动取景，按自己的视角看完整段。
-- **照片提供拍摄点，路线帮助回顾顺序。** 拍摄点按时间连接。沿道路时，用下载到手机的路网推算拍摄点之间的步行或驾车路线。参考邻近照片得到的坐标会标记为「推测位置」。
-- **照片读取和作品制作在设备上完成。** 缩略图、位置索引、热力图、离线路由与导出都在本机处理。在线地图和地址查询按授权启用。开启历史天气后，按拍摄地当地日期和约 0.1° 位置网格查询并在本机缓存，生日标记读取已授权的系统日历。
-- **分享范围随作品决定。** 同一段行程留给自己和发给朋友时，可以选不同的照片与位置精度。预览反映这一次的选择，保存和分享前会提醒检查照片与地点。
-
-## 安装与开发
-
-Android 版适用于 **Android 10 及以上**。安装包和源码 ZIP 随版本发布，沿用同签名的旧版可以直接覆盖升级。私有仓库的下载链接需要登录有访问权限的 GitHub 账号。[打开最新发布](https://github.com/Link8664/shiguang-android/releases/latest)
-
-| 工程 | 开发入口 |
-| --- | --- |
-| Android | [构建环境、地图 Key 和签名说明](android/README.md) |
-| Web | `npm run dev` 启动本地开发，`npm run build:web` 构建网页版。 |
-| iOS | 支持 iOS 16 及以上，使用 Mac 上的 Xcode 构建和测试。[iOS 工程与构建说明](ios/README.md) |
-
-```sh
-npm ci
-npm test
-npm run build:android-web
-```
-
-Android SDK、高德 SDK、BRouter 编译库、路网数据、地图 Key 和签名库按构建说明在本机准备。
+## ⚙️ 设置与定制能力
 
 <details>
-<summary>独立下载站构建</summary>
+<summary>点击展开完整设置选项说明</summary>
 
-完整发布构建 `npm run build` 会校验 `public/downloads/` 中已签名安装包的 SHA-256。站点部署需要自己的 `.openai/hosting.json`，`npm run deploy` 面向独立 Cloudflare Worker 账号，运行时密钥在部署环境配置。[构建脚本](scripts/build-worker.mjs)
+| 场景 | 设置入口与可调项 |
+| :--- | :--- |
+| **启动体验与主题** | **设置 → 外观 / 启动首页 / 启动默认相册**：暖阳、远海、石墨三套深浅主题；支持以「地图相册」或「随机回忆卡片墙」启动；指定固定相册或记住上次浏览。 |
+| **卡片墙与触感反馈** | **设置 / 回放选项**：自定义回忆地点范围、当天照片数、封面标注（地点/季节/天气）；独立开关「卡片与捏合触感反馈」与「轨迹移动触感反馈」。 |
+| **底图与显示元素** | **设置 → 地图底图 / 地图样式**：切换底图源与标准/卫星样式；谷歌标准底图可单独控制城市地名、道路、商户 POI、公交地铁、公园绿地与柔和配色。 |
+| **轨迹、镜头与图标** | **设置 / 回放选项 / 轨迹线样式**：切换照片连线或沿道路步行/驾车；调节镜头速度、自动取景、跨城缩放、气泡形状/大小、轨迹颜色/粗细/微光，回放图标支持位置点、Emoji、本机头像与 GIF。 |
+| **地图文字与天气** | **设置 → 地图文字样式**：分别定制日期（公历/星期/农历、简繁体）、节日、天气、地名、日出日落的字号、位置、横竖排及天气特效浓度。 |
+| **海报导出与隐私演示** | **隐私演示 / 分享编辑器**：「旅迹图册」「风物手账」「城市夜航」三套模板；支持演示封面、气泡马赛克、位置精度降级，导出图片 / GIF / 视频及回放同步录屏。 |
+| **离线数据与缓存** | **设置 → 离线路网 / 缓存管理**：按地区下载或导入 BRouter `.rd5` 路网；随时查看、后台补全、暂停或清理位置索引、地址、历史天气与路线缓存。 |
 
 </details>
 
-## 数据与服务
+---
 
-- 离线底图、海报水系和离线城市索引使用 Natural Earth 的公有领域数据，世界轮廓由 world-atlas 提供。[Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/) · [world-atlas](https://github.com/topojson/world-atlas)
-- 在线地图和地标搜索按平台及地图选择可使用高德地图或 Apple MapKit。[高德地图开放平台](https://lbs.amap.com/) · [Apple MapKit](https://developer.apple.com/documentation/mapkit)
-- 道路计算使用 BRouter v1.7.10（MIT 许可），路网基于 OpenStreetMap。[BRouter](https://github.com/abrensch/brouter/tree/v1.7.10) · [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)
-- 历史天气由 Open-Meteo 提供（CC BY 4.0）。[Open-Meteo](https://open-meteo.com/en/license)
-- 示例照片来自 Unsplash。[Unsplash](https://unsplash.com/)
+## 📁 项目结构
+
+<details>
+<summary>点击展开三端单体仓库目录说明</summary>
+
+```text
+shiguang-album/
+├── android/
+│   ├── src/cn/shiguang/album/   # Android 原生 Java（AMap/Google 地图、MiHaptic 触感、天气、小组件、录屏导出）
+│   ├── web/                     # Android & iOS 共用的移动端 React + TypeScript 界面源码
+│   ├── assets/                  # google-map.html、古诗词库、字体等内置静态资源
+│   └── build.sh                 # 无 Gradle 轻量原生 Android APK 构建脚本
+├── ios/
+│   ├── ShiguangShared/          # iOS 正式版 Swift 源码（WKWebView、MapKit/AMap/Google、CoreHaptics、镜头天气）
+│   ├── ShiguangWidget/          # iOS 17+ WidgetKit 桌面小组件
+│   ├── BRouter/                 # iOS 原生 BRouter 离线算路静态库构建脚本
+│   ├── Shiguang.xcodeproj       # Xcode 工程（真机选 Shiguang，模拟器选 Shiguang Shared）
+│   └── build-web.mjs            # 打包共享移动端界面与 google-map.html 至 MobileWeb
+├── src/                         # 独立 Web 版与全平台共享核心库 + 单元测试（206 项）
+├── scripts/                     # 环境初始化（setup-android-env.sh）与构建工具脚本
+├── .github/workflows/           # GitHub Actions 自动测试、签名构建与 Release 发布流水线
+└── LICENSE                      # GNU GPL v3.0 开源协议
+```
+
+</details>
+
+---
+
+## 🛠️ 本地构建与开发
+
+### 1. 安装依赖与运行单元测试
+
+```bash
+npm ci
+npm test                 # 运行 206 项核心算法与跨平台逻辑单元测试
+```
+
+### 2. 各平台构建入口
+
+| 平台 | 运行要求 | 常用命令 / 文档 |
+| :--- | :--- | :--- |
+| **Android** | Linux / macOS + JDK 17 + Android SDK 36 | `bash scripts/setup-android-env.sh` 一键初始化环境<br>`npm run build:android-web` 构建前端，`npm run apk` / `npm run apk:debug` 构建 APK<br>详见 [Android 构建与签名说明](android/README.md) |
+| **iOS** | macOS + Xcode + CocoaPods（iOS 16+） | `npm run build:ios-web` 构建共享界面，再按 [iOS 工程与构建说明](ios/README.md) 在 Xcode 中选择 `Shiguang` 或 `Shiguang Shared` 运行 |
+| **Web** | Node.js 22+ | `npm run dev` 本地开发，`npm run build:web` 构建静态网页版 |
+
+### 3. 安装正式版 Android APK
+
+前往 [GitHub Releases](https://github.com/Link8664/shiguang-album/releases/latest) 下载最新的签名安装包 `Shiguang-<version>-signed.apk`（支持 **Android 10 及以上**，同签名版本可直接覆盖升级）。发布流程由 [GitHub Actions](.github/workflows/android-release.yml) 自动完成测试、签名打包与源码归档。
+
+<details>
+<summary>独立下载站部署（Cloudflare Worker）</summary>
+
+完整发布构建 `npm run build` 会校验 `public/downloads/` 中已签名安装包的 SHA-256。站点部署需自行配置 `.openai/hosting.json`，`npm run deploy` 面向独立 Cloudflare Worker 账号。[查看构建脚本](scripts/build-worker.mjs)
+
+</details>
+
+---
+
+## 🙏 数据来源与鸣谢
+
+- **离线底图与城市数据**：[Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/)（公有领域） · [world-atlas](https://github.com/topojson/world-atlas)
+- **在线地图服务**：[Google Maps Platform](https://developers.google.com/maps) · [高德地图开放平台](https://lbs.amap.com/) · [Apple MapKit](https://developer.apple.com/documentation/mapkit)
+- **离线道路规划**：[BRouter v1.7.10](https://github.com/abrensch/brouter/tree/v1.7.10)（MIT） · [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)
+- **历史天气数据**：[Open-Meteo](https://open-meteo.com/en/license)（CC BY 4.0）
+- **示例摄影作品**：[Unsplash](https://unsplash.com/)
+
+---
+
+## 📄 开源协议
+
+本项目基于 [**GNU General Public License v3.0 (GPL-3.0)**](LICENSE) 开源。你可以自由使用、学习、修改与分发本项目代码，若公开发布或分发修改后的衍生版本，需同样以 GPL-3.0 协议开源并保留原始版权声明。
