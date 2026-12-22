@@ -822,6 +822,7 @@ final class MobileAlbumController: UIViewController, WKNavigationDelegate, PHPho
           window.addEventListener('error', event => report('error', event.message || (event.target?.tagName || 'resource')),
             true);
           window.addEventListener('unhandledrejection', event => report('rejection', event.reason));
+          document.addEventListener('gesturestart', event => event.preventDefault(), { passive: false });
           document.addEventListener('DOMContentLoaded', () => {
             report('document', document.readyState);
             const root = document.getElementById('root');
@@ -839,6 +840,9 @@ final class MobileAlbumController: UIViewController, WKNavigationDelegate, PHPho
         web.navigationDelegate = self
         web.translatesAutoresizingMaskIntoConstraints = false
         web.scrollView.bounces = false
+        web.scrollView.minimumZoomScale = 1
+        web.scrollView.maximumZoomScale = 1
+        web.scrollView.pinchGestureRecognizer?.isEnabled = false
         web.scrollView.contentInsetAdjustmentBehavior = .never
         view.addSubview(web)
         let safe = view.safeAreaLayoutGuide

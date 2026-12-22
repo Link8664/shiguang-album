@@ -2374,6 +2374,7 @@ function App() {
       allowLayers={true}
       poemFor={poemFor}
       onOpenDay={previewDay && !dayOnMap ? () => {
+        triggerCardHaptic(path, hapticCards, 'pinch-open');
         setDayReview({ date: previewDay, anchorId: preview.id, view: 'album' });
       } : undefined}
       day={dayReview?.view === 'album' && dayReview.anchorId === preview.id ? {
