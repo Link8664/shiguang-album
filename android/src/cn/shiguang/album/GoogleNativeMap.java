@@ -473,6 +473,7 @@ final class GoogleNativeMap {
         if (view != null && loaded) {
             eval("window.__sgApi&&window.__sgApi.setStyle("
                     + darkMode + "," + satelliteMode + "," + simplifyTrailLabels + ",true," + mapElementsJson() + ")");
+            syncHeatToJs();
             syncRouteToJs();
         }
     }
@@ -733,6 +734,7 @@ final class GoogleNativeMap {
                 if (!loaded) {
                     loaded = true;
                     handler.removeCallbacks(slowLoadNotice);
+                    syncHeatToJs();
                     reportDetailBounds();
                     scheduleRender();
                     callbacks.recordMapFailure("谷歌地图底图完成 · " + (SystemClock.elapsedRealtime() - startedAt) + " ms");
@@ -751,9 +753,8 @@ final class GoogleNativeMap {
                     moved = true;
                     cameraSettled = false;
                 }
-                if (!renderPending && layer != null && layer.isShown()) {
-                    renderPending = true;
-                    layer.postDelayed(renderLayer, 16);
+                if (layer != null && layer.isShown()) {
+                    renderPhotoLayer();
                 }
             });
         }
@@ -982,9 +983,23 @@ final class GoogleNativeMap {
             updated.put(key, new HeatLocation(lat / HEAT_COORDINATE_SCALE, lng / HEAT_COORDINATE_SCALE, count));
         }
         hotspots = updated;
+        syncHeatToJs();
         scheduleRender();
         callbacks.nativeEvent("album-map-heat-ready",
                 new JSONArray(Arrays.asList(sequence, buckets.length())).toString());
+    }
+
+    private void syncHeatToJs() {
+        if (view == null || !loaded) return;
+        JSONArray pts = new JSONArray();
+        try {
+            for (HeatLocation item : hotspots.values()) {
+                double[] g = toGoogle(item.lat, item.lng);
+                pts.put(new JSONArray().put(g[0]).put(g[1]).put(item.count));
+            }
+        } catch (JSONException ignored) { }
+        eval("window.__sgApi&&window.__sgApi.setHeat("
+                + pts.toString() + "," + (darkMode || satelliteMode) + "," + (!route.isEmpty()) + ")");
     }
 
     void updateTrailStyle(JSONObject command) {
@@ -1320,6 +1335,7 @@ final class GoogleNativeMap {
                 fitInitialTrail(incoming);
                 fittedTrailId = trailId;
             }
+            if (initializing) syncHeatToJs();
         } else if (id != trailId) {
             requestTrailSync(id);
             return;
@@ -1353,8 +1369,15 @@ final class GoogleNativeMap {
         int duration = Math.max(0, Math.min(12_000, command.optInt("duration", 0)));
         boolean roadFollow = command.optBoolean("roadFollow");
 
-        Coord target = route.get(step);
-        if (!sequential || duration <= 0 || isRouteBreak(step)) {
+        RouteEdge activeEdge = step >= 0 && step < routeEdges.size() ? routeEdges.get(step) : null;
+        Coord target = (activeEdge != null && activeEdge.geometry != null && !activeEdge.geometry.isEmpty())
+                ? activeEdge.geometry.get(activeEdge.geometry.size() - 1)
+                : route.get(step);
+        List<Coord> activeGeometry = sequential ? edgePoints(step) : null;
+        String activeKind = segmentKind(step);
+        boolean jumpBreak = activeGeometry == null || activeGeometry.size() < 2
+                || (!routeEdgeModel && isRouteBreak(step));
+        if (!sequential || duration <= 0 || jumpBreak) {
             finishTrailAnimation();
             trailVisualPosition = target;
             trailLineStep = step;
@@ -1362,9 +1385,7 @@ final class GoogleNativeMap {
         } else {
             trailLineStep = previousStep;
             syncRouteToJs();
-            List<Coord> geometry = segmentGeometry(previousStep, step);
-            String kind = segmentKind(step);
-            animateTrail(geometry, kind, duration, roadFollow);
+            animateTrail(activeGeometry, activeKind, duration, roadFollow);
         }
 
         // Camera framing for trail playback
@@ -1409,6 +1430,7 @@ final class GoogleNativeMap {
             cumulative[i] = cumulative[i - 1] + GoogleMapProjection.distanceMeters(a.lat, a.lng, b.lat, b.lng);
         }
         final double totalLength = cumulative[cumulative.length - 1];
+        final long[] lastProgressPush = { 0L };
         ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
         animator.setDuration(duration);
         animator.addUpdateListener(anim -> {
@@ -1419,6 +1441,11 @@ final class GoogleNativeMap {
             if (layer != null) {
                 Point pt = projectToScreen(pos.lat, pos.lng);
                 layer.trailPoint(pt, frac);
+            }
+            long now = SystemClock.uptimeMillis();
+            if (routeLineVisible && view != null && loaded && (now - lastProgressPush[0] >= 33L || frac >= 0.99f)) {
+                lastProgressPush[0] = now;
+                pushProgressLine(geometry, cumulative, totalLength, frac, kind);
             }
             if (roadFollow && !roadFollowInterrupted && !fingerDown && !touched) {
                 Point p = projectToScreen(pos.lat, pos.lng);
@@ -1433,6 +1460,7 @@ final class GoogleNativeMap {
             @Override public void onAnimationEnd(Animator animation) {
                 if (token != trailAnimationToken) return;
                 trailAnimator = null;
+                clearProgressLine();
                 trailVisualPosition = geometry.get(geometry.size() - 1);
                 trailLineStep = trailStep;
                 syncRouteToJs();
@@ -1441,6 +1469,42 @@ final class GoogleNativeMap {
         });
         trailAnimator = animator;
         animator.start();
+    }
+
+    private void pushProgressLine(List<Coord> geometry, double[] cumulative, double totalLength, float fraction, String kind) {
+        if (view == null || !loaded || geometry.size() < 2) return;
+        JSONArray pts = new JSONArray();
+        try {
+            double[] first = toGoogle(geometry.get(0).lat, geometry.get(0).lng);
+            pts.put(new JSONArray().put(first[0]).put(first[1]));
+            double target = totalLength * Math.max(0f, Math.min(1f, fraction));
+            for (int i = 1; i < geometry.size(); i++) {
+                if (cumulative[i] < target) {
+                    double[] g = toGoogle(geometry.get(i).lat, geometry.get(i).lng);
+                    pts.put(new JSONArray().put(g[0]).put(g[1]));
+                } else {
+                    double segLen = cumulative[i] - cumulative[i - 1];
+                    double local = segLen > 0 ? Math.max(0.0, Math.min(1.0, (target - cumulative[i - 1]) / segLen)) : 1.0;
+                    Coord a = geometry.get(i - 1);
+                    Coord b = geometry.get(i);
+                    double[] g = toGoogle(a.lat + (b.lat - a.lat) * local, a.lng + (b.lng - a.lng) * local);
+                    pts.put(new JSONArray().put(g[0]).put(g[1]));
+                    break;
+                }
+            }
+            if (pts.length() < 2) return;
+            String color = trailColorHex();
+            eval("window.__sgApi&&window.__sgApi.setProgressLine("
+                    + pts.toString() + "," + JSONObject.quote(kind != null ? kind : "road")
+                    + "," + JSONObject.quote(color) + "," + JSONObject.quote(color)
+                    + "," + trailWidth + "," + trailGlow + "," + routeLineVisible + ")");
+        } catch (JSONException ignored) { }
+    }
+
+    private void clearProgressLine() {
+        if (view != null && loaded) {
+            eval("window.__sgApi&&window.__sgApi.setProgressLine([],\"road\",\"#000000\",\"#000000\",4,false,false)");
+        }
     }
 
     private static Coord interpolateGeometry(List<Coord> geometry, double[] cumulative, double totalLength, float fraction) {
@@ -1463,28 +1527,34 @@ final class GoogleNativeMap {
             trailAnimator = null;
             old.cancel();
         }
+        clearProgressLine();
     }
 
     private void finishTrailAnimation() {
         cancelTrailAnimation();
         if (!route.isEmpty() && trailStep >= 0 && trailStep < route.size()) {
-            trailVisualPosition = route.get(trailStep);
+            RouteEdge edge = trailStep < routeEdges.size() ? routeEdges.get(trailStep) : null;
+            trailVisualPosition = (edge != null && edge.geometry != null && !edge.geometry.isEmpty())
+                    ? edge.geometry.get(edge.geometry.size() - 1)
+                    : route.get(trailStep);
             trailLineStep = trailStep;
         }
     }
 
-    private List<Coord> segmentGeometry(int start, int end) {
+    private List<Coord> edgePoints(int end) {
         RouteEdge edge = end >= 0 && end < routeEdges.size() ? routeEdges.get(end) : null;
         if (edge != null && edge.geometry != null && edge.geometry.size() >= 2) return edge.geometry;
+        if (routeEdgeModel) return null;
+        if (end <= 0 || end >= route.size() || isRouteBreak(end)) return null;
         List<Coord> pair = new ArrayList<>(2);
-        pair.add(route.get(start));
+        pair.add(route.get(end - 1));
         pair.add(route.get(end));
         return pair;
     }
 
     private String segmentKind(int step) {
         RouteEdge edge = step >= 0 && step < routeEdges.size() ? routeEdges.get(step) : null;
-        return edge != null && edge.kind != null ? edge.kind : "local";
+        return edge != null && edge.kind != null ? edge.kind : "road";
     }
 
     private boolean isRouteBreak(int step) {
@@ -1504,15 +1574,15 @@ final class GoogleNativeMap {
             List<Coord> run = new ArrayList<>();
             String runKind = null;
             for (int i = 1; i <= endStep; i++) {
-                if (isRouteBreak(i)) {
+                List<Coord> geom = edgePoints(i);
+                if (geom == null || geom.size() < 2) {
                     flushPart(parts, run, runKind);
                     run.clear();
                     runKind = null;
                     continue;
                 }
                 RouteEdge edge = i < routeEdges.size() ? routeEdges.get(i) : null;
-                String kind = edge != null && edge.kind != null ? edge.kind : "local";
-                List<Coord> geom = segmentGeometry(i - 1, i);
+                String kind = edge != null && edge.kind != null ? edge.kind : "road";
                 if (edge != null && edge.emoji != null && !edge.emoji.isEmpty()) {
                     Coord mid = geom.get(geom.size() / 2);
                     double[] gm = toGoogle(mid.lat, mid.lng);
@@ -1651,6 +1721,7 @@ final class GoogleNativeMap {
         fittedTrailId = 0;
         if (layer != null) layer.trailPoint(null, 0f);
         if (view != null && loaded) eval("window.__sgApi&&window.__sgApi.clearTrail()");
+        syncHeatToJs();
         scheduleRender();
     }
 
@@ -1725,18 +1796,20 @@ final class GoogleNativeMap {
             int index = obj.optInt("index", -1);
             if (index < start || index >= end) return null;
             String kind = obj.optString("kind", "local");
+            if (!(kind.equals("road") || kind.equals("local") || kind.equals("transfer"))) return null;
             String emoji = obj.optString("emoji");
-            JSONArray pts = obj.optJSONArray("geometry");
-            List<Coord> geometry = new ArrayList<>();
-            if (pts != null) {
-                for (int j = 0; j < pts.length(); j++) {
-                    JSONArray pair = pts.optJSONArray(j);
-                    if (pair == null || pair.length() < 2) return null;
-                    double lat = pair.optDouble(0, Double.NaN);
-                    double lng = pair.optDouble(1, Double.NaN);
-                    if (!GoogleMapProjection.validCoordinate(lat, lng)) return null;
-                    geometry.add(new Coord(lat, lng));
-                }
+            if (emoji.length() > 24) return null;
+            JSONArray pts = obj.optJSONArray("points");
+            if (pts == null) pts = obj.optJSONArray("geometry");
+            if (pts == null || pts.length() < 2 || pts.length() > 256) return null;
+            List<Coord> geometry = new ArrayList<>(pts.length());
+            for (int j = 0; j < pts.length(); j++) {
+                JSONArray pair = pts.optJSONArray(j);
+                if (pair == null || pair.length() < 2) return null;
+                double lat = pair.optDouble(0, Double.NaN);
+                double lng = pair.optDouble(1, Double.NaN);
+                if (!GoogleMapProjection.validCoordinate(lat, lng)) return null;
+                geometry.add(new Coord(lat, lng));
             }
             out.add(new RouteEdge(index, kind, emoji.isEmpty() ? null : emoji, geometry));
         }
@@ -1863,12 +1936,9 @@ final class GoogleNativeMap {
     private void renderPhotoLayer() {
         renderPending = false;
         if (layer == null || view == null || !loaded || !layer.isShown()) return;
+        // Heatmap is rendered GPU-locked inside Google Maps overlayLayer (google-map.html) so it never floats during pan/zoom.
         layer.beginHeat();
         float zoom = (float) cameraZoom;
-        for (HeatLocation item : hotspots.values()) {
-            Point p = projectToScreen(item.lat, item.lng);
-            if (p != null) layer.addHeat(p, item.count, zoom);
-        }
         Position anchor = photoAnchor();
         loadThumbnail(anchor);
         Point anchorPoint = anchor != null ? projectToScreen(anchor.lat, anchor.lng) : null;

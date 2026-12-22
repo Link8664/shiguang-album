@@ -183,10 +183,213 @@
     return satellite ? 'satellite' : 'roadmap';
   }
 
+  var heatOverlay = null;
+  var heatPoints = [];
+  var heatDark = false;
+  var heatDimmed = false;
+
+  var HEAT_SAMPLES = 256;
+  var HEAT_MAX_INTENSITY = 7;
+  var HEAT_MAX_EXTRA_RADIUS = 6;
+  var HEAT_FALLOFF = new Float32Array(HEAT_SAMPLES + 1);
+  var HEAT_COLORS = new Uint8ClampedArray((HEAT_SAMPLES + 1) * 4);
+
+  (function initHeatTables() {
+    var edge = Math.exp(-2.7);
+    for (var i = 0; i <= HEAT_SAMPLES; i++) {
+      HEAT_FALLOFF[i] = (Math.exp(-2.7 * i / HEAT_SAMPLES) - edge) / (1 - edge);
+    }
+    var stops = [0.09, 0.25, 0.65, 1.05, 1.8, 2.85, 4.1, 5.4, HEAT_MAX_INTENSITY];
+    var colors = [
+      [132, 112, 206, 0],
+      [132, 112, 206, 54],
+      [132, 112, 206, 119],
+      [132, 112, 206, 153],
+      [105, 143, 222, 171],
+      [89, 200, 188, 184],
+      [235, 211, 123, 195],
+      [233, 132, 173, 205],
+      [223, 112, 166, 211]
+    ];
+    var stop = 1;
+    for (var j = 0; j <= HEAT_SAMPLES; j++) {
+      var val = j * HEAT_MAX_INTENSITY / HEAT_SAMPLES;
+      while (stop < stops.length - 1 && val > stops[stop]) stop++;
+      var f = Math.max(0, Math.min(1, (val - stops[stop - 1]) / (stops[stop] - stops[stop - 1])));
+      var a = colors[stop - 1];
+      var b = colors[stop];
+      var off = j * 4;
+      HEAT_COLORS[off] = Math.round(a[0] + (b[0] - a[0]) * f);
+      HEAT_COLORS[off + 1] = Math.round(a[1] + (b[1] - a[1]) * f);
+      HEAT_COLORS[off + 2] = Math.round(a[2] + (b[2] - a[2]) * f);
+      HEAT_COLORS[off + 3] = Math.round(a[3] + (b[3] - a[3]) * f);
+    }
+  })();
+
+  function createHeatmapOverlay() {
+    if (!window.google || !window.google.maps || typeof window.google.maps.OverlayView !== 'function') return null;
+    function HeatOverlay() {
+      this.canvas = null;
+      this.lastZoom = NaN;
+      this.lastCenterX = NaN;
+      this.lastCenterY = NaN;
+      this.lastPad = 0;
+      this.dirty = true;
+    }
+    HeatOverlay.prototype = new google.maps.OverlayView();
+    HeatOverlay.prototype.onAdd = function () {
+      var canvas = document.createElement('canvas');
+      canvas.style.position = 'absolute';
+      canvas.style.pointerEvents = 'none';
+      canvas.style.transformOrigin = '0 0';
+      this.canvas = canvas;
+      var panes = this.getPanes();
+      if (panes && panes.overlayLayer) panes.overlayLayer.appendChild(canvas);
+    };
+    HeatOverlay.prototype.onRemove = function () {
+      if (this.canvas && this.canvas.parentNode) this.canvas.parentNode.removeChild(this.canvas);
+      this.canvas = null;
+    };
+    HeatOverlay.prototype.markDirty = function () {
+      this.dirty = true;
+      this.render(true);
+    };
+    HeatOverlay.prototype.draw = function () {
+      this.render(false);
+    };
+    HeatOverlay.prototype.render = function (force) {
+      if (!this.canvas || !map || typeof this.canvas.getContext !== 'function') return;
+      var projection = this.getProjection();
+      if (!projection || typeof projection.fromLatLngToDivPixel !== 'function') return;
+      var mapDiv = document.getElementById('map');
+      var cw = mapDiv ? mapDiv.clientWidth : 0;
+      var ch = mapDiv ? mapDiv.clientHeight : 0;
+      if (cw <= 0 || ch <= 0) return;
+
+      this.canvas.style.opacity = heatDimmed ? '0.314' : (heatDark ? '0.855' : '1');
+      if (!heatPoints.length) {
+        this.canvas.style.display = 'none';
+        return;
+      }
+      this.canvas.style.display = 'block';
+
+      var center = map.getCenter();
+      if (!center) return;
+      var centerDiv = projection.fromLatLngToDivPixel(center);
+      if (!centerDiv) return;
+      var zoom = liveZoomFor(projection);
+
+      // Keep the padded canvas pixel-locked on the GPU overlayLayer during panning without unnecessary redraws
+      if (!force && !this.dirty && isFinite(this.lastZoom) && Math.abs(zoom - this.lastZoom) < 0.015) {
+        var dx = Math.abs(centerDiv.x - this.lastCenterX);
+        var dy = Math.abs(centerDiv.y - this.lastCenterY);
+        if (dx < this.lastPad * 0.65 && dy < this.lastPad * 0.65) return;
+      }
+
+      var pad = Math.round(Math.max(cw, ch) * 0.45);
+      var boxW = cw + pad * 2;
+      var boxH = ch + pad * 2;
+      var boxLeft = Math.round(centerDiv.x - cw * 0.5 - pad);
+      var boxTop = Math.round(centerDiv.y - ch * 0.5 - pad);
+
+      var maxEdge = 320;
+      var step = Math.max(2, Math.max(boxW, boxH) / maxEdge);
+      var bufW = Math.max(1, Math.ceil(boxW / step));
+      var bufH = Math.max(1, Math.ceil(boxH / step));
+      var scaleX = bufW / boxW;
+      var scaleY = bufH / boxH;
+
+      var field = new Float32Array(bufW * bufH);
+      var baseRadius = 8.5 + 0.65 * Math.max(0, Math.min(10, 14 - zoom));
+      var worldW = typeof projection.getWorldWidth === 'function' ? projection.getWorldWidth() : (256 * Math.pow(2, zoom));
+
+      for (var i = 0; i < heatPoints.length; i++) {
+        var pt = heatPoints[i];
+        var px = projection.fromLatLngToDivPixel(new google.maps.LatLng(pt[0], pt[1]));
+        if (!px) continue;
+        var relX = px.x - boxLeft;
+        // Handle dateline wrap when zoomed out
+        if (worldW > 0) {
+          while (relX < -worldW * 0.5) relX += worldW;
+          while (relX > boxW + worldW * 0.5) relX -= worldW;
+        }
+        var relY = px.y - boxTop;
+        var count = Math.max(1, pt[2] || 1);
+        var weight = Math.log(count);
+        var radius = baseRadius + Math.min(HEAT_MAX_EXTRA_RADIUS, 1.5 * weight);
+        if (relX + radius < 0 || relX - radius > boxW || relY + radius < 0 || relY - radius > boxH) continue;
+        var strength = 1 + 0.88 * weight;
+        var cx = relX * scaleX - 0.5;
+        var cy = relY * scaleY - 0.5;
+        var rx = radius * scaleX;
+        var ry = radius * scaleY;
+        var left = Math.max(0, Math.ceil(cx - rx));
+        var right = Math.min(bufW - 1, Math.floor(cx + rx));
+        var top = Math.max(0, Math.ceil(cy - ry));
+        var bottom = Math.min(bufH - 1, Math.floor(cy + ry));
+        for (var row = top; row <= bottom; row++) {
+          var dyNorm = (row - cy) / ry;
+          var dySq = dyNorm * dyNorm;
+          var rowOff = row * bufW;
+          for (var col = left; col <= right; col++) {
+            var dxNorm = (col - cx) / rx;
+            var sample = ((dxNorm * dxNorm + dySq) * HEAT_SAMPLES) | 0;
+            if (sample < HEAT_SAMPLES) field[rowOff + col] += HEAT_FALLOFF[sample] * strength;
+          }
+        }
+      }
+
+      if (this.canvas.width !== bufW || this.canvas.height !== bufH) {
+        this.canvas.width = bufW;
+        this.canvas.height = bufH;
+      }
+      var ctx = this.canvas.getContext('2d');
+      if (!ctx) return;
+      var img = ctx.createImageData(bufW, bufH);
+      var data = img.data;
+      var scaleIdx = HEAT_SAMPLES / HEAT_MAX_INTENSITY;
+      for (var k = 0; k < field.length; k++) {
+        var v = field[k];
+        if (v <= 0) continue;
+        var idx = Math.min(HEAT_SAMPLES, (v * scaleIdx) | 0) * 4;
+        var out = k * 4;
+        data[out] = HEAT_COLORS[idx];
+        data[out + 1] = HEAT_COLORS[idx + 1];
+        data[out + 2] = HEAT_COLORS[idx + 2];
+        data[out + 3] = HEAT_COLORS[idx + 3];
+      }
+      ctx.putImageData(img, 0, 0);
+      this.canvas.style.left = boxLeft + 'px';
+      this.canvas.style.top = boxTop + 'px';
+      this.canvas.style.width = boxW + 'px';
+      this.canvas.style.height = boxH + 'px';
+      this.lastZoom = zoom;
+      this.lastCenterX = centerDiv.x;
+      this.lastCenterY = centerDiv.y;
+      this.lastPad = pad;
+      this.dirty = false;
+    };
+    var overlay = new HeatOverlay();
+    overlay.setMap(map);
+    return overlay;
+  }
+
+  function liveZoomFor(projection) {
+    if (projection && typeof projection.getWorldWidth === 'function') {
+      var ww = projection.getWorldWidth();
+      if (typeof ww === 'number' && isFinite(ww) && ww > 0) {
+        var z = Math.log(ww / 256) / Math.LN2;
+        if (isFinite(z) && z >= 1 && z <= 22) return z;
+      }
+    }
+    return map ? map.getZoom() : 4;
+  }
+
   function readCamera() {
     if (!map) return null;
     var center = map.getCenter();
-    var zoom = map.getZoom();
+    var proj = heatOverlay && typeof heatOverlay.getProjection === 'function' ? heatOverlay.getProjection() : null;
+    var zoom = liveZoomFor(proj);
     var bounds = map.getBounds();
     if (!center || typeof zoom !== 'number' || !isFinite(zoom)) return null;
     var west = -180, south = -85, east = 180, north = 85;
@@ -212,12 +415,14 @@
   function emitCameraMove() {
     var cam = readCamera();
     if (!cam) return;
+    if (heatOverlay) heatOverlay.render(false);
     callBridge('onCameraMove', cam.lat, cam.lng, cam.zoom, cam.west, cam.south, cam.east, cam.north, dragging);
   }
 
   function emitCameraIdle() {
     var cam = readCamera();
     if (!cam) return;
+    if (heatOverlay) heatOverlay.render(true);
     callBridge('onCameraIdle', cam.lat, cam.lng, cam.zoom, cam.west, cam.south, cam.east, cam.north);
     if (posterPending) {
       posterIdleDone = true;
@@ -304,6 +509,7 @@
     };
     map = new google.maps.Map(document.getElementById('map'), options);
     geocoder = new google.maps.Geocoder();
+    if (!cfg.posterMode) heatOverlay = createHeatmapOverlay();
 
     var readySent = false;
     function markReady() {
@@ -538,6 +744,13 @@
         posterIdleDone = true;
         maybeCompletePoster();
       }, 6000);
+    },
+
+    setHeat: function (points, dark, dimmed) {
+      heatPoints = Array.isArray(points) ? points : [];
+      heatDark = Boolean(dark);
+      heatDimmed = Boolean(dimmed);
+      if (heatOverlay) heatOverlay.markDirty();
     },
 
     setRouteParts: function (parts, color, haloColor, width, glow, visible) {

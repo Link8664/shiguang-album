@@ -162,12 +162,17 @@ test('Google Maps WebView 宿主脚本可初始化地图、切换样式、绘制
   api.setStyle(false, false, false, true, DEFAULT_GOOGLE_MAP_ELEMENTS);
   assert.ok((mapOptions.styles as unknown[]).length > 10);
 
-  // Draw route parts (road + dashed transfer)
+  // Push in-WebView heatmap points (no-op gracefully without real Canvas 2D context)
+  api.setHeat([[39.9087, 116.3975, 12], [31.2304, 121.4737, 4]], false, false);
+
+  // Draw route parts (road + dashed transfer) and progressive road animation line
   api.setRouteParts([
     { kind: 'road', points: [[35.68, 139.76], [35.69, 139.77]] },
     { kind: 'transfer', points: [[35.69, 139.77], [34.69, 135.50]] },
   ], '#bb461b', '#bb461b', 4, true, true);
   assert.equal(createdPolylines.length, 4);
+  api.setProgressLine([[35.68, 139.76], [35.685, 139.765]], 'road', '#bb461b', '#bb461b', 4, true, true);
+  assert.equal(createdPolylines.length, 6);
 
   // Place search via Geocoder
   api.searchPlaces(7, 'Tokyo');
