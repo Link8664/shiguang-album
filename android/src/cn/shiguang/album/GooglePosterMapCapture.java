@@ -220,16 +220,19 @@ final class GooglePosterMapCapture {
         PosterMapCapture.Request req = pending;
         float density = activity.getResources().getDisplayMetrics().density;
         double zoom = GoogleMapProjection.zoomForPixelsPerDegree(req.pixelsPerDegree, density);
+        boolean satellite = "satellite".equals(req.mapStyle);
+        double[] center = GoogleMapProjection.toGoogleCoord(req.latitude, req.longitude, satellite);
         try {
             JSONObject cfg = new JSONObject()
                     .put("apiKey", apiKey)
-                    .put("lat", req.latitude)
-                    .put("lng", req.longitude)
+                    .put("lat", center[0])
+                    .put("lng", center[1])
                     .put("zoom", zoom)
                     .put("dark", darkMode)
-                    .put("satellite", "satellite".equals(req.mapStyle))
+                    .put("satellite", satellite)
                     .put("simplifyLabels", req.simplifyLabels)
                     .put("cityNames", req.cityNames)
+                    .put("elements", owner.mapElementsObject())
                     .put("posterMode", true);
             view.evaluateJavascript("window.__sgApi&&window.__sgApi.init(" + cfg.toString() + ")", null);
         } catch (Exception error) {
@@ -242,10 +245,13 @@ final class GooglePosterMapCapture {
         PosterMapCapture.Request req = pending;
         float density = activity.getResources().getDisplayMetrics().density;
         double zoom = GoogleMapProjection.zoomForPixelsPerDegree(req.pixelsPerDegree, density);
+        boolean satellite = "satellite".equals(req.mapStyle);
+        double[] center = GoogleMapProjection.toGoogleCoord(req.latitude, req.longitude, satellite);
         String js = "window.__sgApi&&window.__sgApi.preparePoster("
-                + req.latitude + "," + req.longitude + "," + zoom + ","
-                + darkMode + "," + "satellite".equals(req.mapStyle) + ","
-                + req.simplifyLabels + "," + req.cityNames + ")";
+                + center[0] + "," + center[1] + "," + zoom + ","
+                + darkMode + "," + satellite + ","
+                + req.simplifyLabels + "," + req.cityNames + ","
+                + owner.mapElementsJson() + ")";
         view.evaluateJavascript(js, null);
     }
 
@@ -264,10 +270,12 @@ final class GooglePosterMapCapture {
             Canvas canvas = new Canvas(bitmap);
             view.draw(canvas);
             float density = activity.getResources().getDisplayMetrics().density;
+            boolean satellite = "satellite".equals(req.mapStyle);
             JSONArray points = new JSONArray();
             for (LatLng pt : req.points) {
+                double[] g = GoogleMapProjection.toGoogleCoord(pt.latitude, pt.longitude, satellite);
                 Point p = GoogleMapProjection.toScreen(
-                        pt.latitude, pt.longitude, centerLat, centerLng, zoom, w, h, density);
+                        g[0], g[1], centerLat, centerLng, zoom, w, h, density);
                 if (p == null) {
                     points.put(new JSONArray().put(w * 0.5).put(h * 0.5));
                 } else {
@@ -277,7 +285,8 @@ final class GooglePosterMapCapture {
             JSONArray logo = new JSONArray()
                     .put(Math.round(72 * density))
                     .put(Math.round(26 * density));
-            JSONArray center = new JSONArray().put(centerLat).put(centerLng);
+            double[] centerWgs = GoogleMapProjection.fromGoogleCoord(centerLat, centerLng, satellite);
+            JSONArray center = new JSONArray().put(centerWgs[0]).put(centerWgs[1]);
             double scale = GoogleMapProjection.pixelsPerDegree(zoom, density);
             complete(active, new PosterMapCapture.Result(req, bitmap, points, "", logo, center, scale));
         } catch (Exception error) {

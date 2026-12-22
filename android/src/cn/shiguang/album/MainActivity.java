@@ -1406,6 +1406,7 @@ public final class MainActivity extends Activity {
                     case "trail-context": googleMap.updateTrailContext(command); break;
                     case "trail-style": googleMap.updateTrailStyle(command); break;
                     case "map-style": googleMap.updateMapStyle(command); break;
+                    case "map-elements": googleMap.updateMapElements(command); break;
                     case "bubble-style": googleMap.updateBubbleStyle(command); break;
                     case "locate": googleMap.locate(instance); break;
                     case "device-position": googleMap.showDevicePosition(command); break;

@@ -76,6 +76,22 @@
   var posterIdleDone = false;
   var posterTimer = 0;
 
+  var SOFT_LIGHT_STYLES = [
+    { elementType: 'geometry', stylers: [{ saturation: -46 }, { lightness: 10 }] },
+    { featureType: 'landscape', elementType: 'geometry', stylers: [{ color: '#f3efe6' }] },
+    { featureType: 'landscape.natural', elementType: 'geometry', stylers: [{ color: '#e9efe7' }] },
+    { featureType: 'poi.park', elementType: 'geometry', stylers: [{ color: '#dfeae0' }] },
+    { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#cde0e2' }] },
+    { featureType: 'water', elementType: 'labels.text.fill', stylers: [{ color: '#6b858c' }] },
+    { featureType: 'road', elementType: 'geometry', stylers: [{ color: '#ffffff' }] },
+    { featureType: 'road', elementType: 'geometry.stroke', stylers: [{ color: '#e5e1d6' }] },
+    { featureType: 'road.highway', elementType: 'geometry', stylers: [{ color: '#f4e6cc' }] },
+    { featureType: 'road.highway', elementType: 'geometry.stroke', stylers: [{ color: '#dfd0b3' }] },
+    { featureType: 'administrative', elementType: 'geometry.stroke', stylers: [{ color: '#d0d5cd' }] },
+    { elementType: 'labels.text.fill', stylers: [{ color: '#53625b' }] },
+    { elementType: 'labels.text.stroke', stylers: [{ color: '#f8f5ee' }, { weight: 3 }] }
+  ];
+
   var DARK_STYLES = [
     { elementType: 'geometry', stylers: [{ color: '#1d2229' }] },
     { elementType: 'labels.text.stroke', stylers: [{ color: '#171b22' }] },
@@ -98,18 +114,26 @@
     { featureType: 'water', elementType: 'labels.text.stroke', stylers: [{ color: '#111b28' }] }
   ];
 
-  var SIMPLIFY_STYLES = [
-    { featureType: 'poi', elementType: 'labels', stylers: [{ visibility: 'off' }] },
-    { featureType: 'transit', elementType: 'labels', stylers: [{ visibility: 'off' }] },
-    { featureType: 'road.local', elementType: 'labels', stylers: [{ visibility: 'off' }] }
-  ];
+  var DEFAULT_ELEMENTS = {
+    cities: true,
+    roads: false,
+    poi: false,
+    transit: false,
+    parks: false,
+    soften: true
+  };
 
-  var HIDE_CITIES_STYLES = [
-    { featureType: 'administrative', elementType: 'labels', stylers: [{ visibility: 'off' }] },
-    { featureType: 'poi', elementType: 'labels', stylers: [{ visibility: 'off' }] },
-    { featureType: 'transit', elementType: 'labels', stylers: [{ visibility: 'off' }] },
-    { featureType: 'road', elementType: 'labels', stylers: [{ visibility: 'off' }] }
-  ];
+  function normalizeElements(raw) {
+    if (!raw || typeof raw !== 'object') return DEFAULT_ELEMENTS;
+    return {
+      cities: raw.cities !== false,
+      roads: Boolean(raw.roads),
+      poi: Boolean(raw.poi),
+      transit: Boolean(raw.transit),
+      parks: Boolean(raw.parks),
+      soften: raw.soften !== false
+    };
+  }
 
   function callBridge(name) {
     var target = window.ShiguangGoogleMap;
@@ -121,18 +145,42 @@
     }
   }
 
-  function mapStyles(dark, simplifyLabels, cityNames) {
+  function mapStyles(dark, simplifyLabels, cityNames, rawElements) {
+    var el = normalizeElements(rawElements);
     var list = [];
-    if (dark) list = list.concat(DARK_STYLES);
-    if (cityNames === false) list = list.concat(HIDE_CITIES_STYLES);
-    else if (simplifyLabels) list = list.concat(SIMPLIFY_STYLES);
+    if (dark) {
+      list = list.concat(DARK_STYLES);
+    } else if (el.soften) {
+      list = list.concat(SOFT_LIGHT_STYLES);
+    }
+    if (cityNames === false || !el.cities) {
+      list.push({ featureType: 'administrative', elementType: 'labels', stylers: [{ visibility: 'off' }] });
+    }
+    if (cityNames === false || simplifyLabels || !el.roads) {
+      list.push({ featureType: 'road', elementType: 'labels', stylers: [{ visibility: 'off' }] });
+      list.push({ featureType: 'road.highway', elementType: 'labels.icon', stylers: [{ visibility: 'off' }] });
+    }
+    if (cityNames === false || simplifyLabels || !el.poi) {
+      list.push({ featureType: 'poi.business', stylers: [{ visibility: 'off' }] });
+      list.push({ featureType: 'poi.attraction', elementType: 'labels', stylers: [{ visibility: 'off' }] });
+      list.push({ featureType: 'poi.government', stylers: [{ visibility: 'off' }] });
+      list.push({ featureType: 'poi.medical', stylers: [{ visibility: 'off' }] });
+      list.push({ featureType: 'poi.place_of_worship', stylers: [{ visibility: 'off' }] });
+      list.push({ featureType: 'poi.school', stylers: [{ visibility: 'off' }] });
+      list.push({ featureType: 'poi.sports_complex', stylers: [{ visibility: 'off' }] });
+    }
+    if (cityNames === false || simplifyLabels || !el.transit) {
+      list.push({ featureType: 'transit', stylers: [{ visibility: 'off' }] });
+    }
+    if (cityNames === false || simplifyLabels || !el.parks) {
+      list.push({ featureType: 'poi.park', elementType: 'labels', stylers: [{ visibility: 'off' }] });
+      list.push({ featureType: 'landscape.natural', elementType: 'labels', stylers: [{ visibility: 'off' }] });
+    }
     return list;
   }
 
-  function mapTypeFor(satellite, simplifyLabels, cityNames) {
-    if (!satellite) return 'roadmap';
-    if (cityNames === false || simplifyLabels) return 'satellite';
-    return 'hybrid';
+  function mapTypeFor(satellite) {
+    return satellite ? 'satellite' : 'roadmap';
   }
 
   function readCamera() {
@@ -239,8 +287,8 @@
     var options = {
       center: { lat: cfg.lat, lng: cfg.lng },
       zoom: cfg.zoom,
-      mapTypeId: mapTypeFor(cfg.satellite, cfg.simplifyLabels, cfg.cityNames),
-      styles: mapStyles(cfg.dark, cfg.simplifyLabels, cfg.cityNames),
+      mapTypeId: mapTypeFor(cfg.satellite),
+      styles: mapStyles(cfg.dark, cfg.simplifyLabels, cfg.cityNames, cfg.elements),
       disableDefaultUI: true,
       gestureHandling: cfg.posterMode ? 'none' : 'greedy',
       clickableIcons: false,
@@ -427,12 +475,12 @@
       document.head.appendChild(script);
     },
 
-    setStyle: function (dark, satellite, simplifyLabels, cityNames) {
+    setStyle: function (dark, satellite, simplifyLabels, cityNames, elements) {
       document.body.classList.toggle('dark', Boolean(dark));
       if (!map) return;
       map.setOptions({
-        mapTypeId: mapTypeFor(satellite, simplifyLabels, cityNames),
-        styles: mapStyles(dark, simplifyLabels, cityNames),
+        mapTypeId: mapTypeFor(satellite),
+        styles: mapStyles(dark, simplifyLabels, cityNames, elements),
         backgroundColor: dark ? '#171a1f' : '#e9e4da'
       });
     },
@@ -467,7 +515,7 @@
       }
     },
 
-    preparePoster: function (lat, lng, zoom, dark, satellite, simplifyLabels, cityNames) {
+    preparePoster: function (lat, lng, zoom, dark, satellite, simplifyLabels, cityNames, elements) {
       if (!map) return;
       if (posterTimer) {
         window.clearTimeout(posterTimer);
@@ -478,8 +526,8 @@
       posterIdleDone = false;
       document.body.classList.toggle('dark', Boolean(dark));
       map.setOptions({
-        mapTypeId: mapTypeFor(satellite, simplifyLabels, cityNames),
-        styles: mapStyles(dark, simplifyLabels, cityNames),
+        mapTypeId: mapTypeFor(satellite),
+        styles: mapStyles(dark, simplifyLabels, cityNames, elements),
         backgroundColor: dark ? '#171a1f' : '#e9e4da'
       });
       map.setCenter({ lat: lat, lng: lng });

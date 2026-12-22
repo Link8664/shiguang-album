@@ -1,5 +1,5 @@
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowLeft, Images, Map, Settings, Shuffle } from 'lucide-react';
+import { ArrowDown, ArrowLeft, Images, Map, Route, Settings, Shuffle } from 'lucide-react';
 import type { Photo } from '../../src/data';
 import { formatPhotoDate } from '../../src/lib/photos';
 import DayPoetry from './DayPoetry';
@@ -20,8 +20,8 @@ function photoDateLabel(photo: Photo) {
   return captureDay(photo) ? formatPhotoDate(photo) : '日期待确认';
 }
 
-export default function RandomPhotoHome({ source, catalog, filter, detailsFor, poemFor, showPlace, emptyLabel, hidden, blocked, reducedMotion,
-  onPhoto, onMap, onSettings, onWeather }: {
+export default function RandomPhotoHome({ source, catalog, filter, detailsFor, poemFor, showPlace, emptyLabel, hidden, exiting, blocked, reducedMotion,
+  onPhoto, onMap, onTrail, onSettings, onWeather }: {
   source: readonly Photo[];
   catalog: MemoryDays & { places: MemoryGroup[] };
   filter: string;
@@ -30,10 +30,12 @@ export default function RandomPhotoHome({ source, catalog, filter, detailsFor, p
   showPlace: boolean;
   emptyLabel: string;
   hidden: boolean;
+  exiting?: boolean;
   blocked: boolean;
   reducedMotion: boolean;
   onPhoto: (photo: Photo, scope?: readonly Photo[]) => void;
-  onMap: () => void;
+  onMap: (focusPhoto?: Photo) => void;
+  onTrail?: (focusPhoto?: Photo) => void;
   onSettings: () => void;
   onWeather: (photos: readonly Photo[]) => void;
 }) {
@@ -123,7 +125,7 @@ export default function RandomPhotoHome({ source, catalog, filter, detailsFor, p
   });
 
   return <section className="random-photo-home" aria-label="随机照片首页" data-wall={wall || undefined}
-    data-group={Boolean(activeGroup) || undefined} hidden={hidden} inert={blocked || hidden}>
+    data-group={Boolean(activeGroup) || undefined} data-exiting={exiting || undefined} hidden={hidden} inert={blocked || hidden || exiting}>
     {selected?.thumbnail && !privacyCover && <div className="random-photo-home__wash" aria-hidden="true">
       <img key={selected.id} src={selected.thumbnail} alt="" decoding="async"/>
     </div>}
@@ -138,7 +140,11 @@ export default function RandomPhotoHome({ source, catalog, filter, detailsFor, p
       </div>
       {poem && activeGroup && <DayPoetry key={activeGroup.id} poem={poem}/>}
       <div className="random-photo-home__tools">
-        {wall && <button type="button" className="random-photo-home__settings" aria-label="地图相册" onClick={onMap}>
+        {activeGroup && onTrail && activeGroup.photos[0] && <button type="button" className="random-photo-home__trail-pill"
+          aria-label="在地图中播放足迹" onClick={() => onTrail(activeGroup.photos[0])}>
+          <Route size={16} strokeWidth={1.75} aria-hidden="true"/><span>足迹</span>
+        </button>}
+        {wall && <button type="button" className="random-photo-home__settings" aria-label="地图相册" onClick={() => onMap(activeGroup?.photos[0] ?? selected)}>
           <Map size={20} strokeWidth={1.65}/>
         </button>}
         <button type="button" className="random-photo-home__settings" aria-label="设置" onClick={onSettings}>
@@ -148,9 +154,9 @@ export default function RandomPhotoHome({ source, catalog, filter, detailsFor, p
     </header>}
     {wall ? <>
       <MemoryWall groups={groups} filter={kind} anchor={selected} seed={seed} hidden={Boolean(activeGroup)}
-        blocked={blocked || hidden} reducedMotion={reducedMotion}
+        blocked={blocked || hidden || Boolean(exiting)} reducedMotion={reducedMotion}
         detailsFor={detailsFor} showPlace={showPlace} onOpen={group => setGroupId(group.id)} onWeather={onWeather}
-        onFilter={setKind} onBack={back} onMap={onMap} onSettings={onSettings}/>
+        onFilter={setKind} onBack={back} onMap={() => onMap(selected)} onSettings={onSettings}/>
       {activeGroup && <MemoryGroupGallery key={activeGroup.id} group={activeGroup} openPhoto={onPhoto}/>}
     </> : <>
       <div ref={stage} className="random-photo-home__body" {...gestures}
@@ -178,15 +184,22 @@ export default function RandomPhotoHome({ source, catalog, filter, detailsFor, p
           <p className="random-photo-home__date" aria-live="polite"><time dateTime={selected.takenAt}>{photoDateLabel(selected)}</time></p>
         </> : <p className="random-photo-home__empty" role="status">{emptyLabel}</p>}
       </div>
-      <footer className="random-photo-home__actions">
-        <button type="button" aria-label="地图相册" onClick={onMap}>
-          <Map size={22} strokeWidth={1.65} aria-hidden="true"/>
+      <footer className="random-photo-home__actions" aria-label="视图切换">
+        <button type="button" aria-label="地图相册" onClick={() => onMap(selected)}>
+          <Map size={20} strokeWidth={1.7} aria-hidden="true"/>
+          <span>地图</span>
         </button>
+        {onTrail && selected && <button type="button" className="random-photo-home__trail" aria-label="播放地图足迹" onClick={() => onTrail(selected)}>
+          <Route size={20} strokeWidth={1.7} aria-hidden="true"/>
+          <span>足迹</span>
+        </button>}
         {groups.length > 0 && <button type="button" aria-label="回忆墙" ref={wallButton} onClick={openWall}>
-          <Images size={22} strokeWidth={1.65} aria-hidden="true"/>
+          <Images size={20} strokeWidth={1.7} aria-hidden="true"/>
+          <span>回忆墙</span>
         </button>}
         {order.length > 1 && <button type="button" className="random-photo-home__shuffle" aria-label="换一组" onClick={() => move(3)}>
-          <Shuffle size={22} strokeWidth={1.65} aria-hidden="true"/>
+          <Shuffle size={20} strokeWidth={1.7} aria-hidden="true"/>
+          <span>换一组</span>
         </button>}
       </footer>
     </>}

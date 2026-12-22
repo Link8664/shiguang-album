@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 import type { Access } from '../../android/web/library.ts';
+import { DEFAULT_GOOGLE_MAP_ELEMENTS, readGoogleMapElements } from '../../android/web/mapStyle.ts';
 
 function loadGoogleMapHostScript() {
   const html = readFileSync(new URL('../../android/assets/google-map.html', import.meta.url), 'utf8');
@@ -148,11 +149,18 @@ test('Google Maps WebView 宿主脚本可初始化地图、切换样式、绘制
   assert.ok(bridgeCalls.some(call => call.name === 'onReady'));
   assert.ok(bridgeCalls.some(call => call.name === 'onCameraIdle'));
 
-  // Switch to satellite + simplified labels -> pure satellite without labels
+  // Switch to satellite -> always uses pure WGS-84 satellite imagery (avoids China hybrid road offset)
   api.setStyle(false, true, true, true);
   assert.equal(mapOptions.mapTypeId, 'satellite');
   api.setStyle(false, true, false, true);
-  assert.equal(mapOptions.mapTypeId, 'hybrid');
+  assert.equal(mapOptions.mapTypeId, 'satellite');
+
+  // Switch back to roadmap with custom elements toggled
+  api.setStyle(false, false, false, true, { cities: true, roads: true, poi: true, transit: true, parks: true, soften: false });
+  assert.equal(mapOptions.mapTypeId, 'roadmap');
+  assert.equal((mapOptions.styles as unknown[]).length, 0);
+  api.setStyle(false, false, false, true, DEFAULT_GOOGLE_MAP_ELEMENTS);
+  assert.ok((mapOptions.styles as unknown[]).length > 10);
 
   // Draw route parts (road + dashed transfer)
   api.setRouteParts([
@@ -173,6 +181,19 @@ test('Google Maps WebView 宿主脚本可初始化地图、切换样式、绘制
   // Auth failure callback
   (fakeWindow.gm_authFailure as () => void)();
   assert.ok(bridgeCalls.some(call => call.name === 'onAuthFailure'));
+});
+
+test('谷歌底图显示元素偏好默认保持清爽并可安全解析', () => {
+  assert.deepEqual(readGoogleMapElements(null), DEFAULT_GOOGLE_MAP_ELEMENTS);
+  assert.deepEqual(readGoogleMapElements('{bad-json'), DEFAULT_GOOGLE_MAP_ELEMENTS);
+  assert.deepEqual(readGoogleMapElements(JSON.stringify({ cities: false, poi: true, soften: false })), {
+    cities: false,
+    roads: false,
+    poi: true,
+    transit: false,
+    parks: false,
+    soften: false,
+  });
 });
 
 test('Android Access 类型支持 google 底图提供方与配置状态', () => {

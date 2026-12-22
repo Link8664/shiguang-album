@@ -22,8 +22,8 @@
   - Never relax the main album WebView's `https://appassets.androidplatform.net` sandbox or expose `/phone/...` routes to third-party origins.
   - Never commit API keys (`android-map-key.txt`, `google-map-key.txt`, `ios-map-key.txt`), `android/.signing/`, or tokens into Git.
 
-## Android Release Workflow (Preferred)
-Releases are automated via GitHub Actions (`.github/workflows/android-release.yml`), which uses repository Secrets (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_CERT_SHA1`) and built-in `GITHUB_TOKEN`:
+## Android Release Workflow (Preferred — Automatic After Verification)
+Releases are automated via GitHub Actions (`.github/workflows/android-release.yml`), which uses repository Secrets (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_CERT_SHA1`) and built-in `GITHUB_TOKEN`. **User preference**: once a batch of changes is implemented and verified, automatically bump the version, commit, push to `main`, and push the matching tag to trigger the release without pausing to ask for confirmation:
 1. Update the version consistently in:
    - `android/AndroidManifest.xml` (`versionCode` + `versionName`)
    - `android/build.sh` (`APK_BASENAME` + `AAPT2_OPTIONS`)

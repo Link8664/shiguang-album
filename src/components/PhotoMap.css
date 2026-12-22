@@ -165,6 +165,134 @@
   box-shadow: 4px -1px rgb(var(--weather-light) / 55%), 8px 1px rgb(var(--weather-light) / 43%);
   animation-name: weather-splash-drops;
 }
+
+/* Camera-lens water droplets & direct glass impact splashes */
+.trail-lens-drop {
+  position: absolute;
+  top: var(--drop-y);
+  left: var(--drop-x);
+  width: var(--drop-size);
+  height: calc(var(--drop-size) * 1.08);
+  border-radius: 50% 50% 48% 52% / 54% 54% 46% 46%;
+  background: radial-gradient(circle at 68% 72%, rgb(255 255 255 / 72%), rgb(210 234 248 / 34%) 46%, rgb(90 128 150 / 18%) 78%, rgb(52 82 102 / 34%) 100%);
+  border: 1px solid rgb(255 255 255 / 44%);
+  box-shadow: 0 2px 4px rgb(16 34 48 / 26%), inset -1px -1px 2px rgb(255 255 255 / 45%);
+  opacity: .72;
+}
+.trail-lens-drop::before {
+  content: '';
+  position: absolute;
+  top: 20%;
+  left: 22%;
+  width: 28%;
+  height: 28%;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 90%);
+}
+.trail-weather-effect.is-animated .trail-lens-drop {
+  animation: lens-drop-breathe var(--drop-duration) ease-in-out infinite var(--drop-delay);
+}
+
+.trail-lens-runner {
+  position: absolute;
+  top: var(--runner-y);
+  left: var(--runner-x);
+  width: var(--runner-size);
+  height: calc(var(--runner-size) * 1.32);
+  border-radius: 50% 50% 48% 52% / 64% 64% 36% 36%;
+  background: radial-gradient(circle at 64% 72%, rgb(255 255 255 / 80%), rgb(216 238 252 / 40%) 45%, rgb(84 122 146 / 22%) 78%, rgb(46 76 96 / 40%) 100%);
+  border: 1px solid rgb(255 255 255 / 52%);
+  box-shadow: 0 3px 6px rgb(12 28 42 / 30%), inset -1px -1px 2px rgb(255 255 255 / 55%);
+  animation: lens-runner-slide var(--runner-duration) cubic-bezier(.45, .04, .65, .95) infinite var(--runner-delay);
+}
+.trail-lens-runner::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: 85%;
+  width: 42%;
+  height: 54px;
+  transform: translateX(-50%);
+  border-radius: 999px;
+  background: linear-gradient(180deg, transparent, rgb(225 244 255 / 24%) 55%, rgb(245 252 255 / 44%));
+}
+.trail-lens-runner::after {
+  content: '';
+  position: absolute;
+  top: 24%;
+  left: 24%;
+  width: 28%;
+  height: 24%;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 92%);
+}
+
+.trail-lens-splash {
+  position: absolute;
+  top: var(--splash-y);
+  left: var(--splash-x);
+}
+.trail-lens-splash::before,
+.trail-lens-splash::after {
+  content: '';
+  position: absolute;
+  border-radius: 50%;
+  pointer-events: none;
+  animation-duration: var(--splash-duration);
+  animation-delay: var(--splash-delay);
+  animation-timing-function: ease-out;
+  animation-iteration-count: infinite;
+}
+.trail-lens-splash::before {
+  width: 24px;
+  height: 24px;
+  top: -12px;
+  left: -12px;
+  border: 1.5px solid rgb(255 255 255 / 72%);
+  box-shadow: 0 1px 3px rgb(28 54 74 / 28%);
+  animation-name: lens-splash-ring;
+}
+.trail-lens-splash::after {
+  width: 3px;
+  height: 3px;
+  top: -1.5px;
+  left: -1.5px;
+  background: rgb(255 255 255 / 88%);
+  box-shadow:
+    -11px -7px 0 -0.4px rgb(240 250 255 / 82%),
+    10px -8px 0 -0.5px rgb(240 250 255 / 76%),
+    13px 4px 0 -0.4px rgb(230 246 255 / 74%),
+    -12px 6px 0 -0.6px rgb(230 246 255 / 72%),
+    2px 12px 0 -0.4px rgb(240 250 255 / 78%),
+    -4px -12px 0 -0.6px rgb(240 250 255 / 68%);
+  animation-name: lens-splash-burst;
+}
+
+@keyframes lens-drop-breathe {
+  0%, 100% { opacity: 0; transform: scale(.65); }
+  14%, 82% { opacity: .78; transform: scale(1); }
+}
+@keyframes lens-runner-slide {
+  0% { opacity: 0; transform: translate3d(0, 0, 0) scale(.55, .55); }
+  18% { opacity: .9; transform: translate3d(0, 2px, 0) scale(1, 1); }
+  45% { opacity: .92; transform: translate3d(var(--runner-sway), 20cqh, 0) scale(.96, 1.18); }
+  74% { opacity: .88; transform: translate3d(calc(var(--runner-sway) * -.6), 44cqh, 0) scale(.92, 1.24); }
+  92% { opacity: .55; transform: translate3d(calc(var(--runner-sway) * .35), 62cqh, 0) scale(.86, 1.18); }
+  100% { opacity: 0; transform: translate3d(calc(var(--runner-sway) * .35), 68cqh, 0) scale(.7, .9); }
+}
+@keyframes lens-splash-ring {
+  0%, 48% { opacity: 0; transform: scale(.18); }
+  53% { opacity: .82; transform: scale(.45); }
+  88% { opacity: .24; transform: scale(1.22); }
+  100% { opacity: 0; transform: scale(1.45); }
+}
+@keyframes lens-splash-burst {
+  0%, 48% { opacity: 0; transform: scale(.25); }
+  55% { opacity: .92; transform: scale(.78); }
+  82% { opacity: .44; transform: translateY(3px) scale(1.25); }
+  100% { opacity: 0; transform: translateY(6px) scale(1.45); }
+}
+
 @keyframes weather-rain {
   0% { opacity: 0; transform: translate(18cqw, -100cqh) rotate(var(--rain-angle)); }
   16% { opacity: .74; }

@@ -114,7 +114,19 @@ final class GoogleNativeMap {
     private long trailContextSequence;
     private long trailStyleSequence;
     private long mapStyleSequence;
+    private long mapElementsSequence;
     private long trailSequence;
+
+    private boolean showCities = true;
+    private boolean showRoads = false;
+    private boolean showPoi = false;
+    private boolean showTransit = false;
+    private boolean showParks = false;
+    private boolean softenLight = true;
+
+    private double deviceLat = Double.NaN;
+    private double deviceLng = Double.NaN;
+    private double deviceAccuracy = Double.NaN;
 
     private String scope;
     private Position current;
@@ -260,6 +272,7 @@ final class GoogleNativeMap {
         this.defaultKey = defaultKey == null ? "" : defaultKey.trim();
         this.preferences = activity.getSharedPreferences("shiguang-map", Context.MODE_PRIVATE);
         this.satelliteMode = "satellite".equals(preferences.getString("map-style", "standard"));
+        loadMapElements();
         this.posterCapture = new GooglePosterMapCapture(activity, host, this);
         this.widgetCapture = new GooglePosterMapCapture(activity, host, this);
     }
@@ -367,15 +380,89 @@ final class GoogleNativeMap {
         setMapStyle(style, command.optLong("sequence"));
     }
 
+    void updateMapElements(JSONObject command) {
+        if (!arrive(command.optLong("instance"))) return;
+        long sequence = command.optLong("sequence");
+        if (sequence <= mapElementsSequence) return;
+        mapElementsSequence = sequence;
+        boolean nextCities = command.optBoolean("cities", true);
+        boolean nextRoads = command.optBoolean("roads", false);
+        boolean nextPoi = command.optBoolean("poi", false);
+        boolean nextTransit = command.optBoolean("transit", false);
+        boolean nextParks = command.optBoolean("parks", false);
+        boolean nextSoften = command.optBoolean("soften", true);
+        if (nextCities == showCities && nextRoads == showRoads && nextPoi == showPoi
+                && nextTransit == showTransit && nextParks == showParks && nextSoften == softenLight) {
+            return;
+        }
+        showCities = nextCities;
+        showRoads = nextRoads;
+        showPoi = nextPoi;
+        showTransit = nextTransit;
+        showParks = nextParks;
+        softenLight = nextSoften;
+        saveMapElements();
+        applyMapTheme();
+        refreshWidgetBasemaps();
+    }
+
+    private void loadMapElements() {
+        String raw = preferences.getString("google-map-elements", "");
+        if (raw == null || raw.isEmpty()) return;
+        try {
+            JSONObject obj = new JSONObject(raw);
+            showCities = obj.optBoolean("cities", true);
+            showRoads = obj.optBoolean("roads", false);
+            showPoi = obj.optBoolean("poi", false);
+            showTransit = obj.optBoolean("transit", false);
+            showParks = obj.optBoolean("parks", false);
+            softenLight = obj.optBoolean("soften", true);
+        } catch (JSONException ignored) { }
+    }
+
+    private void saveMapElements() {
+        preferences.edit().putString("google-map-elements", mapElementsJson()).apply();
+    }
+
+    JSONObject mapElementsObject() {
+        JSONObject obj = new JSONObject();
+        try {
+            obj.put("cities", showCities)
+                    .put("roads", showRoads)
+                    .put("poi", showPoi)
+                    .put("transit", showTransit)
+                    .put("parks", showParks)
+                    .put("soften", softenLight);
+        } catch (JSONException ignored) { }
+        return obj;
+    }
+
+    String mapElementsJson() {
+        return mapElementsObject().toString();
+    }
+
+    private double[] toGoogle(double wgsLat, double wgsLng) {
+        return GoogleMapProjection.toGoogleCoord(wgsLat, wgsLng, satelliteMode);
+    }
+
+    private double[] fromGoogle(double gLat, double gLng) {
+        return GoogleMapProjection.fromGoogleCoord(gLat, gLng, satelliteMode);
+    }
+
     private void setMapStyle(String style, long sequence) {
         if ((!"standard".equals(style) && !"satellite".equals(style)) || sequence <= mapStyleSequence) return;
         mapStyleSequence = sequence;
         boolean satellite = "satellite".equals(style);
         if (satelliteMode == satellite) return;
+        double[] centerWgs = fromGoogle(cameraLat, cameraLng);
         satelliteMode = satellite;
         preferences.edit().putString("map-style", style).apply();
         if (view != null && loaded) {
             applyMapTheme();
+            if (GoogleMapProjection.validCoordinate(centerWgs[0], centerWgs[1])) {
+                moveCamera(centerWgs[0], centerWgs[1], cameraZoom, false);
+            }
+            syncDeviceLocationToJs();
             callbacks.recordMapFailure(satellite ? "切换谷歌卫星地图" : "切换谷歌标准地图");
         }
         scheduleRender();
@@ -385,9 +472,16 @@ final class GoogleNativeMap {
         if (layer != null) layer.setDarkMode(darkMode || satelliteMode);
         if (view != null && loaded) {
             eval("window.__sgApi&&window.__sgApi.setStyle("
-                    + darkMode + "," + satelliteMode + "," + simplifyTrailLabels + ",true)");
+                    + darkMode + "," + satelliteMode + "," + simplifyTrailLabels + ",true," + mapElementsJson() + ")");
             syncRouteToJs();
         }
+    }
+
+    private void syncDeviceLocationToJs() {
+        if (view == null || !loaded || !GoogleMapProjection.validCoordinate(deviceLat, deviceLng)
+                || !Double.isFinite(deviceAccuracy)) return;
+        double[] g = toGoogle(deviceLat, deviceLng);
+        eval("window.__sgApi&&window.__sgApi.setDeviceLocation(" + g[0] + "," + g[1] + "," + deviceAccuracy + ",true)");
     }
 
     void setResumed(boolean resumed) {
@@ -418,6 +512,7 @@ final class GoogleNativeMap {
             targetSequence = 0;
             deviceSequence = 0;
             bubbleStyleSequence = 0;
+            mapElementsSequence = 0;
             trailContextSequence = 0;
             trailStyleSequence = 0;
             mapStyleSequence = 0;
@@ -603,6 +698,7 @@ final class GoogleNativeMap {
                     .put("satellite", satelliteMode)
                     .put("simplifyLabels", simplifyTrailLabels)
                     .put("cityNames", true)
+                    .put("elements", mapElementsObject())
                     .put("posterMode", false);
             eval("window.__sgApi&&window.__sgApi.init(" + cfg.toString() + ")");
         } catch (JSONException failure) {
@@ -717,6 +813,28 @@ final class GoogleNativeMap {
                 try {
                     JSONArray places = new JSONArray(placesJson == null || placesJson.isEmpty() ? "[]" : placesJson);
                     if (places.length() > 0) {
+                        for (int i = 0; i < places.length(); i++) {
+                            JSONObject item = places.optJSONObject(i);
+                            if (item == null) continue;
+                            double lat = item.optDouble("lat", Double.NaN);
+                            double lng = item.optDouble("lng", Double.NaN);
+                            if (GoogleMapProjection.validCoordinate(lat, lng)) {
+                                double[] wgs = GoogleMapProjection.gcj02ToWgs84(lat, lng);
+                                item.put("lat", wgs[0]).put("lng", wgs[1]).put("coordinateSystem", "wgs84");
+                            }
+                            JSONObject extent = item.optJSONObject("bounds");
+                            if (extent != null) {
+                                double s = extent.optDouble("south", Double.NaN);
+                                double w = extent.optDouble("west", Double.NaN);
+                                double n = extent.optDouble("north", Double.NaN);
+                                double e = extent.optDouble("east", Double.NaN);
+                                if (GoogleMapProjection.validCoordinate(s, w) && GoogleMapProjection.validCoordinate(n, e)) {
+                                    double[] sw = GoogleMapProjection.gcj02ToWgs84(s, w);
+                                    double[] ne = GoogleMapProjection.gcj02ToWgs84(n, e);
+                                    extent.put("south", sw[0]).put("west", sw[1]).put("north", ne[0]).put("east", ne[1]);
+                                }
+                            }
+                        }
                         JSONObject detail = new JSONObject().put("request", requestId).put("places", places);
                         callbacks.nativeEvent("album-place-results", detail.toString());
                         return;
@@ -746,20 +864,26 @@ final class GoogleNativeMap {
     }
 
     private double[] currentVisibleBounds() {
+        double[] raw = null;
         if (view != null && view.getWidth() > 0 && view.getHeight() > 0) {
             float density = activity.getResources().getDisplayMetrics().density;
-            double[] computed = GoogleMapProjection.visibleBounds(
+            raw = GoogleMapProjection.visibleBounds(
                     cameraLat, cameraLng, cameraZoom, view.getWidth(), view.getHeight(), density);
-            if (computed != null) return computed;
         }
-        return cameraBounds;
+        if (raw == null) raw = cameraBounds;
+        if (raw == null) return null;
+        if (raw[0] <= -179.9 && raw[2] >= 179.9) return raw;
+        double[] sw = fromGoogle(raw[1], raw[0]);
+        double[] ne = fromGoogle(raw[3], raw[2]);
+        return new double[] { sw[1], Math.min(sw[0], ne[0]), ne[1], Math.max(sw[0], ne[0]) };
     }
 
     private Point projectToScreen(double lat, double lng) {
         if (view == null || view.getWidth() <= 0 || view.getHeight() <= 0) return null;
         float density = activity.getResources().getDisplayMetrics().density;
+        double[] g = toGoogle(lat, lng);
         return GoogleMapProjection.toScreen(
-                lat, lng, cameraLat, cameraLng, cameraZoom, view.getWidth(), view.getHeight(), density);
+                g[0], g[1], cameraLat, cameraLng, cameraZoom, view.getWidth(), view.getHeight(), density);
     }
 
     private void reportDetailBounds() {
@@ -1053,8 +1177,10 @@ final class GoogleNativeMap {
             double east = extent.optDouble("east", Double.NaN);
             if (GoogleMapProjection.validCoordinate(south, west) && GoogleMapProjection.validCoordinate(north, east)
                     && south < north && west < east) {
+                double[] sw = toGoogle(south, west);
+                double[] ne = toGoogle(north, east);
                 eval("window.__sgApi&&window.__sgApi.fitBounds("
-                        + south + "," + west + "," + north + "," + east + ",32,16)");
+                        + sw[0] + "," + sw[1] + "," + ne[0] + "," + ne[1] + ",32,16)");
             } else {
                 moveCamera(lat, lng, zoom, false);
             }
@@ -1079,11 +1205,12 @@ final class GoogleNativeMap {
 
     private void moveCamera(double lat, double lng, double zoom, boolean animate) {
         if (!GoogleMapProjection.validCoordinate(lat, lng)) return;
-        cameraLat = lat;
-        cameraLng = lng;
+        double[] g = toGoogle(lat, lng);
+        cameraLat = g[0];
+        cameraLng = g[1];
         if (Double.isFinite(zoom)) cameraZoom = Math.max(2.0, Math.min(20.0, zoom));
         String zoomArg = Double.isFinite(zoom) ? String.valueOf(cameraZoom) : "null";
-        eval("window.__sgApi&&window.__sgApi.setView(" + lat + "," + lng + "," + zoomArg + "," + animate + ")");
+        eval("window.__sgApi&&window.__sgApi.setView(" + g[0] + "," + g[1] + "," + zoomArg + "," + animate + ")");
     }
 
     void locate(long instance) {
@@ -1100,7 +1227,10 @@ final class GoogleNativeMap {
         double accuracy = command.optDouble("accuracy", Double.NaN);
         if (!GoogleMapProjection.validCoordinate(lat, lng) || !Double.isFinite(accuracy)
                 || accuracy < 0 || accuracy > 100_000) return;
-        eval("window.__sgApi&&window.__sgApi.setDeviceLocation(" + lat + "," + lng + "," + accuracy + ",true)");
+        deviceLat = lat;
+        deviceLng = lng;
+        deviceAccuracy = accuracy;
+        syncDeviceLocationToJs();
         touched = false;
         deviceHoldRoute = trailId;
         deviceHoldStep = route.isEmpty() ? -1 : trailStep;
@@ -1385,7 +1515,8 @@ final class GoogleNativeMap {
                 List<Coord> geom = segmentGeometry(i - 1, i);
                 if (edge != null && edge.emoji != null && !edge.emoji.isEmpty()) {
                     Coord mid = geom.get(geom.size() / 2);
-                    emojis.put(new JSONObject().put("lat", mid.lat).put("lng", mid.lng).put("emoji", edge.emoji));
+                    double[] gm = toGoogle(mid.lat, mid.lng);
+                    emojis.put(new JSONObject().put("lat", gm[0]).put("lng", gm[1]).put("emoji", edge.emoji));
                 }
                 if ("transfer".equals(kind)) {
                     flushPart(parts, run, runKind);
@@ -1416,10 +1547,13 @@ final class GoogleNativeMap {
         }
     }
 
-    private static void flushPart(JSONArray parts, List<Coord> coords, String kind) throws JSONException {
+    private void flushPart(JSONArray parts, List<Coord> coords, String kind) throws JSONException {
         if (coords.size() < 2 || kind == null) return;
         JSONArray pts = new JSONArray();
-        for (Coord c : coords) pts.put(new JSONArray().put(c.lat).put(c.lng));
+        for (Coord c : coords) {
+            double[] g = toGoogle(c.lat, c.lng);
+            pts.put(new JSONArray().put(g[0]).put(g[1]));
+        }
         parts.put(new JSONObject().put("kind", kind).put("points", pts));
     }
 
@@ -1437,7 +1571,9 @@ final class GoogleNativeMap {
             if (c.lng > east) east = c.lng;
         }
         if (south < north && west < east) {
-            eval("window.__sgApi&&window.__sgApi.fitBounds(" + south + "," + west + "," + north + "," + east + ",40,14)");
+            double[] sw = toGoogle(south, west);
+            double[] ne = toGoogle(north, east);
+            eval("window.__sgApi&&window.__sgApi.fitBounds(" + sw[0] + "," + sw[1] + "," + ne[0] + "," + ne[1] + ",40,14)");
         } else {
             moveCamera(points.get(0).lat, points.get(0).lng, 13.0, false);
         }
@@ -1745,8 +1881,11 @@ final class GoogleNativeMap {
         layer.trailContext(trailContextReadouts, trailContextWeather, trailContextEffects, trailContextAnimate);
     }
 
-    private void selectOnMap(double lat, double lng, double xCss, double yCss) {
+    private void selectOnMap(double gLat, double gLng, double xCss, double yCss) {
         if (layer == null || view == null || !loaded) return;
+        double[] tapWgs = fromGoogle(gLat, gLng);
+        double lat = tapWgs[0];
+        double lng = tapWgs[1];
         float density = activity.getResources().getDisplayMetrics().density;
         Point screen = xCss >= 0 && yCss >= 0
                 ? new Point((int) Math.round(xCss * density), (int) Math.round(yCss * density))
@@ -1769,9 +1908,10 @@ final class GoogleNativeMap {
             }
         }
         if (closest == null) return;
-        double[] edge = GoogleMapProjection.fromScreen(
+        double[] edgeRaw = GoogleMapProjection.fromScreen(
                 screen.x + Math.round(34 * density), screen.y,
                 cameraLat, cameraLng, cameraZoom, view.getWidth(), view.getHeight(), density);
+        double[] edge = edgeRaw != null ? fromGoogle(edgeRaw[0], edgeRaw[1]) : null;
         double radius = Math.max(.35, GoogleMapProjection.distanceKm(lat, lng, closest.lat, closest.lng) * 1.12);
         if (edge != null) radius = Math.max(radius, GoogleMapProjection.distanceKm(lat, lng, edge[0], edge[1]));
         double zoom = Math.min(18, Math.max(13, cameraZoom));

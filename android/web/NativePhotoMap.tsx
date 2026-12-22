@@ -10,7 +10,7 @@ import { mapTextVerticalUnits } from './mapText.ts';
 import type { PlaceResult } from './PlaceSearch';
 import type { PrivacyCover } from './privacyCover';
 import { DEFAULT_TRAIL_STYLE, TRAIL_COLORS } from './trailStyle';
-import type { MapStyle } from './mapStyle.ts';
+import type { GoogleMapElements, MapStyle } from './mapStyle.ts';
 import CoordinateProgress, { type PhotoProgress } from './CoordinateProgress';
 
 type Lookup = { keyword: string; request: number };
@@ -42,12 +42,13 @@ function clipped(value: string, maximum: number) {
 export default function NativePhotoMap({ path, photos, contextPhotos, selection, viewKey, onSelect, holdCenter, followOutside, onViewportChange, onBrowseViewport,
   onOpenPhoto, onFailure, onMenu, onAlbums, onDiscovery, onShare, shareAvailable, topInset = 0, covered, lookup, onSearch, target, onPlaceArea, trail, onReadyChange,
   devicePosition, onLocateDevice, locateDeviceUrl, locating, progress, onTrailFrame, onInspectProgress, loading, bubbleStyle, trailContext, privacyCover,
-  trailStyle = DEFAULT_TRAIL_STYLE, waitingForTiles, providerLabel = '高德地图', mapStyle = 'standard' }: PhotoMapProps & {
+  trailStyle = DEFAULT_TRAIL_STYLE, waitingForTiles, providerLabel = '高德地图', mapStyle = 'standard', googleMapElements }: PhotoMapProps & {
   path: string;
   covered: boolean;
   waitingForTiles: boolean;
   providerLabel?: string;
   mapStyle?: MapStyle;
+  googleMapElements?: GoogleMapElements;
   privacyCover?: PrivacyCover;
   onFailure: (reason: string) => void;
   onMenu: () => void;
@@ -324,6 +325,10 @@ export default function NativePhotoMap({ path, photos, contextPhotos, selection,
   useEffect(() => {
     if (ready && !covered) command(path, instance, { type: 'map-style', style: mapStyle });
   }, [path, instance, ready, covered, mapStyle]);
+
+  useEffect(() => {
+    if (ready && !covered && googleMapElements) command(path, instance, { type: 'map-elements', ...googleMapElements });
+  }, [path, instance, ready, covered, googleMapElements]);
 
   useEffect(() => {
     if (ready && !covered) sendTrail.current();

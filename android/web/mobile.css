@@ -471,3 +471,194 @@ body { background:#f5f6f1 }
   .chooser header { backdrop-filter:none; }
   .photo-sheet { box-shadow:-8px 0 24px rgb(var(--app-shadow) / .08); }
 }
+
+/* Unified Memory-Wall editorial finish for Map, Trail Playback, and Google Map element pills */
+.google-map-elements-setting {
+  display:grid; gap:10px; padding:10px 0 12px;
+  border-top:1px solid color-mix(in srgb,var(--app-line) 82%,transparent);
+  font-size:15px;
+}
+.google-map-elements-setting > span { color:var(--app-text); font-weight:500; }
+
+.album-map-view { background:var(--app-canvas); }
+.album-map-view--entering .photo-sheet {
+  animation:map-sheet-enter 340ms cubic-bezier(.22,.74,.24,1) both;
+}
+.album-map-view--entering .native-map-tools,
+.album-map-view--entering .offline-map-tools {
+  animation:map-tools-enter 300ms cubic-bezier(.22,.74,.24,1) both;
+}
+
+.native-map-tools {
+  background:color-mix(in srgb,var(--app-surface) 90%,transparent);
+  backdrop-filter:blur(18px) saturate(1.15);
+  border-top:1px solid color-mix(in srgb,var(--app-line) 76%,transparent);
+}
+.native-map-tools button,.native-map-tools .native-locate {
+  border:1px solid color-mix(in srgb,var(--app-line) 68%,transparent);
+  background:color-mix(in srgb,var(--app-soft-surface) 92%,transparent);
+  transition:transform 160ms cubic-bezier(.2,.73,.25,1),background-color 160ms ease,filter 160ms ease;
+}
+.native-map-tools .map-discovery-button,
+.offline-map-tools .map-discovery-button {
+  font-family:"Shiguang Memory Serif",var(--app-display-font);
+  letter-spacing:.06em;
+  font-weight:550;
+  border:1px solid color-mix(in srgb,var(--app-line) 78%,transparent);
+  background:color-mix(in srgb,var(--app-selected) 84%,var(--app-surface));
+}
+.offline-map-tools .offline-map-button,
+.offline-map-tools .coordinate-ring,
+.offline-map-tools .map-discovery-button {
+  backdrop-filter:blur(18px) saturate(1.15);
+  background:color-mix(in srgb,var(--app-surface) 86%,transparent);
+}
+
+.photo-sheet {
+  border-radius:24px 24px 0 0;
+  background:var(--app-surface);
+  box-shadow:0 -10px 30px rgb(var(--app-shadow) / .11), inset 0 1px 0 rgb(255 255 255 / .48);
+  transition:border-radius 240ms cubic-bezier(.22,.74,.24,1);
+}
+:root[data-color-scheme='dark'] .photo-sheet {
+  box-shadow:0 -12px 34px rgb(0 0 0 / .42), inset 0 1px 0 rgb(255 255 255 / .08);
+}
+.is-map-expanded .photo-sheet { border-radius:22px 22px 0 0; }
+.sheet-handle {
+  background:transparent;
+  border-bottom:1px solid color-mix(in srgb,var(--app-line) 68%,transparent);
+  padding:8px 0 12px;
+}
+.sheet-handle::before { width:34px; height:4px; border-radius:999px; opacity:.26; }
+.sheet-handle span {
+  font-family:"Shiguang Memory Serif",var(--app-display-font);
+  letter-spacing:.05em;
+  font-weight:500;
+}
+.day-heading {
+  font-family:"Shiguang Memory Serif",var(--app-display-font);
+  letter-spacing:.04em;
+  font-weight:500;
+}
+.day-photo {
+  border-radius:6px;
+  overflow:hidden;
+  transition:transform 160ms cubic-bezier(.2,.73,.25,1);
+}
+.day-photo:active { transform:scale(.965); }
+
+.track-toggle,.weather-filter-toggle,.calendar-toggle {
+  border-radius:50%;
+  transition:transform 160ms cubic-bezier(.2,.73,.25,1),background-color 160ms ease;
+}
+.track-toggle:active,.weather-filter-toggle:active,.calendar-toggle:active {
+  transform:scale(.92);
+  background:var(--app-control-fill);
+}
+
+/* Floating frosted editorial card dock for Trail Playback */
+.trail-status {
+  margin:8px 10px max(10px,env(safe-area-inset-bottom,0px));
+  padding:12px 14px 11px;
+  gap:8px;
+  border:1px solid color-mix(in srgb,var(--app-line) 80%,transparent);
+  border-radius:22px;
+  background:color-mix(in srgb,var(--app-surface) 90%,transparent);
+  color:var(--app-text);
+  backdrop-filter:blur(22px) saturate(1.2);
+  box-shadow:0 12px 34px rgb(var(--app-shadow) / .17), inset 0 1px 0 rgb(255 255 255 / .46);
+  animation:trail-dock-in 320ms cubic-bezier(.22,.74,.24,1) both;
+}
+:root[data-color-scheme='dark'] .trail-status {
+  background:color-mix(in srgb,var(--app-surface) 88%,transparent);
+  box-shadow:0 14px 38px rgb(0 0 0 / .48), inset 0 1px 0 rgb(255 255 255 / .09);
+}
+.trail-summary { gap:11px; }
+.trail-status .trail-preview {
+  flex:0 0 46px;
+  height:46px;
+  padding:2.5px;
+  border:1px solid color-mix(in srgb,var(--app-line) 68%,white);
+  border-radius:11px;
+  background:var(--app-surface-raised);
+  box-shadow:0 6px 16px rgb(var(--app-shadow) / .18);
+  transform:rotate(-2deg);
+  transition:transform 220ms cubic-bezier(.2,.73,.25,1),box-shadow 220ms ease;
+}
+.trail-status .trail-preview img { border-radius:8px; }
+.trail-status .trail-preview:active { transform:rotate(0deg) scale(.95); }
+.trail-summary-date {
+  font-family:"Shiguang Memory Serif",var(--app-display-font);
+  font-size:15px;
+  font-weight:500;
+  letter-spacing:.04em;
+  color:var(--app-text);
+}
+.trail-summary .route-counter {
+  padding:3px 8px;
+  border-radius:999px;
+  background:var(--app-soft-surface);
+  color:var(--app-muted);
+  font-size:11px;
+  font-weight:550;
+}
+.trail-seek input[type=range]::-webkit-slider-runnable-track {
+  height:4px;
+  background:linear-gradient(to right,var(--app-accent) 0 var(--seek-percent),color-mix(in srgb,var(--app-line) 88%,transparent) var(--seek-percent) 100%);
+  border-radius:999px;
+}
+.trail-seek input[type=range]::-webkit-slider-thumb {
+  width:16px;
+  height:16px;
+  margin-top:-6px;
+  border:2.5px solid var(--app-accent);
+  background:var(--app-surface-raised);
+  box-shadow:0 2px 8px rgb(var(--app-shadow) / .24);
+  transition:transform 140ms cubic-bezier(.2,.73,.25,1);
+}
+.trail-seek input[type=range]:active::-webkit-slider-thumb { transform:scale(1.18); }
+.trail-controls .trail-control {
+  transition:transform 160ms cubic-bezier(.2,.73,.25,1),background-color 160ms ease,box-shadow 160ms ease;
+}
+.trail-controls .trail-control:active { transform:scale(.91); }
+.trail-controls .trail-play {
+  box-shadow:0 6px 16px color-mix(in srgb,var(--app-accent) 34%,transparent);
+}
+.trail-controls .trail-speed {
+  border:1px solid color-mix(in srgb,var(--app-line) 76%,transparent);
+  background:var(--app-soft-surface);
+}
+.map-photo-bubble {
+  padding:2.5px;
+  border:1px solid rgb(255 255 255 / .78);
+  background:var(--app-surface-raised);
+  box-shadow:0 12px 26px rgb(var(--app-shadow) / .30), 0 2px 6px rgb(0 0 0 / .14);
+}
+.photo-day-map-back {
+  border:1px solid color-mix(in srgb,var(--app-line) 78%,transparent);
+  background:color-mix(in srgb,var(--app-surface) 88%,transparent);
+  backdrop-filter:blur(18px) saturate(1.15);
+  box-shadow:0 8px 22px rgb(var(--app-shadow) / .16);
+  font-family:"Shiguang Memory Serif",var(--app-display-font);
+  letter-spacing:.04em;
+}
+
+@keyframes trail-dock-in {
+  from { opacity:0; transform:translateY(18px) scale(.975); }
+  to { opacity:1; transform:none; }
+}
+@keyframes map-sheet-enter {
+  from { opacity:.25; transform:translateY(20px); }
+  to { opacity:1; transform:none; }
+}
+@keyframes map-tools-enter {
+  from { opacity:0; transform:translateY(-8px); }
+  to { opacity:1; transform:none; }
+}
+@media (prefers-reduced-motion:reduce) {
+  .album-map-view--entering .photo-sheet,
+  .album-map-view--entering .native-map-tools,
+  .album-map-view--entering .offline-map-tools,
+  .trail-status { animation:none; }
+  .day-photo,.trail-status .trail-preview,.trail-controls .trail-control { transition:none; }
+}

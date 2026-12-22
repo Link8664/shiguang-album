@@ -9,7 +9,10 @@ import SheetHandle from './SheetHandle';
 import { inViewport, type Viewport } from './viewport';
 import OfflinePhotoMap, { type MapSelection } from '../../src/components/OfflinePhotoMap';
 import NativePhotoMap from './NativePhotoMap';
-import { MAP_STYLE_OPTIONS, MAP_STYLE_STORAGE_KEY, readMapStyle } from './mapStyle';
+import {
+  GOOGLE_MAP_ELEMENT_ITEMS, GOOGLE_MAP_ELEMENTS_STORAGE_KEY, MAP_STYLE_OPTIONS, MAP_STYLE_STORAGE_KEY,
+  readGoogleMapElements, readMapStyle, type GoogleMapElements,
+} from './mapStyle';
 import PhotoViewer from './PhotoViewer';
 import RandomPhotoHome from './RandomPhotoHome';
 import type { MemoryCoverDetails } from './MemoryCover';
@@ -189,6 +192,15 @@ function App() {
   const [online, setOnline] = useState(false);
   const [mapConfigured, setMapConfigured] = useState(false);
   const [mapStyle, setMapStyle] = useState(() => readMapStyle(localStorage.getItem(MAP_STYLE_STORAGE_KEY)));
+  const [googleMapElements, setGoogleMapElements] = useState<GoogleMapElements>(() =>
+    readGoogleMapElements(localStorage.getItem(GOOGLE_MAP_ELEMENTS_STORAGE_KEY)));
+  const updateGoogleMapElement = (key: keyof GoogleMapElements) => {
+    setGoogleMapElements(current => {
+      const next = { ...current, [key]: !current[key] };
+      localStorage.setItem(GOOGLE_MAP_ELEMENTS_STORAGE_KEY, JSON.stringify(next));
+      return next;
+    });
+  };
   const mapProvider = access?.mapProvider ?? (isiOS ? 'apple' : 'amap');
   const mapProviderLabel = mapProvider === 'amap' ? '高德地图'
     : mapProvider === 'google' ? '谷歌地图'
@@ -292,6 +304,14 @@ function App() {
   const [startup, setStartup] = useState(startupEnabled);
   const [startupHome, setStartupHome] = useState(() => !isiOS && localStorage.getItem(startupHomeKey) === 'photos' ? 'photos' : 'map');
   const [randomHome, setRandomHome] = useState(startupHome === 'photos');
+  const [randomHomeExiting, setRandomHomeExiting] = useState(false);
+  const [mapEntering, setMapEntering] = useState(false);
+  const randomExitTimer = useRef<number | undefined>(undefined);
+  const mapEnterTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => {
+    if (randomExitTimer.current !== undefined) window.clearTimeout(randomExitTimer.current);
+    if (mapEnterTimer.current !== undefined) window.clearTimeout(mapEnterTimer.current);
+  }, []);
   const [randomWeatherPhotos, setRandomWeatherPhotos] = useState<readonly Photo[]>(emptyPhotos);
   const [randomPreviewPhotos, setRandomPreviewPhotos] = useState<readonly Photo[]>();
   const [randomPreferences, setRandomPreferencesState] = useState(() => readRandomHomePreferences(localStorage.getItem(RANDOM_HOME_PREFERENCES)));
@@ -1812,6 +1832,13 @@ function App() {
         <span>地图样式</span><ChoiceSelect label="地图样式" value={mapStyle} options={MAP_STYLE_OPTIONS}
           onOpenChange={setChoiceOpen} onChange={chooseMapStyle}/>
       </div>}
+      {mapStyleAvailable && mapProvider === 'google' && mapStyle === 'standard' && <div className="google-map-elements-setting">
+        <span>底图显示元素</span>
+        <div className="random-home-settings__marks" role="group" aria-label="谷歌底图显示元素">
+          {GOOGLE_MAP_ELEMENT_ITEMS.map(({ key, label }) => <button key={key} type="button"
+            aria-pressed={googleMapElements[key]} onClick={() => updateGoogleMapElement(key)}>{label}</button>)}
+        </div>
+      </div>}
       <button className="trail-icon-setting" type="button" onClick={openTrailIcons}>
         <TrailIconPreview icon={trailIcon} photoUrl={avatarUrl}/> 更换回放图标
       </button>
@@ -2114,11 +2141,73 @@ function App() {
     }}><span><Share2 size={18}/> 分享轨迹</span><ChevronRight size={18}/></button>
   </AlbumBottomSheet>;
 
+  const leaveRandomHome = (after?: () => void) => {
+    if (randomExitTimer.current !== undefined) {
+      window.clearTimeout(randomExitTimer.current);
+      randomExitTimer.current = undefined;
+    }
+    const finish = () => {
+      setRandomHomeExiting(false);
+      setRandomHome(false);
+      if (!reducedMotion) {
+        setMapEntering(true);
+        if (mapEnterTimer.current !== undefined) window.clearTimeout(mapEnterTimer.current);
+        mapEnterTimer.current = window.setTimeout(() => {
+          mapEnterTimer.current = undefined;
+          setMapEntering(false);
+        }, 420);
+      }
+      after?.();
+    };
+    if (reducedMotion) {
+      finish();
+      return;
+    }
+    setRandomHomeExiting(true);
+    randomExitTimer.current = window.setTimeout(() => {
+      randomExitTimer.current = undefined;
+      finish();
+    }, 210);
+  };
+  const openMapFromRandom = (focusPhoto?: Photo) => {
+    leaveRandomHome(() => {
+      if (!focusPhoto) return;
+      const located = photoPosition(focusPhoto);
+      if (located.lat !== undefined && located.lng !== undefined) follow.follow(located, located);
+    });
+  };
+  const openTrailFromRandom = (focusPhoto?: Photo) => {
+    leaveRandomHome(() => {
+      if (focusPhoto) {
+        const day = captureDay(focusPhoto);
+        if (day) {
+          const dayPhotos = photos.filter(item => captureDay(item) === day);
+          const located = dayPhotos.map(photoPosition).filter(item => item.lat !== undefined && item.lng !== undefined);
+          const dates = wholePhotoDays(dayPhotos);
+          if (located.length >= 2 && dates) {
+            stopPlayback();
+            follow.reset();
+            setDayReview({ date: day, anchorId: focusPhoto.id, view: 'trail', returnExpanded: mapExpanded });
+            setMapExpanded(true);
+            playbackScopeLocked.current = true;
+            setPlayback({ id: ++nextTarget, status: 'loading', dates, area: { bounds: null, place: null },
+              stops: [], points: [], breaks: [], step: 0, seek: 0 });
+            return;
+          }
+        }
+      }
+      follow.reset();
+      startTrail(true);
+    });
+  };
+
   return <PrivacyCoverContext.Provider value={activePrivacyCover}>
-    <main className={'album-map-view' + (mapExpanded ? ' is-map-expanded' : '')} style={{ '--map-height': mapHeight + '%' } as React.CSSProperties} inert={isMapCovered}>
+    <main className={'album-map-view' + (mapExpanded ? ' is-map-expanded' : '') + (mapEntering ? ' album-map-view--entering' : '')} style={{ '--map-height': mapHeight + '%' } as React.CSSProperties} inert={isMapCovered}>
       <div className="album-workspace">
         <div className={'map-region' + (!dayOnMap && anniversaryModel ? ' has-anniversary' : '')}>
-          {online ? <NativePhotoMap key={mapProvider} {...mapProps} providerLabel={mapProviderLabel} mapStyle={mapStyle} path={path} covered={isMapCovered} privacyCover={activePrivacyCover}
+          {online ? <NativePhotoMap key={mapProvider} {...mapProps} providerLabel={mapProviderLabel} mapStyle={mapStyle}
+            googleMapElements={mapProvider === 'google' ? googleMapElements : undefined}
+            path={path} covered={isMapCovered} privacyCover={activePrivacyCover}
             waitingForTiles={Boolean(tileWait)}
             onInspectProgress={inspectProgress}
             locating={locating} loading={loading} progress={coordinateProgress}
@@ -2150,8 +2239,8 @@ function App() {
           aria-label={geoAlbumId ? geoAlbum?.name ?? geoAlbumName : albumName(album)}>
           <SheetHandle text={privacyEnabled ? `${title} · 隐私演示` : title} percent={mapHeight} setPercent={setMapHeight} expanded={mapExpanded}
             setExpanded={setMapExpanded}/>
-          {showRandomHomeEntry && <button type="button" className="map-random-home-toggle" aria-label="随机照片" title="打开随机照片"
-            onClick={() => { follow.reset(); setRandomHome(true); }}><Shuffle size={16}/><span>随机</span></button>}
+          {showRandomHomeEntry && <button type="button" className="map-random-home-toggle" aria-label="随机卡片墙" title="打开随机卡片墙"
+            onClick={() => { follow.reset(); setRandomHomeExiting(false); setRandomHome(true); }}><Shuffle size={15}/><span>卡片</span></button>}
           {!dayOnMap && !activeStop && !mapExpanded && <button className="track-toggle" type="button" disabled={loading || (usingWeatherFilter && weatherIndex.pending)}
             aria-label="播放轨迹" onClick={togglePlayback}><Play size={18}/></button>}
           {!dayOnMap && !mapExpanded && <button className="weather-filter-toggle" type="button" aria-pressed={usingWeatherFilter}
@@ -2213,13 +2302,14 @@ function App() {
     </main>
     {randomHome && <RandomPhotoHome source={randomSource} catalog={randomCatalog}
       reducedMotion={reducedMotion}
+      exiting={randomHomeExiting}
       filter={`${randomPreferences.location}:${randomPreferences.count}:${access?.location}`}
       detailsFor={randomCoverDetails} poemFor={poemFor} showPlace={randomPreferences.place} hidden={!randomHomeVisible} onWeather={setRandomWeatherPhotos}
       emptyLabel={loading ? '正在打开相册…' : randomWaitingForPositions ? '正在读取拍摄位置…'
         : randomSource.length ? '当前相册没有符合筛选的照片' : '当前相册还没有照片'}
       blocked={Boolean(opened || panel || shareSource || discoveryOpen || albumPickerOpen)}
       onPhoto={(photo, scope) => { setRandomPreviewPhotos(scope); openPhoto(photo); }}
-      onSettings={openSettings} onMap={() => setRandomHome(false)}/>}
+      onSettings={openSettings} onMap={openMapFromRandom} onTrail={openTrailFromRandom}/>}
     {preview && <PhotoViewer photo={preview} photos={previewPhotos}
       onClose={() => setOpened(undefined)} onChange={photo => setOpened(photo.id)}
       allowLayers={!isiOS}

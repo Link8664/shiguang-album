@@ -68,9 +68,9 @@ body {
   width: 42px;
   height: 42px;
   object-fit: cover;
-  border-radius: 12px;
-  background: #173f35;
-  box-shadow: 0 8px 18px rgb(23 63 53 / 17%);
+  border-radius: 50%;
+  background: #131922;
+  box-shadow: 0 8px 18px rgb(13 17 24 / 24%);
 }
 
 

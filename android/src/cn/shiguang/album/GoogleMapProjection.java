@@ -2,16 +2,94 @@ package cn.shiguang.album;
 
 import android.graphics.Point;
 
-/** Pure Web Mercator projection and host validation for Google Maps WebView hosts. */
+/** Pure Web Mercator projection, China Mainland GCJ-02 correction, and host validation for Google Maps WebView hosts. */
 final class GoogleMapProjection {
     static final double MAX_LATITUDE = 85.05112878;
     private static final double EARTH_RADIUS_METERS = 6_371_008.8;
     private static final double EQUATOR_CIRCUMFERENCE_METERS = 40_075_016.68557849;
+    private static final double KRASOVSKY_A = 6378245.0;
+    private static final double KRASOVSKY_EE = 0.00669342162296594323;
 
     private GoogleMapProjection() { }
 
     static boolean validCoordinate(double lat, double lng) {
         return Double.isFinite(lat) && Double.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
+    }
+
+    /**
+     * Returns true when a coordinate lies in Mainland China where Google Maps roadmap tiles use GCJ-02.
+     * Explicitly excludes Hong Kong, Macau, Taiwan, and neighboring offshore/foreign regions that use WGS-84.
+     */
+    static boolean isInChinaMainland(double lat, double lng) {
+        if (!validCoordinate(lat, lng)) return false;
+        if (lat < 18.0 || lat > 53.6 || lng < 73.4 || lng > 135.1) return false;
+        // Taiwan (WGS-84)
+        if (lat >= 21.8 && lat <= 25.4 && lng >= 119.3 && lng <= 122.2) return false;
+        // Hong Kong (WGS-84)
+        if (lat >= 22.13 && lat <= 22.58 && lng >= 113.82 && lng <= 114.52) return false;
+        // Macau (WGS-84)
+        if (lat >= 22.10 && lat <= 22.23 && lng >= 113.52 && lng <= 113.60) return false;
+        // South Korea & Kyushu Japan (WGS-84)
+        if (lng > 124.2 && lat < 39.8) return false;
+        // Northern Vietnam / Laos / Myanmar south of Yunnan & west of Hainan (WGS-84)
+        if (lat < 21.4 && lng < 108.0) return false;
+        // South China Sea / Philippines east of Hainan (WGS-84)
+        if (lat < 20.3 && lng > 111.4) return false;
+        return true;
+    }
+
+    private static double transformLat(double x, double y) {
+        double ret = -100.0 + 2.0 * x + 3.0 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * Math.sqrt(Math.abs(x));
+        ret += (20.0 * Math.sin(6.0 * x * Math.PI) + 20.0 * Math.sin(2.0 * x * Math.PI)) * 2.0 / 3.0;
+        ret += (20.0 * Math.sin(y * Math.PI) + 40.0 * Math.sin(y / 3.0 * Math.PI)) * 2.0 / 3.0;
+        ret += (160.0 * Math.sin(y / 12.0 * Math.PI) + 320.0 * Math.sin(y * Math.PI / 30.0)) * 2.0 / 3.0;
+        return ret;
+    }
+
+    private static double transformLng(double x, double y) {
+        double ret = 300.0 + x + 2.0 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * Math.sqrt(Math.abs(x));
+        ret += (20.0 * Math.sin(6.0 * x * Math.PI) + 20.0 * Math.sin(2.0 * x * Math.PI)) * 2.0 / 3.0;
+        ret += (20.0 * Math.sin(x * Math.PI) + 40.0 * Math.sin(x / 3.0 * Math.PI)) * 2.0 / 3.0;
+        ret += (150.0 * Math.sin(x / 12.0 * Math.PI) + 300.0 * Math.sin(x / 30.0 * Math.PI)) * 2.0 / 3.0;
+        return ret;
+    }
+
+    static double[] wgs84ToGcj02(double lat, double lng) {
+        if (!isInChinaMainland(lat, lng)) return new double[] { lat, lng };
+        double dLat = transformLat(lng - 105.0, lat - 35.0);
+        double dLng = transformLng(lng - 105.0, lat - 35.0);
+        double radLat = lat / 180.0 * Math.PI;
+        double magic = Math.sin(radLat);
+        magic = 1.0 - KRASOVSKY_EE * magic * magic;
+        double sqrtMagic = Math.sqrt(magic);
+        dLat = (dLat * 180.0) / ((KRASOVSKY_A * (1.0 - KRASOVSKY_EE)) / (magic * sqrtMagic) * Math.PI);
+        dLng = (dLng * 180.0) / (KRASOVSKY_A / sqrtMagic * Math.cos(radLat) * Math.PI);
+        return new double[] { lat + dLat, lng + dLng };
+    }
+
+    static double[] gcj02ToWgs84(double lat, double lng) {
+        if (!isInChinaMainland(lat, lng)) return new double[] { lat, lng };
+        double guessLat = lat;
+        double guessLng = lng;
+        for (int step = 0; step < 4; step++) {
+            double[] projected = wgs84ToGcj02(guessLat, guessLng);
+            double latErr = lat - projected[0];
+            double lngErr = lng - projected[1];
+            guessLat += latErr;
+            guessLng += lngErr;
+            if (Math.abs(latErr) < 1e-7 && Math.abs(lngErr) < 1e-7) break;
+        }
+        return new double[] { guessLat, guessLng };
+    }
+
+    /** Converts a WGS-84 coordinate to the active Google Maps tile coordinate system. */
+    static double[] toGoogleCoord(double lat, double lng, boolean satellite) {
+        return satellite ? new double[] { lat, lng } : wgs84ToGcj02(lat, lng);
+    }
+
+    /** Converts an active Google Maps tile coordinate back to raw WGS-84. */
+    static double[] fromGoogleCoord(double lat, double lng, boolean satellite) {
+        return satellite ? new double[] { lat, lng } : gcj02ToWgs84(lat, lng);
     }
 
     static double clampLatitude(double lat) {

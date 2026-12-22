@@ -7,27 +7,35 @@
     <group
         android:pivotX="54"
         android:pivotY="54"
-        android:scaleX="0.83"
-        android:scaleY="0.83">
-    <path
-        android:fillColor="@android:color/transparent"
-        android:pathData="M26,72C29,82 43,84 51,77C55,74 57,70 58,66"
-        android:strokeColor="#FFFFFFFF"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:strokeWidth="6" />
-    <path android:fillColor="#FFFFFFFF" android:pathData="M26,67a5,5 0,1 0,0 10a5,5 0,1 0,0 -10Z" />
-    <path
-        android:fillColor="@android:color/transparent"
-        android:pathData="M66,22C54.4,22 45,31.4 45,43C45,57 57.8,68.5 66,78C74.2,68.5 87,57 87,43C87,31.4 77.6,22 66,22Z"
-        android:strokeColor="#FFFFFFFF"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:strokeWidth="6" />
-    <path
-        android:fillColor="@android:color/transparent"
-        android:pathData="M66,35a8,8 0,1 0,0 16a8,8 0,1 0,0 -16Z"
-        android:strokeColor="#FFFFFFFF"
-        android:strokeWidth="5" />
+        android:scaleX="0.70"
+        android:scaleY="0.70">
+        <!-- Viewfinder glass frame outline -->
+        <path
+            android:fillColor="@android:color/transparent"
+            android:pathData="M40,21 L68,21 A19,19 0 0,1 87,40 L87,68 A19,19 0 0,1 68,87 L40,87 A19,19 0 0,1 21,68 L21,40 A19,19 0 0,1 40,21 Z"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeWidth="3.2" />
+        <!-- Shiguang travel trail -->
+        <path
+            android:fillColor="@android:color/transparent"
+            android:pathData="M34,69 C38,76.5 47.5,78 53.5,72.5 C56.2,70 57.6,67.2 58.4,64"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:strokeWidth="4.6" />
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M34,64.8 a4.2,4.2 0 1,0 0,8.4 a4.2,4.2 0 1,0 0,-8.4 Z" />
+        <!-- Location pin with hollow lens -->
+        <path
+            android:fillColor="@android:color/transparent"
+            android:pathData="M62,33 C53.7,33 47,39.7 47,48 C47,58 56.4,66.2 61,72 C65.6,66.2 75,58 75,48 C75,39.7 68.3,33 62,33 Z"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:strokeWidth="4.6" />
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M62,43.5 a4,4 0 1,0 0,8 a4,4 0 1,0 0,-8 Z" />
     </group>
 </vector>
