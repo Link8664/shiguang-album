@@ -1,0 +1,240 @@
+name: Android Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '发布标签（留空则自动读取 AndroidManifest.xml 的 v<versionName>）'
+        required: false
+        default: ''
+      release_notes:
+        description: '更新说明（留空则使用最近提交说明）'
+        required: false
+        default: ''
+      send_email:
+        description: '发布后发送邮件通知（需配置 SMTP Secrets）'
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build, Sign & Publish Android Release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Resolve version and tag
+        id: meta
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_NOTES: ${{ inputs.release_notes }}
+        run: |
+          set -euo pipefail
+          VERSION="$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' android/AndroidManifest.xml | head -n 1)"
+          if [[ -z "$VERSION" ]]; then
+            echo "无法从 android/AndroidManifest.xml 读取 versionName" >&2
+            exit 1
+          fi
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            TAG="${GITHUB_REF_NAME}"
+            if [[ "$TAG" != "v${VERSION}" ]]; then
+              echo "错误：标签 ${TAG} 与 AndroidManifest.xml 中的 versionName (${VERSION}) 不一致。" >&2
+              exit 1
+            fi
+          elif [[ -n "${INPUT_TAG}" ]]; then
+            TAG="${INPUT_TAG}"
+          else
+            TAG="v${VERSION}"
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+          NOTES="${INPUT_NOTES}"
+          if [[ -z "$NOTES" ]]; then
+            TAG_MSG="$(git for-each-ref --format='%(contents)' "refs/tags/${TAG}" 2>/dev/null || true)"
+            if [[ -n "$TAG_MSG" ]]; then
+              NOTES="$TAG_MSG"
+            else
+              NOTES="$(git log -1 --pretty=%B)"
+            fi
+          fi
+          {
+            echo "notes<<EOF_NOTES"
+            printf '%s\n' "$NOTES"
+            echo "EOF_NOTES"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Cache JDK 17 and Android SDK libraries
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.local/jdks/microsoft-jdk-17.0.20.1
+            android/sdk
+          key: shiguang-android-sdk-v1-${{ hashFiles('android/prepare-brouter.sh', 'scripts/setup-android-env.sh') }}
+
+      - name: Prepare Android build environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v rg >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq ripgrep
+          fi
+          bash scripts/setup-android-env.sh
+          echo "JAVA_HOME=$HOME/.local/jdks/microsoft-jdk-17.0.20.1" >> "$GITHUB_ENV"
+          echo "$HOME/.local/jdks/microsoft-jdk-17.0.20.1/bin" >> "$GITHUB_PATH"
+          if [[ -n "${ANDROID_HOME:-}" ]]; then
+            echo "ANDROID_HOME=${ANDROID_HOME}" >> "$GITHUB_ENV"
+          fi
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Restore release signing keystore
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${ANDROID_KEYSTORE_BASE64}" || -z "${ANDROID_KEYSTORE_PASSWORD}" ]]; then
+            echo "错误：请在仓库 Settings -> Secrets and variables -> Actions 中配置 ANDROID_KEYSTORE_BASE64 和 ANDROID_KEYSTORE_PASSWORD。" >&2
+            exit 1
+          fi
+          umask 077
+          mkdir -p android/.signing
+          printf '%s' "${ANDROID_KEYSTORE_BASE64}" | tr -d '\r\n ' | base64 -d > android/.signing/test-release.p12
+          printf '%s' "${ANDROID_KEYSTORE_PASSWORD}" > android/.signing/test-release.password
+
+      - name: Build and verify signed APK & source ZIP
+        id: build
+        shell: bash
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          EXPECTED_SHA1: ${{ secrets.ANDROID_CERT_SHA1 }}
+        run: |
+          set -euo pipefail
+          npm run apk
+
+          APK_OUT="android/build/Shiguang-${VERSION}-signed.apk"
+          SRC_OUT="android/build/Shiguang-${VERSION}-source.zip"
+          cp -f "android/build/Shiguang-${VERSION}.apk" "$APK_OUT"
+          git archive --format=zip --prefix="shiguang-android-${VERSION}/" HEAD -o "$SRC_OUT"
+
+          APKSIGNER="${ANDROID_HOME}/build-tools/36.0.0/apksigner"
+          CERT_OUT="$("$APKSIGNER" verify --verbose --print-certs "$APK_OUT")"
+          echo "$CERT_OUT" | grep -E 'Verifies|Verified using|SHA-1 digest:|SHA-256 digest:'
+          ACTUAL_SHA1="$(printf '%s\n' "$CERT_OUT" | sed -n 's/.*Signer #1 certificate SHA-1 digest: //p' | head -n 1 | tr '[:upper:]' '[:lower:]' | tr -d ':')"
+          if [[ -n "${EXPECTED_SHA1}" ]]; then
+            NORM_EXPECTED="$(printf '%s' "${EXPECTED_SHA1}" | tr '[:upper:]' '[:lower:]' | tr -d ':')"
+            if [[ "$ACTUAL_SHA1" != "$NORM_EXPECTED" ]]; then
+              echo "错误：APK 签名 SHA-1 (${ACTUAL_SHA1}) 与预期 (${NORM_EXPECTED}) 不一致。" >&2
+              exit 1
+            fi
+          fi
+
+          APK_SHA256="$(shasum -a 256 "$APK_OUT" | cut -d ' ' -f 1)"
+          SRC_SHA256="$(shasum -a 256 "$SRC_OUT" | cut -d ' ' -f 1)"
+          APK_SIZE="$(ls -lh "$APK_OUT" | awk '{print $5}')"
+          SRC_SIZE="$(ls -lh "$SRC_OUT" | awk '{print $5}')"
+
+          echo "apk_path=${APK_OUT}" >> "$GITHUB_OUTPUT"
+          echo "apk_name=Shiguang-${VERSION}-signed.apk" >> "$GITHUB_OUTPUT"
+          echo "apk_sha256=${APK_SHA256}" >> "$GITHUB_OUTPUT"
+          echo "apk_size=${APK_SIZE}" >> "$GITHUB_OUTPUT"
+          echo "src_path=${SRC_OUT}" >> "$GITHUB_OUTPUT"
+          echo "src_name=Shiguang-${VERSION}-source.zip" >> "$GITHUB_OUTPUT"
+          echo "src_sha256=${SRC_SHA256}" >> "$GITHUB_OUTPUT"
+          echo "src_size=${SRC_SIZE}" >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub Release
+        id: release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          NOTES: ${{ steps.meta.outputs.notes }}
+          APK_PATH: ${{ steps.build.outputs.apk_path }}
+          APK_NAME: ${{ steps.build.outputs.apk_name }}
+          APK_SHA256: ${{ steps.build.outputs.apk_sha256 }}
+          SRC_PATH: ${{ steps.build.outputs.src_path }}
+          SRC_NAME: ${{ steps.build.outputs.src_name }}
+          SRC_SHA256: ${{ steps.build.outputs.src_sha256 }}
+        run: |
+          set -euo pipefail
+          BODY_FILE="$(mktemp)"
+          trap 'rm -f "$BODY_FILE"' EXIT
+          cat > "$BODY_FILE" <<EOF
+          ${NOTES}
+
+          请登录有权限的 GitHub 账号下载。签名 APK 可覆盖安装此前的拾光安卓版本。
+
+          - \`${APK_NAME}\` SHA-256: \`${APK_SHA256}\`
+          - \`${SRC_NAME}\` SHA-256: \`${SRC_SHA256}\`
+          EOF
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK_PATH" "$SRC_PATH" --clobber
+            gh release edit "$TAG" --title "拾光 Android ${VERSION}" --notes-file "$BODY_FILE" --draft=false
+          else
+            gh release create "$TAG" "$APK_PATH" "$SRC_PATH" \
+              --target "$GITHUB_SHA" \
+              --title "拾光 Android ${VERSION}" \
+              --notes-file "$BODY_FILE"
+          fi
+
+          RELEASE_URL="$(gh release view "$TAG" --json url --jq .url)"
+          echo "url=${RELEASE_URL}" >> "$GITHUB_OUTPUT"
+          echo "apk_url=https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${APK_NAME}" >> "$GITHUB_OUTPUT"
+          echo "src_url=https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${SRC_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Send release email notification
+        if: ${{ github.event_name == 'push' || inputs.send_email }}
+        shell: bash
+        env:
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+          NOTIFY_EMAIL_FROM: ${{ secrets.NOTIFY_EMAIL_FROM }}
+          NOTIFY_EMAIL_TO: ${{ secrets.NOTIFY_EMAIL_TO }}
+          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+          RELEASE_NOTES: ${{ steps.meta.outputs.notes }}
+          RELEASE_URL: ${{ steps.release.outputs.url }}
+          APK_NAME: ${{ steps.build.outputs.apk_name }}
+          APK_URL: ${{ steps.release.outputs.apk_url }}
+          APK_SHA256: ${{ steps.build.outputs.apk_sha256 }}
+          APK_SIZE: ${{ steps.build.outputs.apk_size }}
+          SOURCE_NAME: ${{ steps.build.outputs.src_name }}
+          SOURCE_URL: ${{ steps.release.outputs.src_url }}
+          SOURCE_SHA256: ${{ steps.build.outputs.src_sha256 }}
+          SOURCE_SIZE: ${{ steps.build.outputs.src_size }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${SMTP_HOST}" || -z "${SMTP_USER}" || -z "${SMTP_PASS}" || -z "${NOTIFY_EMAIL_TO}" ]]; then
+            echo "提示：未配置完整的 SMTP 邮件 Secrets（SMTP_HOST / SMTP_USER / SMTP_PASS / NOTIFY_EMAIL_TO），已跳过发送邮件通知。"
+            exit 0
+          fi
+          python3 scripts/send-release-email.py
+
+      - name: Clean up signing material
+        if: always()
+        run: rm -rf android/.signing
