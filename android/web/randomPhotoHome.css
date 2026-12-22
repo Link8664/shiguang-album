@@ -356,15 +356,15 @@
 
 .map-random-home-toggle {
   position: absolute;
-  top: 13px;
-  left: 12px;
+  top: 16px;
+  left: 48px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 4px;
-  min-width: 62px;
-  height: 36px;
-  padding: 0 11px;
+  min-width: 56px;
+  height: 34px;
+  padding: 0 9px;
   border: 1px solid color-mix(in srgb, var(--app-line) 80%, transparent);
   border-radius: 999px;
   color: var(--app-accent);
@@ -382,11 +382,18 @@
   background: var(--app-selected);
 }
 
-.is-map-expanded .map-random-home-toggle { top: 5px; left: 10px; height: 34px; }
-.photo-sheet.photo-sheet--random-home .area-reset { left: 82px; max-width: 56px; }
+.is-map-expanded .map-random-home-toggle { top: 6px; left: 10px; height: 34px; }
+.photo-sheet.photo-sheet--random-home .sheet-handle > span {
+  max-width: calc(100% - 216px);
+}
+.photo-sheet.photo-sheet--random-home:has(.area-reset) .map-random-home-toggle {
+  min-width: 50px;
+  padding: 0 7px;
+}
+.photo-sheet.photo-sheet--random-home .area-reset { left: 102px; max-width: 48px; }
 .photo-sheet.photo-sheet--random-home:has(.area-reset) .sheet-handle > span {
-  max-width: calc(100% - 226px);
-  transform: translateX(18px);
+  max-width: calc(100% - 240px);
+  transform: translateX(24px);
 }
 
 .random-home-settings__marks {
