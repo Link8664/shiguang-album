@@ -9,8 +9,8 @@ SOURCE_DIR="$ANDROID_DIR/src"
 WEB_DIR="$ANDROID_DIR/build/web"
 OUTPUT_DIR="$ANDROID_DIR/build"
 BUILD_MODE="${1:-release}"
-APK_BASENAME="Shiguang-1.0.42"
-AAPT2_OPTIONS=(--min-sdk-version 29 --target-sdk-version 36 --version-code 43 --version-name 1.0.42)
+APK_BASENAME="Shiguang-1.0.43"
+AAPT2_OPTIONS=(--min-sdk-version 29 --target-sdk-version 36 --version-code 44 --version-name 1.0.43)
 JAVAC_OPTIONS=(--release 8 -encoding UTF-8)
 case "$BUILD_MODE" in
   release) D8_MODE=--release ;;
@@ -27,6 +27,13 @@ APK_NAME="$APK_BASENAME.apk"
 if [[ -n "${SHIGUANG_AMAP_ANDROID_KEY:-}" ]]; then
   if [[ ! "$SHIGUANG_AMAP_ANDROID_KEY" =~ ^[0-9a-fA-F]{32}$ ]]; then
     echo "错误：高德 Android Key 必须为 32 位。" >&2
+    exit 1
+  fi
+  APK_NAME="$APK_BASENAME-personal.apk"
+fi
+if [[ -n "${SHIGUANG_GOOGLE_MAPS_ANDROID_KEY:-}" ]]; then
+  if [[ ! "$SHIGUANG_GOOGLE_MAPS_ANDROID_KEY" =~ ^[A-Za-z0-9_-]{20,128}$ ]]; then
+    echo "错误：谷歌地图 API Key 格式无效。" >&2
     exit 1
   fi
   APK_NAME="$APK_BASENAME-personal.apk"
@@ -169,8 +176,12 @@ done < <(find "$CLASSES_DIR" -type f -name '*.class' -print0)
   cd "$AMAP_FILES"
   unzip -q "$AMAP_SDK" 'assets/*' "$AMAP_LIBS"
   cp -R "$ANDROID_DIR/assets/brouter" assets/brouter
-  if [[ "$APK_NAME" == *-personal.apk ]]; then
+  cp "$ANDROID_DIR/assets/google-map.html" assets/google-map.html
+  if [[ -n "${SHIGUANG_AMAP_ANDROID_KEY:-}" ]]; then
     (umask 077; printf '%s' "$SHIGUANG_AMAP_ANDROID_KEY" > assets/android-map-key.txt)
+  fi
+  if [[ -n "${SHIGUANG_GOOGLE_MAPS_ANDROID_KEY:-}" ]]; then
+    (umask 077; printf '%s' "$SHIGUANG_GOOGLE_MAPS_ANDROID_KEY" > assets/google-map-key.txt)
   fi
   zip -9 -q -r "$UNALIGNED_APK" assets lib
 )
@@ -222,6 +233,7 @@ fi
 APK_ENTRIES="$BUILD_TMP/apk-entries.txt"
 unzip -Z1 "$SIGNED_APK" > "$APK_ENTRIES"
 required_entries=(classes.dex lib/arm64-v8a/libAMapSDK_MAP_v11_3_100.so
+  assets/google-map.html
   assets/brouter/LICENSE assets/brouter/profiles2/lookups.dat
   assets/brouter/profiles2/car-vario.brf assets/brouter/profiles2/hiking-mountain.brf)
 for required_web_file in "${required_web_files[@]}"; do
@@ -251,8 +263,8 @@ if ! grep -Fq 'mipmap/ic_album_adaptive' "$RESOURCE_DUMP"; then
 fi
 
 mkdir -p "$OUTPUT_DIR"
-if [[ "$APK_NAME" != *-personal.apk ]] && rg -Fxq 'assets/android-map-key.txt' "$APK_ENTRIES"; then
-  echo "错误：公开安装包不可包含个人 Android Key。" >&2
+if [[ "$APK_NAME" != *-personal.apk ]] && (rg -Fxq 'assets/android-map-key.txt' "$APK_ENTRIES" || rg -Fxq 'assets/google-map-key.txt' "$APK_ENTRIES"); then
+  echo "错误：公开安装包不可包含个人地图 Key。" >&2
   exit 1
 fi
 mv -f "$SIGNED_APK" "$OUTPUT_APK"

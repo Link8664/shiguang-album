@@ -29,7 +29,7 @@ export default function TrailStyleSettings({ value, dark, onChange, onClose }: {
       </label>
       <label className="playback-option-row"><span>轨迹微光</span><input type="checkbox" checked={value.glow}
         onChange={event => onChange({ ...value, glow: event.target.checked })}/></label>
-      <label className="playback-option-row"><span>减少高德路名和地点标注</span><input type="checkbox" checked={value.simplifyLabels}
+      <label className="playback-option-row"><span>减少在线地图路名和地点标注</span><input type="checkbox" checked={value.simplifyLabels}
         onChange={event => onChange({ ...value, simplifyLabels: event.target.checked })}/></label>
     </div>
   </AlbumBottomSheet>;

@@ -190,7 +190,9 @@ function App() {
   const [mapConfigured, setMapConfigured] = useState(false);
   const [mapStyle, setMapStyle] = useState(() => readMapStyle(localStorage.getItem(MAP_STYLE_STORAGE_KEY)));
   const mapProvider = access?.mapProvider ?? (isiOS ? 'apple' : 'amap');
-  const mapProviderLabel = mapProvider === 'amap' ? '高德地图' : mapProvider === 'apple' ? '苹果地图' : '离线地图';
+  const mapProviderLabel = mapProvider === 'amap' ? '高德地图'
+    : mapProvider === 'google' ? '谷歌地图'
+    : mapProvider === 'apple' ? '苹果地图' : '离线地图';
   const mapStyleAvailable = online && mapConfigured && mapProvider !== 'offline';
   const chooseMapStyle = (value: string) => {
     const style = readMapStyle(value);
@@ -1784,11 +1786,11 @@ function App() {
       </div>
     </div>}
     {access && <div className="map-option">
-      {isiOS ? <>
+      {access.mapProviders ? <>
         <ChoiceSelect label="地图底图" value={online ? mapProvider : 'offline'} onOpenChange={setChoiceOpen}
-          options={(access.mapProviders ?? ['offline']).map(provider => ({value:provider,
-            label:provider === 'offline' ? '离线地图' : provider === 'apple' ? '苹果地图' : '高德地图',
-            disabled:provider === 'amap' && !access.amapConfigured}))}
+          options={access.mapProviders.map(provider => ({value:provider,
+            label:provider === 'offline' ? '离线地图' : provider === 'apple' ? '苹果地图' : provider === 'google' ? '谷歌地图' : '高德地图',
+            disabled:(provider === 'amap' && !access.amapConfigured) || (provider === 'google' && !access.googleConfigured)}))}
           onChange={value => {
             stopPlayback(); clearArea(); setMapError('');
             void fetch(path + 'map-preference/' + value, {cache:'no-store'}).then(response => {
@@ -1796,7 +1798,8 @@ function App() {
               else setMapError('地图尚未完成配置');
             }).catch(() => setMapError('地图切换失败'));
           }}/>
-        {access.mapProviders?.includes('amap') && <p><a href={path + 'map-settings'}>{access.amapConfigured ? '高德地图授权密钥' : '配置高德地图（备用）'}</a></p>}
+        {access.mapProviders.includes('amap') && <p><a href={path + 'map-settings'}>{access.amapConfigured ? '高德地图授权密钥' : (isiOS ? '配置高德地图（备用）' : '配置高德地图')}</a></p>}
+        {access.mapProviders.includes('google') && <p><a href={path + 'google-map-settings'}>{access.googleConfigured ? '谷歌地图 API Key' : '配置谷歌地图'}</a></p>}
       </> : <>
       <label><span>使用高德地图</span><input type="checkbox" checked={online} disabled={!mapConfigured} onChange={event => {
         const enabled = event.target.checked;
@@ -2176,7 +2179,7 @@ function App() {
               if (error) { setError(''); setAlbum({ ...album }); setLoading(true); }
               else if (mapError) {
                 setMapError('');
-                if (isiOS) void fetch(path + 'map-preference/retry', {cache:'no-store'}).then(response => {
+                if (isiOS || access?.mapProviders) void fetch(path + 'map-preference/retry', {cache:'no-store'}).then(response => {
                   if (response.ok) setReload(current => current + 1);
                   else setMapError('地图切换失败');
                 }).catch(() => setMapError('地图切换失败'));

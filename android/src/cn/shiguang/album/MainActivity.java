@@ -87,6 +87,7 @@ public final class MainActivity extends Activity {
     private FrameLayout content;
     private volatile boolean darkMode;
     private NativeMap nativeMap;
+    private GoogleNativeMap googleMap;
     private PhotoLocationCache locationCache;
     private TrailAvatar trailAvatar;
     private TrailAvatar privacyCover;
@@ -249,6 +250,12 @@ public final class MainActivity extends Activity {
             if (bundled.matches("(?i)[a-f0-9]{32}")) defaultKey = bundled;
         } catch (IOException ignored) { }
         nativeMap = new NativeMap(this, content, this, defaultKey);
+        String defaultGoogleKey = "";
+        try {
+            String bundledGoogle = new String(asset("google-map-key.txt"), StandardCharsets.UTF_8).trim();
+            if (GoogleMapProjection.isValidApiKey(bundledGoogle)) defaultGoogleKey = bundledGoogle;
+        } catch (IOException ignored) { }
+        googleMap = new GoogleNativeMap(this, content, this, defaultGoogleKey);
         replayRecorder = new ReplayRecorder(this, browser,
                 () -> activityResumed && hasWindowFocus() && browser.isShown()
                         && (LOCAL + "/").equals(browser.getUrl()),
@@ -310,6 +317,7 @@ public final class MainActivity extends Activity {
             decor.setSystemUiVisibility(darkMode ? flags : flags | light);
         }
         nativeMap.setDarkMode(darkMode);
+        googleMap.setDarkMode(darkMode);
         pushSystemTheme();
     }
 
@@ -671,6 +679,7 @@ public final class MainActivity extends Activity {
             String event = pendingAvatarChange;
             pendingAvatarChange = null;
             nativeMap.refreshTrailAvatar();
+            googleMap.refreshTrailAvatar();
             nativeEvent(event, "true");
         }
         if (pendingPrivacyCoverChange != null) {
@@ -799,6 +808,7 @@ public final class MainActivity extends Activity {
         weather.resume();
         old.library.retire();
         nativeMap.close();
+        googleMap.close();
         watchImages();
         // Only the packaged main document receives this session's URL prefix.
         browser.evaluateJavascript("window.dispatchEvent(new CustomEvent('album-access',{detail:'"
@@ -851,6 +861,7 @@ public final class MainActivity extends Activity {
         backgrounded = false;
         photoTrash.resume(this, REQUEST_TRASH_PHOTO);
         nativeMap.setResumed(true);
+        googleMap.setResumed(true);
         replayRecorder.setResumed(true);
         PhotoWidgetProvider.refreshAll(this);
         weather.foregroundStarted();
@@ -864,6 +875,7 @@ public final class MainActivity extends Activity {
         deviceLocation.cancel();
         if (locating) nativeEvent("album-device-position-error", JSONObject.quote("定位已暂停"));
         nativeMap.setResumed(false);
+        googleMap.setResumed(false);
         super.onPause();
     }
 
@@ -906,6 +918,7 @@ public final class MainActivity extends Activity {
             roadNetwork = null;
         }
         nativeMap.destroy();
+        googleMap.destroy();
         replayRecorder.close();
         posterExport.close();
         browser.removeJavascriptInterface(PosterExportBridge.JS_NAME);
@@ -985,6 +998,7 @@ public final class MainActivity extends Activity {
                     }
                 }
                 if (url.equals(LOCAL + current.path + "map-settings")) nativeMap.configure();
+                if (url.equals(LOCAL + current.path + "google-map-settings")) googleMap.configure();
                 if (url.equals(LOCAL + current.path + "road-import")) chooseRoadFiles();
                 String roadDeletePrefix = LOCAL + current.path + "road-delete/";
                 if (url.startsWith(roadDeletePrefix)) {
@@ -1222,6 +1236,7 @@ public final class MainActivity extends Activity {
         photoAddressLookup.cancel();
         if (roadNetwork != null) roadNetwork.resetRoutes();
         nativeMap.close();
+        googleMap.close();
         locationCache.clearAsync(success -> UI.post(
                 () -> finishLocationCacheReset(expected, rebuild, success)));
     }
@@ -1284,6 +1299,75 @@ public final class MainActivity extends Activity {
         return BitmapFactory.decodeByteArray(image, 0, image.length, options);
     }
 
+    private android.content.SharedPreferences mapPrefs() {
+        return getSharedPreferences("shiguang-map", MODE_PRIVATE);
+    }
+
+    String activeMapProvider() {
+        String saved = mapPrefs().getString("map-provider", "");
+        if ("google".equals(saved)) return googleMap.hasKey() ? "google" : "offline";
+        if ("amap".equals(saved)) return nativeMap.hasKey() ? "amap" : "offline";
+        if ("offline".equals(saved)) return "offline";
+        // Backward compatibility with legacy prefer-online preference.
+        if (nativeMap.onlinePreferred()) return "amap";
+        if (googleMap.hasKey()) return "google";
+        return "offline";
+    }
+
+    private boolean usingGoogleMap() {
+        return "google".equals(activeMapProvider());
+    }
+
+    boolean setMapProviderPreference(String provider) {
+        if ("offline".equals(provider)) {
+            mapPrefs().edit().putString("map-provider", "offline").apply();
+            nativeMap.preferOnline(false);
+            nativeMap.close();
+            googleMap.close();
+            return true;
+        }
+        if ("amap".equals(provider)) {
+            if (!nativeMap.hasKey()) return false;
+            googleMap.close();
+            mapPrefs().edit().putString("map-provider", "amap").apply();
+            nativeMap.preferOnline(true);
+            return true;
+        }
+        if ("google".equals(provider)) {
+            if (!googleMap.hasKey()) return false;
+            nativeMap.close();
+            mapPrefs().edit().putString("map-provider", "google").apply();
+            return true;
+        }
+        if ("online".equals(provider)) {
+            if (googleMap.hasKey() && "google".equals(mapPrefs().getString("map-provider", ""))) {
+                return setMapProviderPreference("google");
+            }
+            if (nativeMap.hasKey()) return setMapProviderPreference("amap");
+            if (googleMap.hasKey()) return setMapProviderPreference("google");
+            return false;
+        }
+        return false;
+    }
+
+    void onAmapKeyChanged(boolean configured) {
+        if (configured) {
+            setMapProviderPreference("amap");
+        } else if ("amap".equals(mapPrefs().getString("map-provider", ""))) {
+            setMapProviderPreference(googleMap.hasKey() ? "google" : "offline");
+        }
+        nativeEvent("album-map-config", (nativeMap.hasKey() || googleMap.hasKey()) ? "true" : "false");
+    }
+
+    void onGoogleMapKeyChanged(boolean configured) {
+        if (configured) {
+            setMapProviderPreference("google");
+        } else if ("google".equals(mapPrefs().getString("map-provider", ""))) {
+            setMapProviderPreference(nativeMap.hasKey() ? "amap" : "offline");
+        }
+        nativeEvent("album-map-config", (nativeMap.hasKey() || googleMap.hasKey()) ? "true" : "false");
+    }
+
     private void mapCommand(Session active, String encoded) throws Exception {
         if (encoded.length() > 32000) throw new IllegalArgumentException("Invalid map command");
         JSONObject command = new JSONObject(new String(Base64.decode(encoded, Base64.URL_SAFE), StandardCharsets.UTF_8));
@@ -1291,7 +1375,46 @@ public final class MainActivity extends Activity {
             if (cacheResetting || active != session || !((LOCAL + "/").equals(browser.getUrl()))) return;
             long instance = command.optLong("instance");
             long sequence = command.optLong("sequence");
-            switch (command.optString("type")) {
+            String type = command.optString("type");
+            if ("close".equals(type)) {
+                nativeMap.close(instance, sequence);
+                googleMap.close(instance, sequence);
+                return;
+            }
+            if ("hide".equals(type)) {
+                nativeMap.hide(instance, sequence);
+                googleMap.hide(instance, sequence);
+                return;
+            }
+            if (usingGoogleMap()) {
+                nativeMap.close();
+                switch (type) {
+                    case "show":
+                        int left = Math.max(0, command.optInt("left"));
+                        int top = Math.max(0, command.optInt("top"));
+                        int width = Math.min(browser.getWidth() - left, command.optInt("width"));
+                        int height = Math.min(browser.getHeight() - top, command.optInt("height"));
+                        if (width > 0 && height > 0) googleMap.show(left, top, width, height, instance, sequence,
+                                command.optJSONObject("privacyCover"), command.optString("mapStyle", null));
+                        break;
+                    case "photos": googleMap.update(command); break;
+                    case "heat": googleMap.updateHeat(command); break;
+                    case "place-search": googleMap.searchPlace(command); break;
+                    case "place-search-cancel": googleMap.cancelPlaceSearch(instance, sequence); break;
+                    case "place-target": googleMap.showPlace(command); break;
+                    case "trail": googleMap.updateTrail(command); break;
+                    case "trail-context": googleMap.updateTrailContext(command); break;
+                    case "trail-style": googleMap.updateTrailStyle(command); break;
+                    case "map-style": googleMap.updateMapStyle(command); break;
+                    case "bubble-style": googleMap.updateBubbleStyle(command); break;
+                    case "locate": googleMap.locate(instance); break;
+                    case "device-position": googleMap.showDevicePosition(command); break;
+                    default: break;
+                }
+                return;
+            }
+            googleMap.close();
+            switch (type) {
                 case "show":
                     int left = Math.max(0, command.optInt("left"));
                     int top = Math.max(0, command.optInt("top"));
@@ -1312,8 +1435,6 @@ public final class MainActivity extends Activity {
                 case "bubble-style": nativeMap.updateBubbleStyle(command); break;
                 case "locate": nativeMap.locate(instance); break;
                 case "device-position": nativeMap.showDevicePosition(command); break;
-                case "hide": nativeMap.hide(instance, sequence); break;
-                case "close": nativeMap.close(instance, sequence); break;
                 default: break;
             }
         });
@@ -1473,7 +1594,8 @@ public final class MainActivity extends Activity {
         }
         if (route.equals("widget-refresh")) {
             PhotoWidgetProvider.refreshAll(this);
-            nativeMap.refreshWidgetBasemaps();
+            if (usingGoogleMap()) googleMap.refreshWidgetBasemaps();
+            else nativeMap.refreshWidgetBasemaps();
             return json("{}");
         }
         if (route.startsWith("widget-places/")) {
@@ -1519,6 +1641,7 @@ public final class MainActivity extends Activity {
                 return failure(400);
             }
             nativeMap.cancelPosterMap(generation, id);
+            googleMap.cancelPosterMap(generation, id);
             return json("{}");
         }
         if (route.startsWith("poster-map-image/")) {
@@ -1533,7 +1656,14 @@ public final class MainActivity extends Activity {
             } catch (IllegalArgumentException invalid) {
                 return failure(400);
             }
-            byte[] data = nativeMap.takePosterMapImage(imageGeneration, imageId);
+            byte[] data = usingGoogleMap()
+                    ? googleMap.takePosterMapImage(imageGeneration, imageId)
+                    : nativeMap.takePosterMapImage(imageGeneration, imageId);
+            if (data == null) {
+                data = usingGoogleMap()
+                        ? nativeMap.takePosterMapImage(imageGeneration, imageId)
+                        : googleMap.takePosterMapImage(imageGeneration, imageId);
+            }
             if (data == null) return failure(404);
             if (active != session || active.permissions != permissionState()) return failure(403);
             return response("image/jpeg", data, null);
@@ -1551,7 +1681,9 @@ public final class MainActivity extends Activity {
                 return failure(400);
             }
             try {
-                PosterMapCapture.Result result = nativeMap.posterMapStatus(statusGeneration, statusId);
+                PosterMapCapture.Result result = usingGoogleMap()
+                        ? googleMap.posterMapStatus(statusGeneration, statusId)
+                        : nativeMap.posterMapStatus(statusGeneration, statusId);
                 if (result == null) return json("{\"pending\":true}");
                 String imagePath = active.path + "poster-map-image/" + result.generation + "/" + result.id;
                 return json(result.metadata(imagePath).toString());
@@ -1574,8 +1706,13 @@ public final class MainActivity extends Activity {
             } catch (Exception invalid) {
                 return failure(400);
             }
-            nativeMap.capturePosterMap(posterRequest, () -> active == session && !cacheResetting
-                    && active.permissions == permissionState() && (LOCAL + "/").equals(browser.getUrl()));
+            if (usingGoogleMap()) {
+                googleMap.capturePosterMap(posterRequest, () -> active == session && !cacheResetting
+                        && active.permissions == permissionState() && (LOCAL + "/").equals(browser.getUrl()));
+            } else {
+                nativeMap.capturePosterMap(posterRequest, () -> active == session && !cacheResetting
+                        && active.permissions == permissionState() && (LOCAL + "/").equals(browser.getUrl()));
+            }
             return json("{\"pending\":true}");
         }
         if (route.startsWith("map-command/")) {
@@ -1592,16 +1729,52 @@ public final class MainActivity extends Activity {
                     .put("backfill", PhotoBackfillJobService.status(this))
                     .put("bytes", status.bytes).toString());
         }
-        if (route.equals("map-preference/online") || route.equals("map-preference/offline")) {
-            boolean enabled = route.endsWith("/online");
-            runOnUiThread(() -> { if (active == session) nativeMap.preferOnline(enabled); });
-            return json("{}");
+        if (route.startsWith("map-preference/")) {
+            String target = route.substring("map-preference/".length());
+            if ("retry".equals(target)) return json("{}");
+            if ("offline".equals(target)) {
+                mapPrefs().edit().putString("map-provider", "offline").apply();
+                runOnUiThread(() -> { if (active == session) setMapProviderPreference("offline"); });
+                return json("{}");
+            }
+            if ("amap".equals(target)) {
+                if (!nativeMap.hasKey()) return failure(400);
+                mapPrefs().edit().putString("map-provider", "amap").apply();
+                runOnUiThread(() -> { if (active == session) setMapProviderPreference("amap"); });
+                return json("{}");
+            }
+            if ("google".equals(target)) {
+                if (!googleMap.hasKey()) return failure(400);
+                mapPrefs().edit().putString("map-provider", "google").apply();
+                runOnUiThread(() -> { if (active == session) setMapProviderPreference("google"); });
+                return json("{}");
+            }
+            if ("online".equals(target)) {
+                String chosen = nativeMap.hasKey() ? "amap" : googleMap.hasKey() ? "google" : null;
+                if (chosen == null) return failure(400);
+                mapPrefs().edit().putString("map-provider", chosen).apply();
+                final String finalChosen = chosen;
+                runOnUiThread(() -> { if (active == session) setMapProviderPreference(finalChosen); });
+                return json("{}");
+            }
+            return failure(400);
         }
-        if (route.equals("access")) return json("{\"allowed\":" + (access != 0)
-                + ",\"partial\":" + ((access & 3) == 1) + ",\"location\":" + ((access & 4) != 0)
-                + ",\"mapConfigured\":" + nativeMap.hasKey() + ",\"mapEnabled\":" + nativeMap.onlinePreferred()
-                + ",\"addressConsent\":" + hasAddressConsent() + ",\"weatherEnabled\":" + weather.enabled()
-                + ",\"birthdayEnabled\":" + BirthdayCalendar.enabled(this) + "}");
+        if (route.equals("access")) {
+            String provider = activeMapProvider();
+            boolean amapReady = nativeMap.hasKey();
+            boolean googleReady = googleMap.hasKey();
+            boolean configured = amapReady || googleReady;
+            boolean enabled = !"offline".equals(provider);
+            return json("{\"allowed\":" + (access != 0)
+                    + ",\"partial\":" + ((access & 3) == 1) + ",\"location\":" + ((access & 4) != 0)
+                    + ",\"mapConfigured\":" + configured + ",\"mapEnabled\":" + enabled
+                    + ",\"mapProvider\":\"" + provider + "\""
+                    + ",\"mapProviders\":[\"offline\",\"amap\",\"google\"]"
+                    + ",\"amapConfigured\":" + amapReady
+                    + ",\"googleConfigured\":" + googleReady
+                    + ",\"addressConsent\":" + hasAddressConsent() + ",\"weatherEnabled\":" + weather.enabled()
+                    + ",\"birthdayEnabled\":" + BirthdayCalendar.enabled(this) + "}");
+        }
         if (access == 0 || active.permissions != access) return failure(403);
         if (route.equals("albums")) return json(active.library.albums().toString());
         String[] parts = route.split("/", -1);

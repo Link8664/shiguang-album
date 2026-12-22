@@ -520,7 +520,7 @@ final class NativeMap {
         preferOnline(hasKey());
         callbacks.recordMapFailure(value.isEmpty() ? (hasKey() ? "已恢复内置 Android Key" : "已清除 Android Key")
                 : "已保存 Android Key · 本机");
-        callbacks.nativeEvent("album-map-config", hasKey() ? "true" : "false");
+        callbacks.onAmapKeyChanged(hasKey());
     }
 
     void setResumed(boolean resumed) {
@@ -605,6 +605,7 @@ final class NativeMap {
 
     private void offline() {
         preferOnline(false);
+        callbacks.setMapProviderPreference("offline");
         callbacks.nativeEvent("album-map-failed", JSONObject.quote("已使用离线地图"));
         hide();
     }
