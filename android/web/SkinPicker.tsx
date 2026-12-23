@@ -1,4 +1,4 @@
-import { Check, Monitor, Moon, Sparkles, Sun } from 'lucide-react';
+import { Check, Monitor, Moon, Sun } from 'lucide-react';
 import { COLOR_SCHEME_MODES, SKINS, type ColorSchemeMode, type Skin } from './skin';
 import { schemeLabel, skinLabel, translate, type ResolvedLocale } from './i18n';
 import { InfoTipButton, InfoTipPopover } from './SettingInfoTip';
@@ -21,7 +21,7 @@ function SkinPreviewArt({ skin }: { skin: Skin }) {
           <span className="sp-vt-spine" />
           <span className="sp-vt-page">
             <span className="sp-vt-photo" />
-            <span className="sp-vt-seal">拾</span>
+            <span className="sp-vt-seal" />
           </span>
         </div>
       );
@@ -50,7 +50,7 @@ function SkinPreviewArt({ skin }: { skin: Skin }) {
       return (
         <div className="sp-art sp-art--nixie" aria-hidden="true">
           <span className="sp-nx-tubes">
-            <i>1</i><i>.</i><i>0</i><i>4</i><i>8</i>
+            <i>1</i><i>0</i><i>4</i><i>8</i>
           </span>
           <span className="sp-nx-crt" />
         </div>
@@ -61,7 +61,6 @@ function SkinPreviewArt({ skin }: { skin: Skin }) {
           <span className="sp-dl-row sp-dl-row--r" />
           <span className="sp-dl-row sp-dl-row--g" />
           <span className="sp-dl-row sp-dl-row--a" />
-          <span className="sp-dl-flux" />
         </div>
       );
     case 'portal':
@@ -108,9 +107,8 @@ export default function SkinPicker({
             />
           )}
         </span>
-        <span className="skin-picker__active-pill">
-          <Sparkles size={11} aria-hidden="true" />
-          {skinLabel(locale, value)}
+        <span className="skin-picker__active-pill" title={activeOption.description}>
+          {activeOption.badge}
         </span>
       </div>
       <InfoTipPopover id="tip.skin" activeId={activeTip} text={translate(locale, 'tip.skin')} onDismiss={() => toggle('tip.skin')}/>
@@ -132,21 +130,16 @@ export default function SkinPicker({
               }}
             >
               <SkinPreviewArt skin={option.value} />
-              <span className="skin-card__meta">
-                <strong className="skin-card__name">{skinLabel(locale, option.value)}</strong>
-                <small className="skin-card__badge">{option.badge}</small>
-              </span>
+              <strong className="skin-card__name">{skinLabel(locale, option.value)}</strong>
               {selected && (
                 <span className="skin-card__check" aria-hidden="true">
-                  <Check size={12} strokeWidth={2.8} />
+                  <Check size={10} strokeWidth={3} />
                 </span>
               )}
             </button>
           );
         })}
       </div>
-
-      <p className="skin-picker__caption">{activeOption.description}</p>
 
       <div className="skin-picker__scheme">
         <div className="skin-picker__scheme-row">

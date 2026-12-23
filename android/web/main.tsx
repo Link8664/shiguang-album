@@ -2843,7 +2843,7 @@ function App() {
         <div className={'map-region' + (!dayOnMap && anniversaryModel ? ' has-anniversary' : '')}>
           {online ? <NativePhotoMap key={mapProvider} {...mapProps} providerLabel={mapProviderLabel} mapStyle={mapStyle}
             googleMapElements={mapProvider === 'google' ? googleMapElements : undefined}
-            retroSnake={skin === 'gameboy'}
+            themeSkin={skin}
             path={path} covered={isMapCovered} privacyCover={activePrivacyCover}
             waitingForTiles={Boolean(tileWait)}
             onInspectProgress={inspectProgress}

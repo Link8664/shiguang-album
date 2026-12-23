@@ -179,7 +179,7 @@ final class GoogleNativeMap {
     private int trailWidth = 4;
     private boolean trailGlow = true;
     private boolean simplifyTrailLabels;
-    private boolean retroSnake;
+    private String themeSkin = "warm";
     private boolean routeLineVisible = true;
     private boolean routePhotoVisible = true;
     private Coord trailVisualPosition;
@@ -1024,10 +1024,11 @@ final class GoogleNativeMap {
             simplifyTrailLabels = simplify;
             applyMapTheme();
         }
-        boolean snake = command.optBoolean("retroSnake");
-        if (snake != retroSnake) {
-            retroSnake = snake;
-            if (layer != null) layer.setRetroSnake(snake);
+        String nextSkin = command.optString("themeSkin", command.optBoolean("retroSnake") ? "gameboy" : "warm");
+        if (nextSkin == null || nextSkin.isEmpty()) nextSkin = "warm";
+        if (!nextSkin.equals(themeSkin)) {
+            themeSkin = nextSkin;
+            if (layer != null) layer.setThemeSkin(themeSkin);
             scheduleRender();
         }
     }
@@ -1959,8 +1960,8 @@ final class GoogleNativeMap {
         loadThumbnail(anchor);
         Point anchorPoint = anchor != null ? projectToScreen(anchor.lat, anchor.lng) : null;
         layer.finishHeat(anchorPoint, zoom);
-        layer.setRetroSnake(retroSnake);
-        if (retroSnake && !route.isEmpty()) {
+        layer.setThemeSkin(themeSkin);
+        if (!"warm".equals(themeSkin) && !route.isEmpty()) {
             List<Point> stops = new ArrayList<>(Math.min(48, route.size()));
             int stepStride = Math.max(1, route.size() / 40);
             for (int i = 0; i < route.size(); i += stepStride) {
@@ -1971,9 +1972,9 @@ final class GoogleNativeMap {
                 Coord last = route.get(route.size() - 1);
                 stops.add(projectToScreen(last.lat, last.lng));
             }
-            layer.setSnakeStops(stops, Math.min(stops.size() - 1, trailStep / stepStride));
+            layer.setTrailStops(stops, Math.min(stops.size() - 1, trailStep / stepStride));
         } else {
-            layer.setSnakeStops(Collections.emptyList(), 0);
+            layer.setTrailStops(Collections.emptyList(), 0);
         }
         if (!route.isEmpty() && trailVisualPosition != null) {
             layer.trailPoint(projectToScreen(trailVisualPosition.lat, trailVisualPosition.lng), 0f);

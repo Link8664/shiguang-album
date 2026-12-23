@@ -6,14 +6,15 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapShader;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.DashPathEffect;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.Point;
 import android.graphics.Rect;
 import android.graphics.RectF;
-import android.graphics.Typeface;
 import android.graphics.Shader;
+import android.graphics.Typeface;
 import android.graphics.drawable.AnimatedImageDrawable;
 import android.graphics.drawable.Drawable;
 import android.os.SystemClock;
@@ -23,6 +24,10 @@ import java.util.Collections;
 import java.util.List;
 
 final class MapPhotoLayer extends View {
+    private static final int[] POLAROID_RAINBOW = {
+            0xffe53935, 0xfffb8c00, 0xfffdd835, 0xff43a047, 0xff1e88e5
+    };
+
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final float density;
     private final HeatRaster raster = new HeatRaster();
@@ -30,6 +35,8 @@ final class MapPhotoLayer extends View {
     private final RectF bubbleBounds = new RectF();
     private final RectF photoBounds = new RectF();
     private final Path avatarClip = new Path();
+    private final Path tempPath = new Path();
+    private final DashPathEffect vintageDash;
     private final Rect attribution = new Rect();
     private final Matrix bitmapMatrix = new Matrix();
     private Bitmap heat;
@@ -45,12 +52,15 @@ final class MapPhotoLayer extends View {
     private boolean trailHidden;
     private boolean trailAnimationsEnabled;
     private boolean trailImageRunning;
-    private boolean retroSnake;
-    private final List<Point> snakeTail = new ArrayList<>();
-    private List<Point> snakeStops = Collections.emptyList();
-    private int snakeStopIndex;
-    private int snakeLastStopIndex = -1;
-    private long snakeGrowAt;
+
+    // Theme-aware trail playback state ("warm", "vintage", "polaroid", "gameboy", "nixie", "delorean", "portal")
+    private String themeSkin = "warm";
+    private final List<Point> trailHistory = new ArrayList<>();
+    private List<Point> trailStops = Collections.emptyList();
+    private int currentStopIndex;
+    private int lastStopIndex = -1;
+    private long stopPulseAt;
+
     private Bitmap thumbnail;
     private BitmapShader photoShader;
     private float bubbleX;
@@ -72,9 +82,14 @@ final class MapPhotoLayer extends View {
         setClickable(false);
         setFocusable(false);
         density = getResources().getDisplayMetrics().density;
+        vintageDash = new DashPathEffect(new float[]{7f * density, 4.5f * density}, 0f);
         weatherRenderer = new MapWeather(density);
         mapText = new MapText(context, density);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+    }
+
+    private boolean isThemedTrail() {
+        return themeSkin != null && !"warm".equals(themeSkin);
     }
 
     void beginHeat() {
@@ -131,61 +146,78 @@ final class MapPhotoLayer extends View {
         invalidate();
     }
 
-    void setRetroSnake(boolean enabled) {
-        if (retroSnake == enabled) return;
-        retroSnake = enabled;
-        if (!enabled) {
-            snakeTail.clear();
-            snakeStops = Collections.emptyList();
-            snakeLastStopIndex = -1;
-            snakeGrowAt = 0L;
+    void setThemeSkin(String skin) {
+        String normalized = (skin == null || skin.isEmpty()) ? "warm" : skin;
+        if (normalized.equals(themeSkin)) return;
+        themeSkin = normalized;
+        if (!isThemedTrail()) {
+            trailHistory.clear();
+            trailStops = Collections.emptyList();
+            lastStopIndex = -1;
+            stopPulseAt = 0L;
         }
         invalidate();
     }
 
-    void setSnakeStops(List<Point> stops, int currentStopIndex) {
-        snakeStops = stops == null ? Collections.emptyList() : stops;
-        if (retroSnake && currentStopIndex > snakeLastStopIndex && snakeLastStopIndex >= 0) {
-            snakeGrowAt = SystemClock.uptimeMillis();
+    void setTrailStops(List<Point> stops, int stopIndex) {
+        trailStops = stops == null ? Collections.emptyList() : stops;
+        if (isThemedTrail() && stopIndex > lastStopIndex && lastStopIndex >= 0) {
+            stopPulseAt = SystemClock.uptimeMillis();
         }
-        if (currentStopIndex < snakeLastStopIndex) {
-            snakeTail.clear();
+        if (stopIndex < lastStopIndex) {
+            trailHistory.clear();
         }
-        snakeLastStopIndex = currentStopIndex;
-        snakeStopIndex = Math.max(0, currentStopIndex);
-        if (retroSnake && trailPoint != null) invalidate();
+        lastStopIndex = stopIndex;
+        currentStopIndex = Math.max(0, stopIndex);
+        if (isThemedTrail() && trailPoint != null) invalidate();
     }
 
     private int snakeTargetSegments() {
         // Start with 3 crisp blocks; grow by +1 block for every new location stop reached (capped at 18).
-        return Math.max(3, Math.min(18, 3 + snakeStopIndex));
+        return Math.max(3, Math.min(18, 3 + currentStopIndex));
     }
 
-    private void recordSnakePoint(Point point) {
-        if (!retroSnake || point == null) {
+    private void recordTrailHistoryPoint(Point point) {
+        if (!isThemedTrail() || point == null) {
             if (point == null) {
-                snakeTail.clear();
-                snakeLastStopIndex = -1;
+                trailHistory.clear();
+                lastStopIndex = -1;
             }
             return;
         }
-        if (snakeTail.isEmpty()) {
-            snakeTail.add(new Point(point.x, point.y));
+        if (trailHistory.isEmpty()) {
+            trailHistory.add(new Point(point.x, point.y));
             return;
         }
-        Point last = snakeTail.get(snakeTail.size() - 1);
+        Point last = trailHistory.get(trailHistory.size() - 1);
         double dist = Math.hypot(point.x - last.x, point.y - last.y);
         if (dist < 2.5 * density) return;
         if (dist > 140 * density) {
-            // Camera jumped far; reset spine cleanly so blocks never stretch across the screen.
-            snakeTail.clear();
-            snakeTail.add(new Point(point.x, point.y));
+            // Camera jumped far; reset spine cleanly so ribbons/blocks never stretch across the screen.
+            trailHistory.clear();
+            trailHistory.add(new Point(point.x, point.y));
             return;
         }
-        snakeTail.add(new Point(point.x, point.y));
-        // Keep enough raw arc length for up to 18 spaced segments (~14dp each)
+        trailHistory.add(new Point(point.x, point.y));
         int maxRawPoints = 220;
-        while (snakeTail.size() > maxRawPoints) snakeTail.remove(0);
+        while (trailHistory.size() > maxRawPoints) trailHistory.remove(0);
+    }
+
+    /** Computes heading vector (dx, dy) from recent trail history; defaults to East (1, 0). */
+    private void computeHeading(float[] out) {
+        out[0] = 1f;
+        out[1] = 0f;
+        if (trailHistory.size() >= 2) {
+            Point head = trailHistory.get(trailHistory.size() - 1);
+            Point prev = trailHistory.get(Math.max(0, trailHistory.size() - 5));
+            float dx = head.x - prev.x;
+            float dy = head.y - prev.y;
+            float len = (float) Math.hypot(dx, dy);
+            if (len > 1f) {
+                out[0] = dx / len;
+                out[1] = dy / len;
+            }
+        }
     }
 
     /** Samples cleanly spaced, non-overlapping segment centers behind the head so blocks never clump. */
@@ -199,8 +231,8 @@ final class MapPhotoLayer extends View {
         float prevX = trailPoint.x;
         float prevY = trailPoint.y;
 
-        for (int i = snakeTail.size() - 1; i >= 0 && result.size() < targetCount; i--) {
-            Point p = snakeTail.get(i);
+        for (int i = trailHistory.size() - 1; i >= 0 && result.size() < targetCount; i--) {
+            Point p = trailHistory.get(i);
             float dx = p.x - prevX;
             float dy = p.y - prevY;
             float segLen = (float) Math.hypot(dx, dy);
@@ -211,7 +243,6 @@ final class MapPhotoLayer extends View {
                 float t = consumed / segLen;
                 int sx = Math.round(prevX + dx * t);
                 int sy = Math.round(prevY + dy * t);
-                // Avoid stacking blocks on top of the head or any already-placed segment on sharp turns
                 boolean overlaps = Math.hypot(sx - trailPoint.x, sy - trailPoint.y) < minSeparation;
                 for (int k = 0; !overlaps && k < result.size(); k++) {
                     Point existing = result.get(k);
@@ -227,10 +258,27 @@ final class MapPhotoLayer extends View {
         return result;
     }
 
+    /** Samples a smooth recent screen-space polyline ribbon behind the moving head. */
+    private List<Point> sampleRibbon(int maxCount, float minStepDp) {
+        List<Point> out = new ArrayList<>();
+        if (trailPoint == null) return out;
+        out.add(trailPoint);
+        float minStep = minStepDp * density;
+        Point last = trailPoint;
+        for (int i = trailHistory.size() - 1; i >= 0 && out.size() < maxCount; i--) {
+            Point p = trailHistory.get(i);
+            if (Math.hypot(p.x - last.x, p.y - last.y) >= minStep) {
+                out.add(p);
+                last = p;
+            }
+        }
+        return out;
+    }
+
     void trailPoint(Point point, float phase) {
         trailPoint = point;
         trailPhase = phase;
-        recordSnakePoint(point);
+        recordTrailHistoryPoint(point);
         syncTrailAnimation();
         invalidate();
     }
@@ -301,7 +349,8 @@ final class MapPhotoLayer extends View {
 
     boolean containsPhoto(Point point) {
         if (!bubbleVisible || isAttribution(point) || !bubbleBounds.contains(point.x, point.y)) return false;
-        if ("circle".equals(bubbleShape)) {
+        if (isThemedTrail() && trailPoint != null && !"portal".equals(themeSkin)) return true;
+        if ("circle".equals(bubbleShape) || ("portal".equals(themeSkin) && trailPoint != null)) {
             return Math.hypot(point.x - bubbleX, point.y - bubbleY) <= bubbleBounds.width() / 2;
         }
         if ("square".equals(bubbleShape)) return true;
@@ -320,8 +369,9 @@ final class MapPhotoLayer extends View {
     @Override protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
         canvas.clipOutRect(attribution);
-        if (retroSnake && trailPoint != null) {
-            drawRetroLcdBackdrop(canvas);
+        boolean themedActive = isThemedTrail() && trailPoint != null;
+        if (themedActive) {
+            drawThemedBackdrop(canvas);
         }
         if (weatherEffects && weather != null) {
             float seconds = weatherAnimationRunning() ? (SystemClock.uptimeMillis() - weatherStartedAt) / 1000f : 0;
@@ -333,14 +383,14 @@ final class MapPhotoLayer extends View {
             canvas.drawBitmap(heat, null, heatBounds, paint);
             paint.setAlpha(255);
         }
-        if (retroSnake && trailPoint != null) {
-            drawRetroSnakeTrail(canvas);
+        if (themedActive) {
+            drawThemedTrail(canvas);
         }
         bubbleVisible = false;
         Point bubbleAnchor = trailPoint != null ? trailPoint : anchor;
         if (bubbleAnchor == null || thumbnail == null || bubbleAnchor.x < 0 || bubbleAnchor.x > getWidth()
                 || bubbleAnchor.y < 0 || bubbleAnchor.y > getHeight()) {
-            if (trailPoint != null) drawTrailIcon(canvas,trailPoint.x,trailPoint.y);
+            if (trailPoint != null) drawTrailIcon(canvas, trailPoint.x, trailPoint.y);
             drawContextStatus(canvas);
             continueContextAnimation();
             return;
@@ -354,7 +404,7 @@ final class MapPhotoLayer extends View {
         }
         float size = Math.min(preferredSize, (getWidth() - 10 * density) / 2);
         if (size <= 0 || getHeight() < size * 2 + 20 * density) {
-            if (trailPoint != null) drawTrailIcon(canvas,trailPoint.x,trailPoint.y);
+            if (trailPoint != null) drawTrailIcon(canvas, trailPoint.x, trailPoint.y);
             drawContextStatus(canvas);
             continueContextAnimation();
             return;
@@ -369,100 +419,154 @@ final class MapPhotoLayer extends View {
             bubbleY = Math.max(size + 5 * density, attribution.top - size - 3 * density);
         }
 
-        boolean snakeBubble = retroSnake && trailPoint != null;
-        paint.setColor(snakeBubble ? 0xff0f380f : Color.WHITE);
-        paint.setStrokeWidth(2 * density);
-        canvas.drawLine(bubbleAnchor.x, bubbleAnchor.y, bubbleX, bubbleY, paint);
-        canvas.drawCircle(bubbleAnchor.x, bubbleAnchor.y, 4.5f * density, paint);
-        paint.setColor(snakeBubble ? 0xff9bbc0f : 0xff253b46);
-        canvas.drawCircle(bubbleAnchor.x, bubbleAnchor.y, 2.8f * density, paint);
-        paint.setColor(snakeBubble ? 0xff0f380f : Color.WHITE);
-        bubbleBounds.set(bubbleX - size, bubbleY - size, bubbleX + size, bubbleY + size);
-        if (snakeBubble) {
-            canvas.drawRect(bubbleBounds, paint);
-            paint.setColor(0xff9bbc0f);
-            float rim = 2f * density;
-            canvas.drawRect(bubbleBounds.left + rim, bubbleBounds.top + rim,
-                    bubbleBounds.right - rim, bubbleBounds.bottom - rim, paint);
-        } else if ("circle".equals(bubbleShape)) {
-            canvas.drawCircle(bubbleX, bubbleY, size, paint);
-        } else {
-            float corner = "rounded".equals(bubbleShape) ? bubbleBounds.width() * .24f : 0;
-            canvas.drawRoundRect(bubbleBounds, corner, corner, paint);
-        }
-
-        float inset = (snakeBubble ? 4f : 2f) * density;
-        photoBounds.set(bubbleX - size + inset, bubbleY - size + inset, bubbleX + size - inset, bubbleY + size - inset);
-        float scale = Math.max(photoBounds.width() / thumbnail.getWidth(), photoBounds.height() / thumbnail.getHeight());
-        bitmapMatrix.setScale(scale, scale);
-        bitmapMatrix.postTranslate(bubbleX - thumbnail.getWidth() * scale / 2, bubbleY - thumbnail.getHeight() * scale / 2);
-        photoShader.setLocalMatrix(bitmapMatrix);
-        paint.setShader(photoShader);
-        if (snakeBubble) {
-            canvas.drawRect(photoBounds, paint);
-        } else if ("circle".equals(bubbleShape)) {
-            canvas.drawCircle(bubbleX, bubbleY, size - inset, paint);
-        } else {
-            float corner = "rounded".equals(bubbleShape) ? Math.max(0, bubbleBounds.width() * .24f - inset) : 0;
-            canvas.drawRoundRect(photoBounds, corner, corner, paint);
-        }
-        paint.setShader(null);
-        if (privacyMode) {
-            paint.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-            paint.setTextSize(Math.min(11 * density, size * .38f));
-            paint.setTextAlign(Paint.Align.CENTER);
-            float labelY = bubbleY + size * .62f;
-            float halfWidth = paint.measureText("隐私模式") / 2 + 3 * density;
-            paint.setColor(0xe5182d33);
-            canvas.drawRoundRect(bubbleX - halfWidth, labelY - paint.getTextSize(), bubbleX + halfWidth,
-                    labelY + 3 * density, 5 * density, 5 * density, paint);
-            paint.setColor(Color.WHITE);
-            canvas.drawText("隐私模式", bubbleX, labelY, paint);
-        }
+        drawPhotoBubble(canvas, bubbleAnchor, size, themedActive);
         bubbleVisible = true;
-        if (trailPoint != null) drawTrailIcon(canvas,trailPoint.x,trailPoint.y);
+        if (trailPoint != null) drawTrailIcon(canvas, trailPoint.x, trailPoint.y);
         drawContextStatus(canvas);
         continueContextAnimation();
     }
 
-    private void drawRetroLcdBackdrop(Canvas canvas) {
+    /* ============================================================================
+     * 1. THEMED MAP BACKDROPS (6 signature atmospheres over live AMap/Google Maps)
+     * ============================================================================ */
+    private void drawThemedBackdrop(Canvas canvas) {
         int w = getWidth();
         int h = getHeight();
         if (w <= 0 || h <= 0) return;
-        // Classic Game Boy olive LCD screen wash over the live map so roads stay legible in retro green.
+        paint.setPathEffect(null);
         paint.setStyle(Paint.Style.FILL);
-        paint.setColor(darkMode ? 0x70132913 : 0x569bbc0f);
-        canvas.drawRect(0, 0, w, h, paint);
 
-        // Subtle dot-matrix LCD pixel grid
-        float step = Math.max(4f, 6f * density);
-        paint.setColor(darkMode ? 0x1e9bbc0f : 0x1a0f380f);
-        paint.setStrokeWidth(Math.max(1f, density * 0.75f));
-        for (float x = 0; x < w; x += step) {
-            canvas.drawLine(x, 0, x, h, paint);
+        switch (themeSkin) {
+            case "gameboy": {
+                paint.setColor(darkMode ? 0x70132913 : 0x569bbc0f);
+                canvas.drawRect(0, 0, w, h, paint);
+                float step = Math.max(4f, 6f * density);
+                paint.setColor(darkMode ? 0x1e9bbc0f : 0x1a0f380f);
+                paint.setStrokeWidth(Math.max(1f, density * 0.75f));
+                for (float x = 0; x < w; x += step) canvas.drawLine(x, 0, x, h, paint);
+                for (float y = 0; y < h; y += step) canvas.drawLine(0, y, w, y, paint);
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setColor(darkMode ? 0xaa6c9630 : 0xcc0f380f);
+                paint.setStrokeWidth(3f * density);
+                float half = 1.5f * density;
+                canvas.drawRect(half, half, w - half, h - half, paint);
+                paint.setStyle(Paint.Style.FILL);
+                break;
+            }
+            case "vintage": {
+                paint.setColor(darkMode ? 0x381c120a : 0x2de8d5ad);
+                canvas.drawRect(0, 0, w, h, paint);
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setColor(darkMode ? 0x88c89652 : 0x998c5c2e);
+                paint.setStrokeWidth(2.2f * density);
+                float m = 5f * density;
+                canvas.drawRect(m, m, w - m, h - m, paint);
+                paint.setStrokeWidth(1f * density);
+                float m2 = 8.5f * density;
+                canvas.drawRect(m2, m2, w - m2, h - m2, paint);
+                paint.setStyle(Paint.Style.FILL);
+                break;
+            }
+            case "polaroid": {
+                // Iconic 5-stripe Polaroid rainbow bar across the top edge of the live map
+                float stripeH = 3.2f * density;
+                float segW = w / 5f;
+                for (int i = 0; i < 5; i++) {
+                    paint.setColor(POLAROID_RAINBOW[i]);
+                    canvas.drawRect(i * segW, 0, (i + 1) * segW + 1f, stripeH, paint);
+                }
+                break;
+            }
+            case "nixie": {
+                paint.setColor(0x420b140d);
+                canvas.drawRect(0, 0, w, h, paint);
+                // Phosphor-green oscilloscope radar grid
+                float step = 36f * density;
+                paint.setColor(0x224ef088);
+                paint.setStrokeWidth(Math.max(1f, 0.8f * density));
+                for (float x = step; x < w; x += step) canvas.drawLine(x, 0, x, h, paint);
+                for (float y = step; y < h; y += step) canvas.drawLine(0, y, w, y, paint);
+                // Subtle CRT scanlines
+                paint.setColor(0x14000000);
+                float scan = 4f * density;
+                for (float y = 0; y < h; y += scan) canvas.drawLine(0, y, w, y, paint);
+                // Glowing laboratory corner brackets
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setColor(0xaaff7a24);
+                paint.setStrokeWidth(2.2f * density);
+                float c = 18f * density;
+                float pad = 6f * density;
+                canvas.drawLine(pad, pad, pad + c, pad, paint);
+                canvas.drawLine(pad, pad, pad, pad + c, paint);
+                canvas.drawLine(w - pad - c, pad, w - pad, pad, paint);
+                canvas.drawLine(w - pad, pad, w - pad, pad + c, paint);
+                paint.setStyle(Paint.Style.FILL);
+                break;
+            }
+            case "delorean": {
+                paint.setColor(0x28091120);
+                canvas.drawRect(0, 0, w, h, paint);
+                // Subtle 3-color Time Circuit accent strip at top edge
+                float stripH = 2.6f * density;
+                paint.setColor(0xddff4526);
+                canvas.drawRect(0, 0, w / 3f, stripH, paint);
+                paint.setColor(0xdd35e86a);
+                canvas.drawRect(w / 3f, 0, 2f * w / 3f, stripH, paint);
+                paint.setColor(0xddffb326);
+                canvas.drawRect(2f * w / 3f, 0, w, stripH, paint);
+                break;
+            }
+            case "portal": {
+                paint.setColor(0x28071a0c);
+                canvas.drawRect(0, 0, w, h, paint);
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setColor(0x8868ff42);
+                paint.setStrokeWidth(2.4f * density);
+                float p = 1.5f * density;
+                canvas.drawRect(p, p, w - p, h - p, paint);
+                paint.setStyle(Paint.Style.FILL);
+                break;
+            }
         }
-        for (float y = 0; y < h; y += step) {
-            canvas.drawLine(0, y, w, y, paint);
-        }
+    }
 
-        // Crisp dark-olive LCD bezel inner frame
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setColor(darkMode ? 0xaa6c9630 : 0xcc0f380f);
-        paint.setStrokeWidth(3f * density);
-        float half = 1.5f * density;
-        canvas.drawRect(half, half, w - half, h - half, paint);
+    /* ============================================================================
+     * 2. THEMED TRAIL & STOP RENDERERS (live ribbons, sparks, fire, portals, snake)
+     * ============================================================================ */
+    private void drawThemedTrail(Canvas canvas) {
+        switch (themeSkin) {
+            case "gameboy":
+                drawRetroSnakeTrail(canvas);
+                break;
+            case "vintage":
+                drawVintageJournalTrail(canvas);
+                break;
+            case "polaroid":
+                drawPolaroidRainbowTrail(canvas);
+                break;
+            case "nixie":
+                drawNixieOscilloscopeTrail(canvas);
+                break;
+            case "delorean":
+                drawDeLoreanFireTrail(canvas);
+                break;
+            case "portal":
+                drawPortalVortexTrail(canvas);
+                break;
+        }
+        paint.setPathEffect(null);
         paint.setStyle(Paint.Style.FILL);
+        paint.setAlpha(255);
     }
 
     private void drawRetroSnakeTrail(Canvas canvas) {
         float half = 4.6f * density;
         boolean blink = ((SystemClock.uptimeMillis() / 360L) & 1L) == 0L;
 
-        // Draw upcoming photo stops as crisp blinking pixel apples & visited stops as tiny dots
-        for (int i = 0; i < snakeStops.size(); i++) {
-            Point p = snakeStops.get(i);
+        for (int i = 0; i < trailStops.size(); i++) {
+            Point p = trailStops.get(i);
             if (p == null || p.x < -20 || p.y < -20 || p.x > getWidth() + 20 || p.y > getHeight() + 20) continue;
-            if (i <= snakeStopIndex) {
+            if (i <= currentStopIndex) {
                 paint.setColor(darkMode ? 0xaa8bac0f : 0xaa306230);
                 float r = 2.6f * density;
                 canvas.drawRect(p.x - r, p.y - r, p.x + r, p.y + r, paint);
@@ -476,14 +580,12 @@ final class MapPhotoLayer extends View {
             }
         }
 
-        // Draw cleanly spaced, non-overlapping pixel Snake body blocks behind the head
         List<Point> body = sampleSnakeBody();
         int count = body.size();
         for (int i = count - 1; i >= 0; i--) {
             Point seg = body.get(i);
             boolean isTail = i == count - 1 && count >= 2;
             float s = isTail ? half * 0.72f : half;
-            // Thin bright LCD halo outline separates each block clearly from the map & neighbors
             paint.setColor(darkMode ? 0xff0f380f : 0xff9bbc0f);
             float pad = 1.2f * density;
             canvas.drawRect(seg.x - s - pad, seg.y - s - pad, seg.x + s + pad, seg.y + s + pad, paint);
@@ -496,9 +598,552 @@ final class MapPhotoLayer extends View {
         }
     }
 
+    /** Vintage Journal: Sepia fountain-pen dashed ink ribbon + crimson wax-seal postmarks. */
+    private void drawVintageJournalTrail(Canvas canvas) {
+        List<Point> ribbon = sampleRibbon(34, 5f);
+        if (ribbon.size() >= 2) {
+            tempPath.rewind();
+            tempPath.moveTo(ribbon.get(0).x, ribbon.get(0).y);
+            for (int i = 1; i < ribbon.size(); i++) tempPath.lineTo(ribbon.get(i).x, ribbon.get(i).y);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeJoin(Paint.Join.ROUND);
+            paint.setPathEffect(vintageDash);
+            paint.setStrokeWidth(3.2f * density);
+            paint.setColor(darkMode ? 0xffe4b678 : 0xff6e3d1e);
+            canvas.drawPath(tempPath, paint);
+            paint.setPathEffect(null);
+            paint.setStyle(Paint.Style.FILL);
+        }
+
+        for (int i = 0; i < trailStops.size(); i++) {
+            Point p = trailStops.get(i);
+            if (p == null || p.x < -20 || p.y < -20 || p.x > getWidth() + 20 || p.y > getHeight() + 20) continue;
+            if (i <= currentStopIndex) {
+                // Crimson wax-seal postmark dot + double ring
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(1.3f * density);
+                paint.setColor(0xcc9e2c22);
+                canvas.drawCircle(p.x, p.y, 7.5f * density, paint);
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(0xffb53428);
+                canvas.drawCircle(p.x, p.y, 4.2f * density, paint);
+                paint.setColor(0xfff7dec0);
+                canvas.drawCircle(p.x - 1f * density, p.y - 1f * density, 1.3f * density, paint);
+            } else {
+                // Pencil sepia cross mark
+                paint.setColor(darkMode ? 0xaaCFA878 : 0xaa7b5333);
+                paint.setStrokeWidth(1.5f * density);
+                float r = 3.5f * density;
+                canvas.drawLine(p.x - r, p.y, p.x + r, p.y, paint);
+                canvas.drawLine(p.x, p.y - r, p.x, p.y + r, paint);
+            }
+        }
+
+        // Expanding crimson ink postmark ripple on stop arrival
+        long age = SystemClock.uptimeMillis() - stopPulseAt;
+        if (stopPulseAt > 0L && age >= 0L && age < 800L && trailPoint != null) {
+            float u = age / 800f;
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(2f * density);
+            paint.setColor(0xffa82c22);
+            paint.setAlpha(Math.round((1f - u) * 220f));
+            canvas.drawCircle(trailPoint.x, trailPoint.y, (8f + u * 26f) * density, paint);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setAlpha(255);
+        }
+    }
+
+    /** Polaroid SX-70: 5-color parallel rainbow ribbon + glossy red map pushpins + flash burst. */
+    private void drawPolaroidRainbowTrail(Canvas canvas) {
+        List<Point> ribbon = sampleRibbon(32, 4.5f);
+        if (ribbon.size() >= 2) {
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeWidth(2.1f * density);
+            for (int band = 0; band < 5; band++) {
+                float offset = (band - 2) * 2.1f * density;
+                tempPath.rewind();
+                for (int i = 0; i < ribbon.size(); i++) {
+                    Point cur = ribbon.get(i);
+                    Point other = i + 1 < ribbon.size() ? ribbon.get(i + 1) : ribbon.get(i - 1);
+                    float dx = i + 1 < ribbon.size() ? (cur.x - other.x) : (other.x - cur.x);
+                    float dy = i + 1 < ribbon.size() ? (cur.y - other.y) : (other.y - cur.y);
+                    float len = Math.max(1f, (float) Math.hypot(dx, dy));
+                    float nx = -dy / len;
+                    float ny = dx / len;
+                    float px = cur.x + nx * offset;
+                    float py = cur.y + ny * offset;
+                    if (i == 0) tempPath.moveTo(px, py); else tempPath.lineTo(px, py);
+                }
+                paint.setColor(POLAROID_RAINBOW[band]);
+                paint.setAlpha(215);
+                canvas.drawPath(tempPath, paint);
+            }
+            paint.setAlpha(255);
+            paint.setStyle(Paint.Style.FILL);
+        }
+
+        // Red map pushpins at visited stops
+        for (int i = 0; i < trailStops.size(); i++) {
+            Point p = trailStops.get(i);
+            if (p == null || p.x < -20 || p.y < -20 || p.x > getWidth() + 20 || p.y > getHeight() + 20) continue;
+            if (i <= currentStopIndex) {
+                paint.setColor(0x55000000);
+                canvas.drawCircle(p.x + 1.5f * density, p.y + 2f * density, 5.2f * density, paint);
+                paint.setColor(0xffd92b22);
+                canvas.drawCircle(p.x, p.y, 5f * density, paint);
+                paint.setColor(0xffffb4a8);
+                canvas.drawCircle(p.x - 1.6f * density, p.y - 1.6f * density, 1.8f * density, paint);
+            } else {
+                paint.setColor(0xbbffffff);
+                float r = 3.4f * density;
+                canvas.drawRect(p.x - r, p.y - r, p.x + r, p.y + r, paint);
+                paint.setColor(0x88333333);
+                canvas.drawRect(p.x - r * 0.45f, p.y - r * 0.45f, p.x + r * 0.45f, p.y + r * 0.45f, paint);
+            }
+        }
+
+        // Xenon camera flash ring on new stop
+        long age = SystemClock.uptimeMillis() - stopPulseAt;
+        if (stopPulseAt > 0L && age >= 0L && age < 520L && trailPoint != null) {
+            float u = age / 520f;
+            paint.setColor(Color.WHITE);
+            paint.setAlpha(Math.round((1f - u) * 190f));
+            canvas.drawCircle(trailPoint.x, trailPoint.y, (10f + u * 34f) * density, paint);
+            paint.setAlpha(255);
+        }
+    }
+
+    /** Steins;Gate Nixie: Glowing phosphor-green oscilloscope wave + warm orange Nixie nodes. */
+    private void drawNixieOscilloscopeTrail(Canvas canvas) {
+        long now = SystemClock.uptimeMillis();
+        List<Point> ribbon = sampleRibbon(38, 4f);
+        if (ribbon.size() >= 2) {
+            tempPath.rewind();
+            float timePhase = now * 0.012f;
+            for (int i = 0; i < ribbon.size(); i++) {
+                Point cur = ribbon.get(i);
+                Point other = i + 1 < ribbon.size() ? ribbon.get(i + 1) : ribbon.get(i - 1);
+                float dx = cur.x - other.x;
+                float dy = cur.y - other.y;
+                float len = Math.max(1f, (float) Math.hypot(dx, dy));
+                float nx = -dy / len;
+                float ny = dx / len;
+                float amp = (i == 0 ? 0f : 3.2f * density) * (float) Math.sin(i * 0.9f + timePhase);
+                float px = cur.x + nx * amp;
+                float py = cur.y + ny * amp;
+                if (i == 0) tempPath.moveTo(px, py); else tempPath.lineTo(px, py);
+            }
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeJoin(Paint.Join.ROUND);
+            paint.setStrokeWidth(7f * density);
+            paint.setColor(0x444ef088);
+            canvas.drawPath(tempPath, paint);
+            paint.setStrokeWidth(2.4f * density);
+            paint.setColor(0xff6dff9e);
+            canvas.drawPath(tempPath, paint);
+            paint.setStyle(Paint.Style.FILL);
+        }
+
+        for (int i = 0; i < trailStops.size(); i++) {
+            Point p = trailStops.get(i);
+            if (p == null || p.x < -20 || p.y < -20 || p.x > getWidth() + 20 || p.y > getHeight() + 20) continue;
+            if (i <= currentStopIndex) {
+                // Warm orange Nixie filament bead
+                paint.setColor(0x55ff6b1a);
+                canvas.drawCircle(p.x, p.y, 9f * density, paint);
+                paint.setColor(0xffff8a30);
+                canvas.drawCircle(p.x, p.y, 4.4f * density, paint);
+                paint.setColor(0xffffe2b0);
+                canvas.drawCircle(p.x, p.y, 1.8f * density, paint);
+            } else {
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(1.4f * density);
+                paint.setColor(0x884ef088);
+                canvas.drawCircle(p.x, p.y, 4.5f * density, paint);
+                paint.setStyle(Paint.Style.FILL);
+            }
+        }
+
+        // Reading Steiner pulse + rising orange worldline divergence decimal
+        long age = now - stopPulseAt;
+        if (stopPulseAt > 0L && age >= 0L && age < 850L && trailPoint != null) {
+            float u = age / 850f;
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(2.2f * density);
+            paint.setColor(0xffff7a24);
+            paint.setAlpha(Math.round((1f - u) * 230f));
+            canvas.drawCircle(trailPoint.x, trailPoint.y, (8f + u * 32f) * density, paint);
+            paint.setColor(0xff4ef088);
+            paint.setAlpha(Math.round((1f - u) * 180f));
+            canvas.drawCircle(trailPoint.x, trailPoint.y, (4f + u * 22f) * density, paint);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setTypeface(Typeface.MONOSPACE);
+            paint.setTextAlign(Paint.Align.CENTER);
+            paint.setTextSize(10.5f * density);
+            paint.setColor(0xffffa244);
+            paint.setAlpha(Math.round((1f - u) * 255f));
+            String worldline = String.format("1.%06d%%", (48596 + currentStopIndex * 13729) % 1000000);
+            canvas.drawText(worldline, trailPoint.x, trailPoint.y - (14f + u * 16f) * density, paint);
+            paint.setAlpha(255);
+        }
+    }
+
+    /** Back to the Future DeLorean: Twin blazing fire tire tracks + flickering sparks + 88 MPH flash. */
+    private void drawDeLoreanFireTrail(Canvas canvas) {
+        long now = SystemClock.uptimeMillis();
+        List<Point> ribbon = sampleRibbon(34, 4.5f);
+        if (ribbon.size() >= 2) {
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            float trackHalf = 4.4f * density;
+            for (int side = -1; side <= 1; side += 2) {
+                tempPath.rewind();
+                for (int i = 0; i < ribbon.size(); i++) {
+                    Point cur = ribbon.get(i);
+                    Point other = i + 1 < ribbon.size() ? ribbon.get(i + 1) : ribbon.get(i - 1);
+                    float dx = i + 1 < ribbon.size() ? (cur.x - other.x) : (other.x - cur.x);
+                    float dy = i + 1 < ribbon.size() ? (cur.y - other.y) : (other.y - cur.y);
+                    float len = Math.max(1f, (float) Math.hypot(dx, dy));
+                    float nx = -dy / len;
+                    float ny = dx / len;
+                    float flicker = ((i + (now / 55L)) % 3 == 0 ? 1.1f : -0.7f) * density;
+                    float px = cur.x + nx * (side * trackHalf + flicker * 0.45f);
+                    float py = cur.y + ny * (side * trackHalf + flicker * 0.45f);
+                    if (i == 0) tempPath.moveTo(px, py); else tempPath.lineTo(px, py);
+                }
+                // Outer blazing crimson-orange glow
+                paint.setStrokeWidth(6.2f * density);
+                paint.setColor(0x66ff3b14);
+                canvas.drawPath(tempPath, paint);
+                // Mid amber flame
+                paint.setStrokeWidth(3.2f * density);
+                paint.setColor(0xeeff8a1e);
+                canvas.drawPath(tempPath, paint);
+                // Hot white-gold flame core
+                paint.setStrokeWidth(1.4f * density);
+                paint.setColor(0xfffff2a8);
+                canvas.drawPath(tempPath, paint);
+            }
+            paint.setStyle(Paint.Style.FILL);
+            // Dancing fire sparks along the rear tire tracks
+            for (int i = 2; i < Math.min(18, ribbon.size()); i += 3) {
+                Point p = ribbon.get(i);
+                float jx = (float) Math.sin(now * 0.015 + i * 2.1) * 7f * density;
+                float jy = (float) Math.cos(now * 0.017 + i * 1.7) * 7f * density;
+                paint.setColor(i % 2 == 0 ? 0xffffd55a : 0xff6ce5ff);
+                canvas.drawCircle(p.x + jx, p.y + jy, 1.9f * density, paint);
+            }
+        }
+
+        for (int i = 0; i < trailStops.size(); i++) {
+            Point p = trailStops.get(i);
+            if (p == null || p.x < -20 || p.y < -20 || p.x > getWidth() + 20 || p.y > getHeight() + 20) continue;
+            if (i <= currentStopIndex) {
+                paint.setColor(0x556ce5ff);
+                canvas.drawCircle(p.x, p.y, 7.5f * density, paint);
+                paint.setColor(0xff6ce5ff);
+                canvas.drawCircle(p.x, p.y, 3.2f * density, paint);
+            } else {
+                paint.setColor(0xbbffb326);
+                float r = 3.6f * density;
+                tempPath.rewind();
+                tempPath.moveTo(p.x, p.y - r);
+                tempPath.lineTo(p.x + r, p.y);
+                tempPath.lineTo(p.x, p.y + r);
+                tempPath.lineTo(p.x - r, p.y);
+                tempPath.close();
+                canvas.drawPath(tempPath, paint);
+            }
+        }
+
+        // Cyan electric flux burst + "88 MPH" badge on stop arrival
+        long age = now - stopPulseAt;
+        if (stopPulseAt > 0L && age >= 0L && age < 800L && trailPoint != null) {
+            float u = age / 800f;
+            float r = (12f + u * 26f) * density;
+            paint.setColor(0xff6ce5ff);
+            paint.setStrokeWidth(2.4f * density);
+            paint.setAlpha(Math.round((1f - u) * 240f));
+            canvas.drawLine(trailPoint.x - r, trailPoint.y, trailPoint.x + r, trailPoint.y, paint);
+            canvas.drawLine(trailPoint.x, trailPoint.y - r, trailPoint.x, trailPoint.y + r, paint);
+            paint.setTypeface(Typeface.MONOSPACE);
+            paint.setTextAlign(Paint.Align.CENTER);
+            paint.setTextSize(11f * density);
+            paint.setColor(0xffffd86b);
+            canvas.drawText("88 MPH", trailPoint.x, trailPoint.y - (15f + u * 15f) * density, paint);
+            paint.setAlpha(255);
+        }
+    }
+
+    /** Rick & Morty Portal Gun: Bubbling acid-lime fluid energy stream + spinning green wormhole stops. */
+    private void drawPortalVortexTrail(Canvas canvas) {
+        long now = SystemClock.uptimeMillis();
+        float spinDeg = (now % 2400L) * 360f / 2400f;
+        List<Point> ribbon = sampleRibbon(34, 4.5f);
+        if (ribbon.size() >= 2) {
+            tempPath.rewind();
+            tempPath.moveTo(ribbon.get(0).x, ribbon.get(0).y);
+            for (int i = 1; i < ribbon.size(); i++) tempPath.lineTo(ribbon.get(i).x, ribbon.get(i).y);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeJoin(Paint.Join.ROUND);
+            paint.setStrokeWidth(8.5f * density);
+            paint.setColor(0x4468ff42);
+            canvas.drawPath(tempPath, paint);
+            paint.setStrokeWidth(3.6f * density);
+            paint.setColor(0xff58e838);
+            canvas.drawPath(tempPath, paint);
+            paint.setStrokeWidth(1.5f * density);
+            paint.setColor(0xffe6ff7a);
+            canvas.drawPath(tempPath, paint);
+            paint.setStyle(Paint.Style.FILL);
+            // Floating neon plasma bubbles along the trail
+            for (int i = 2; i < Math.min(24, ribbon.size()); i += 3) {
+                Point p = ribbon.get(i);
+                float drift = (float) Math.sin(now * 0.009 + i) * 5.5f * density;
+                paint.setColor(i % 2 == 0 ? 0xffc8ff62 : 0xff42e838);
+                canvas.drawCircle(p.x + drift, p.y - drift * 0.6f, (1.8f + (i % 3) * 0.7f) * density, paint);
+            }
+        }
+
+        // Miniature spinning wormhole portals at every stop!
+        for (int i = 0; i < trailStops.size(); i++) {
+            Point p = trailStops.get(i);
+            if (p == null || p.x < -20 || p.y < -20 || p.x > getWidth() + 20 || p.y > getHeight() + 20) continue;
+            boolean visited = i <= currentStopIndex;
+            float r = (visited ? 8.2f : 6.2f) * density;
+            drawMiniPortal(canvas, p.x, p.y, r, spinDeg + i * 45f, visited ? 245 : 165);
+        }
+
+        // Portal rift shockwave + dimension tag on stop arrival
+        long age = now - stopPulseAt;
+        if (stopPulseAt > 0L && age >= 0L && age < 800L && trailPoint != null) {
+            float u = age / 800f;
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(2.6f * density);
+            paint.setColor(0xff98ff4a);
+            paint.setAlpha(Math.round((1f - u) * 235f));
+            canvas.drawCircle(trailPoint.x, trailPoint.y, (10f + u * 30f) * density, paint);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setTypeface(Typeface.MONOSPACE);
+            paint.setTextAlign(Paint.Align.CENTER);
+            paint.setTextSize(10.5f * density);
+            paint.setColor(0xffc6ff78);
+            canvas.drawText("C-" + (137 + currentStopIndex), trailPoint.x, trailPoint.y - (16f + u * 14f) * density, paint);
+            paint.setAlpha(255);
+        }
+    }
+
+    private void drawMiniPortal(Canvas canvas, float cx, float cy, float radius, float angleDeg, int alpha) {
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(0xff147a28);
+        paint.setAlpha(alpha);
+        canvas.drawCircle(cx, cy, radius, paint);
+        paint.setColor(0xff7cff42);
+        paint.setAlpha(alpha);
+        canvas.drawCircle(cx, cy, radius * 0.72f, paint);
+        paint.setColor(0xffebff80);
+        paint.setAlpha(alpha);
+        canvas.drawCircle(cx, cy, radius * 0.34f, paint);
+        // Rotating vortex swirl arcs
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(1.6f * density);
+        paint.setColor(0xff0b3814);
+        paint.setAlpha(alpha);
+        RectF oval = new RectF(cx - radius * 0.76f, cy - radius * 0.76f, cx + radius * 0.76f, cy + radius * 0.76f);
+        canvas.drawArc(oval, angleDeg, 78f, false, paint);
+        canvas.drawArc(oval, angleDeg + 180f, 78f, false, paint);
+        paint.setStyle(Paint.Style.FILL);
+        paint.setAlpha(255);
+    }
+
+    /* ============================================================================
+     * 3. THEMED PHOTO BUBBLE FRAMES (native Canvas photo card over map)
+     * ============================================================================ */
+    private void drawPhotoBubble(Canvas canvas, Point bubbleAnchor, float size, boolean themedActive) {
+        String skin = themedActive ? themeSkin : "warm";
+        int stemColor = Color.WHITE;
+        int pinInner = 0xff253b46;
+        if ("gameboy".equals(skin)) { stemColor = 0xff0f380f; pinInner = 0xff9bbc0f; }
+        else if ("vintage".equals(skin)) { stemColor = 0xff6e3d1e; pinInner = 0xffe4b678; }
+        else if ("polaroid".equals(skin)) { stemColor = 0xfffefcf7; pinInner = 0xffd92b22; }
+        else if ("nixie".equals(skin)) { stemColor = 0xffff7a24; pinInner = 0xff4ef088; }
+        else if ("delorean".equals(skin)) { stemColor = 0xff6ce5ff; pinInner = 0xffff5a2b; }
+        else if ("portal".equals(skin)) { stemColor = 0xff7cff42; pinInner = 0xff0c2912; }
+
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(stemColor);
+        paint.setStrokeWidth(2 * density);
+        canvas.drawLine(bubbleAnchor.x, bubbleAnchor.y, bubbleX, bubbleY, paint);
+        canvas.drawCircle(bubbleAnchor.x, bubbleAnchor.y, 4.5f * density, paint);
+        paint.setColor(pinInner);
+        canvas.drawCircle(bubbleAnchor.x, bubbleAnchor.y, 2.8f * density, paint);
+
+        float chinExtra = "polaroid".equals(skin) ? Math.min(16f * density, size * 0.34f) : 0f;
+        bubbleBounds.set(bubbleX - size, bubbleY - size, bubbleX + size, bubbleY + size + chinExtra);
+
+        if ("gameboy".equals(skin)) {
+            paint.setColor(0xff0f380f);
+            canvas.drawRect(bubbleBounds, paint);
+            paint.setColor(0xff9bbc0f);
+            float rim = 2f * density;
+            canvas.drawRect(bubbleBounds.left + rim, bubbleBounds.top + rim,
+                    bubbleBounds.right - rim, bubbleBounds.bottom - rim, paint);
+        } else if ("vintage".equals(skin)) {
+            paint.setColor(0xfffbf4e4);
+            canvas.drawRoundRect(bubbleBounds, 3f * density, 3f * density, paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(1.5f * density);
+            paint.setColor(0xffa67844);
+            canvas.drawRoundRect(bubbleBounds, 3f * density, 3f * density, paint);
+            paint.setStyle(Paint.Style.FILL);
+        } else if ("polaroid".equals(skin)) {
+            paint.setColor(0x50000000);
+            canvas.drawRoundRect(bubbleBounds.left + 2f * density, bubbleBounds.top + 3f * density,
+                    bubbleBounds.right + 2f * density, bubbleBounds.bottom + 3f * density, 3f * density, 3f * density, paint);
+            paint.setColor(0xfffffef9);
+            canvas.drawRoundRect(bubbleBounds, 3f * density, 3f * density, paint);
+        } else if ("nixie".equals(skin)) {
+            paint.setColor(0xff1d1612);
+            canvas.drawRoundRect(bubbleBounds, 7f * density, 7f * density, paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(2f * density);
+            paint.setColor(0xffff7a24);
+            canvas.drawRoundRect(bubbleBounds, 7f * density, 7f * density, paint);
+            paint.setStyle(Paint.Style.FILL);
+        } else if ("delorean".equals(skin)) {
+            paint.setColor(0xff232933);
+            canvas.drawRoundRect(bubbleBounds, 6f * density, 6f * density, paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(2f * density);
+            paint.setColor(0xff9aa5b4);
+            canvas.drawRoundRect(bubbleBounds, 6f * density, 6f * density, paint);
+            paint.setStyle(Paint.Style.FILL);
+            // Iconic 3-color LED indicator dots along top metal bezel
+            float dotY = bubbleBounds.top + 3.2f * density;
+            float dotR = 1.6f * density;
+            paint.setColor(0xffff4526);
+            canvas.drawCircle(bubbleX - 7f * density, dotY, dotR, paint);
+            paint.setColor(0xff35e86a);
+            canvas.drawCircle(bubbleX, dotY, dotR, paint);
+            paint.setColor(0xffffb326);
+            canvas.drawCircle(bubbleX + 7f * density, dotY, dotR, paint);
+        } else if ("portal".equals(skin)) {
+            // Glowing spinning neon-green interdimensional portal rim
+            paint.setColor(0x557cff42);
+            canvas.drawCircle(bubbleX, bubbleY, size + 4.5f * density, paint);
+            paint.setColor(0xff52de36);
+            canvas.drawCircle(bubbleX, bubbleY, size + 1.5f * density, paint);
+            paint.setColor(0xffd8ff66);
+            canvas.drawCircle(bubbleX, bubbleY, size - 0.5f * density, paint);
+        } else {
+            paint.setColor(Color.WHITE);
+            if ("circle".equals(bubbleShape)) {
+                canvas.drawCircle(bubbleX, bubbleY, size, paint);
+            } else {
+                float corner = "rounded".equals(bubbleShape) ? bubbleBounds.width() * .24f : 0;
+                canvas.drawRoundRect(bubbleBounds, corner, corner, paint);
+            }
+        }
+
+        float inset = ("gameboy".equals(skin) || "polaroid".equals(skin) || "vintage".equals(skin) || "nixie".equals(skin) || "delorean".equals(skin))
+                ? 4f * density : ("portal".equals(skin) ? 3.5f * density : 2f * density);
+        float topInset = "delorean".equals(skin) ? 6.5f * density : inset;
+        photoBounds.set(bubbleBounds.left + inset, bubbleBounds.top + topInset,
+                bubbleBounds.right - inset, bubbleY + size - inset);
+
+        float scale = Math.max(photoBounds.width() / thumbnail.getWidth(), photoBounds.height() / thumbnail.getHeight());
+        bitmapMatrix.setScale(scale, scale);
+        bitmapMatrix.postTranslate(photoBounds.centerX() - thumbnail.getWidth() * scale / 2,
+                photoBounds.centerY() - thumbnail.getHeight() * scale / 2);
+        photoShader.setLocalMatrix(bitmapMatrix);
+        paint.setShader(photoShader);
+        if ("portal".equals(skin)) {
+            canvas.drawCircle(bubbleX, bubbleY, size - inset, paint);
+        } else if ("gameboy".equals(skin) || "vintage".equals(skin) || "polaroid".equals(skin)) {
+            canvas.drawRect(photoBounds, paint);
+        } else if ("nixie".equals(skin) || "delorean".equals(skin)) {
+            canvas.drawRoundRect(photoBounds, 3.5f * density, 3.5f * density, paint);
+        } else if ("circle".equals(bubbleShape)) {
+            canvas.drawCircle(bubbleX, bubbleY, size - inset, paint);
+        } else {
+            float corner = "rounded".equals(bubbleShape) ? Math.max(0, bubbleBounds.width() * .24f - inset) : 0;
+            canvas.drawRoundRect(photoBounds, corner, corner, paint);
+        }
+        paint.setShader(null);
+
+        // Theme-specific photo overlays!
+        if ("vintage".equals(skin)) {
+            // 4 triangular dark-leather mounting corners
+            float c = Math.min(10f * density, size * 0.28f);
+            paint.setColor(0xff4a2b16);
+            drawCornerTriangle(canvas, photoBounds.left, photoBounds.top, c, c);
+            drawCornerTriangle(canvas, photoBounds.right, photoBounds.top, -c, c);
+            drawCornerTriangle(canvas, photoBounds.left, photoBounds.bottom, c, -c);
+            drawCornerTriangle(canvas, photoBounds.right, photoBounds.bottom, -c, -c);
+        } else if ("polaroid".equals(skin)) {
+            // Quick chemical developing veil whenever a new stop is reached
+            long age = SystemClock.uptimeMillis() - stopPulseAt;
+            if (stopPulseAt > 0L && age >= 0L && age < 550L) {
+                float u = age / 550f;
+                paint.setColor(0xff38463c);
+                paint.setAlpha(Math.round((1f - u) * 200f));
+                canvas.drawRect(photoBounds, paint);
+                paint.setAlpha(255);
+            }
+            // Handwritten-style print sequence in the thick white chin
+            paint.setTypeface(Typeface.SERIF);
+            paint.setTextAlign(Paint.Align.CENTER);
+            paint.setTextSize(Math.min(10f * density, chinExtra * 0.64f));
+            paint.setColor(0xff4a453f);
+            canvas.drawText("#" + String.format("%02d", currentStopIndex + 1), bubbleX,
+                    bubbleBounds.bottom - chinExtra * 0.28f, paint);
+        } else if ("nixie".equals(skin)) {
+            paint.setColor(0x28000000);
+            paint.setStrokeWidth(Math.max(1f, density * 0.8f));
+            for (float y = photoBounds.top; y < photoBounds.bottom; y += 3.5f * density) {
+                canvas.drawLine(photoBounds.left, y, photoBounds.right, y, paint);
+            }
+        } else if ("portal".equals(skin)) {
+            float spin = (SystemClock.uptimeMillis() % 1800L) * 360f / 1800f;
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(2.2f * density);
+            paint.setColor(0xff126b22);
+            RectF rim = new RectF(bubbleX - size, bubbleY - size, bubbleX + size, bubbleY + size);
+            canvas.drawArc(rim, spin, 70f, false, paint);
+            canvas.drawArc(rim, spin + 180f, 70f, false, paint);
+            paint.setStyle(Paint.Style.FILL);
+        }
+
+        if (privacyMode) {
+            paint.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            paint.setTextSize(Math.min(11 * density, size * .38f));
+            paint.setTextAlign(Paint.Align.CENTER);
+            float labelY = bubbleY + size * .62f;
+            float halfWidth = paint.measureText("隐私模式") / 2 + 3 * density;
+            paint.setColor(0xe5182d33);
+            canvas.drawRoundRect(bubbleX - halfWidth, labelY - paint.getTextSize(), bubbleX + halfWidth,
+                    labelY + 3 * density, 5 * density, 5 * density, paint);
+            paint.setColor(Color.WHITE);
+            canvas.drawText("隐私模式", bubbleX, labelY, paint);
+        }
+    }
+
+    private void drawCornerTriangle(Canvas canvas, float ox, float oy, float dx, float dy) {
+        tempPath.rewind();
+        tempPath.moveTo(ox, oy);
+        tempPath.lineTo(ox + dx, oy);
+        tempPath.lineTo(ox, oy + dy);
+        tempPath.close();
+        canvas.drawPath(tempPath, paint);
+    }
+
     private boolean weatherAnimationRunning() {
         return ((weatherEffects && weatherAnimate && trailAnimationsEnabled && weather != null && !"none".equals(weather.kind))
-                || (retroSnake && trailPoint != null && trailAnimationsEnabled))
+                || (isThemedTrail() && trailPoint != null && trailAnimationsEnabled))
                 && ValueAnimator.areAnimatorsEnabled()
                 && isAttachedToWindow() && isShown() && getWindowVisibility() == VISIBLE;
     }
@@ -511,58 +1156,38 @@ final class MapPhotoLayer extends View {
         mapText.draw(canvas, getWidth(), getHeight(), attribution.height(), readouts, weather, darkMode, weatherRenderer);
     }
 
+    /* ============================================================================
+     * 4. THEMED MOVING HEAD ICONS (Snake, Brass Compass, Lens, Reticle, DeLorean, Portal)
+     * ============================================================================ */
     private void drawTrailIcon(Canvas canvas, float x, float y) {
         if (trailHidden) return;
-        if (retroSnake) {
-            float half = 6.2f * density;
-            float dx = 1f;
-            float dy = 0f;
-            if (snakeTail.size() >= 2) {
-                Point head = snakeTail.get(snakeTail.size() - 1);
-                Point prev = snakeTail.get(Math.max(0, snakeTail.size() - 4));
-                if (Math.hypot(head.x - prev.x, head.y - prev.y) > 1f) {
-                    dx = head.x - prev.x;
-                    dy = head.y - prev.y;
-                }
+        if (isThemedTrail()) {
+            float[] heading = new float[2];
+            computeHeading(heading);
+            float angleDeg = (float) Math.toDegrees(Math.atan2(heading[1], heading[0]));
+            switch (themeSkin) {
+                case "gameboy":
+                    drawSnakeHead(canvas, x, y, heading[0], heading[1]);
+                    return;
+                case "vintage":
+                    drawVintageCompassHead(canvas, x, y, angleDeg);
+                    return;
+                case "polaroid":
+                    drawPolaroidLensHead(canvas, x, y);
+                    return;
+                case "nixie":
+                    drawNixieReticleHead(canvas, x, y);
+                    return;
+                case "delorean":
+                    drawDeLoreanCarHead(canvas, x, y, angleDeg);
+                    return;
+                case "portal":
+                    drawMiniPortal(canvas, x, y, 11f * density, (SystemClock.uptimeMillis() % 1200L) * 360f / 1200f, 255);
+                    return;
             }
-            paint.setStyle(Paint.Style.FILL);
-            // Crisp bright outline around head so it pops off roads & body segments
-            float pad = 1.4f * density;
-            paint.setColor(darkMode ? 0xff0f380f : 0xff9bbc0f);
-            canvas.drawRect(x - half - pad, y - half - pad, x + half + pad, y + half + pad, paint);
-            paint.setColor(darkMode ? 0xffd2f262 : 0xff0f380f);
-            canvas.drawRect(x - half, y - half, x + half, y + half, paint);
-            // Directional pixel Snake eyes
-            paint.setColor(darkMode ? 0xff0f380f : 0xff9bbc0f);
-            float eye = 2.2f * density;
-            float off = half * 0.44f;
-            if (Math.abs(dx) >= Math.abs(dy)) {
-                float ex = dx >= 0 ? x + off * 0.72f : x - off * 0.72f;
-                canvas.drawRect(ex - eye * 0.5f, y - off - eye * 0.5f, ex + eye * 0.5f, y - off + eye * 0.5f, paint);
-                canvas.drawRect(ex - eye * 0.5f, y + off - eye * 0.5f, ex + eye * 0.5f, y + off + eye * 0.5f, paint);
-            } else {
-                float ey = dy >= 0 ? y + off * 0.72f : y - off * 0.72f;
-                canvas.drawRect(x - off - eye * 0.5f, ey - eye * 0.5f, x - off + eye * 0.5f, ey + eye * 0.5f, paint);
-                canvas.drawRect(x + off - eye * 0.5f, ey - eye * 0.5f, x + off + eye * 0.5f, ey + eye * 0.5f, paint);
-            }
-            // Brief "+1" pixel badge rising above the Snake head when eating a new location stop!
-            long growAge = SystemClock.uptimeMillis() - snakeGrowAt;
-            if (snakeGrowAt > 0L && growAge >= 0L && growAge < 700L) {
-                float u = growAge / 700f;
-                int alpha = Math.round((1f - u) * 255f);
-                paint.setTypeface(Typeface.MONOSPACE);
-                paint.setTextAlign(Paint.Align.CENTER);
-                paint.setTextSize(11f * density);
-                paint.setColor(darkMode ? 0xffd2f262 : 0xff0f380f);
-                paint.setAlpha(alpha);
-                canvas.drawText("+1", x, y - half - (6f + u * 14f) * density, paint);
-                paint.setAlpha(255);
-            }
-            return;
         }
         float bob = (float) Math.sin(trailPhase * Math.PI * 2) * 1.3f * density;
         if (animatedBaby && trailImage != null) {
-            // Match the original walker's 32×36 dp bounds and ground anchor.
             float aspect = (float) trailImage.getIntrinsicWidth() / trailImage.getIntrinsicHeight();
             float halfWidth = Math.min(32, 36 * aspect) * density / 2;
             float height = Math.min(36, 32 / aspect) * density;
@@ -599,5 +1224,133 @@ final class MapPhotoLayer extends View {
             paint.setColor(darkMode ? 0xff79a99d : 0xff477b70);
             canvas.drawCircle(x, centerY, 5 * density, paint);
         }
+    }
+
+    private void drawSnakeHead(Canvas canvas, float x, float y, float dx, float dy) {
+        float half = 6.2f * density;
+        paint.setStyle(Paint.Style.FILL);
+        float pad = 1.4f * density;
+        paint.setColor(darkMode ? 0xff0f380f : 0xff9bbc0f);
+        canvas.drawRect(x - half - pad, y - half - pad, x + half + pad, y + half + pad, paint);
+        paint.setColor(darkMode ? 0xffd2f262 : 0xff0f380f);
+        canvas.drawRect(x - half, y - half, x + half, y + half, paint);
+        paint.setColor(darkMode ? 0xff0f380f : 0xff9bbc0f);
+        float eye = 2.2f * density;
+        float off = half * 0.44f;
+        if (Math.abs(dx) >= Math.abs(dy)) {
+            float ex = dx >= 0 ? x + off * 0.72f : x - off * 0.72f;
+            canvas.drawRect(ex - eye * 0.5f, y - off - eye * 0.5f, ex + eye * 0.5f, y - off + eye * 0.5f, paint);
+            canvas.drawRect(ex - eye * 0.5f, y + off - eye * 0.5f, ex + eye * 0.5f, y + off + eye * 0.5f, paint);
+        } else {
+            float ey = dy >= 0 ? y + off * 0.72f : y - off * 0.72f;
+            canvas.drawRect(x - off - eye * 0.5f, ey - eye * 0.5f, x - off + eye * 0.5f, ey + eye * 0.5f, paint);
+            canvas.drawRect(x + off - eye * 0.5f, ey - eye * 0.5f, x + off + eye * 0.5f, ey + eye * 0.5f, paint);
+        }
+        long growAge = SystemClock.uptimeMillis() - stopPulseAt;
+        if (stopPulseAt > 0L && growAge >= 0L && growAge < 700L) {
+            float u = growAge / 700f;
+            paint.setTypeface(Typeface.MONOSPACE);
+            paint.setTextAlign(Paint.Align.CENTER);
+            paint.setTextSize(11f * density);
+            paint.setColor(darkMode ? 0xffd2f262 : 0xff0f380f);
+            paint.setAlpha(Math.round((1f - u) * 255f));
+            canvas.drawText("+1", x, y - half - (6f + u * 14f) * density, paint);
+            paint.setAlpha(255);
+        }
+    }
+
+    private void drawVintageCompassHead(Canvas canvas, float x, float y, float angleDeg) {
+        float r = 10.5f * density;
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(0xff8c5d28);
+        canvas.drawCircle(x, y, r + 1.5f * density, paint);
+        paint.setColor(0xfffaf0d8);
+        canvas.drawCircle(x, y, r, paint);
+        canvas.save();
+        canvas.translate(x, y);
+        canvas.rotate(angleDeg);
+        // Forward crimson pointer + rear brass tail
+        tempPath.rewind();
+        tempPath.moveTo(r * 0.84f, 0f);
+        tempPath.lineTo(0f, -3.4f * density);
+        tempPath.lineTo(0f, 3.4f * density);
+        tempPath.close();
+        paint.setColor(0xffb52c22);
+        canvas.drawPath(tempPath, paint);
+        tempPath.rewind();
+        tempPath.moveTo(-r * 0.72f, 0f);
+        tempPath.lineTo(0f, -2.8f * density);
+        tempPath.lineTo(0f, 2.8f * density);
+        tempPath.close();
+        paint.setColor(0xff5e3a1c);
+        canvas.drawPath(tempPath, paint);
+        paint.setColor(0xffe6bd73);
+        canvas.drawCircle(0f, 0f, 2.2f * density, paint);
+        canvas.restore();
+    }
+
+    private void drawPolaroidLensHead(Canvas canvas, float x, float y) {
+        float r = 9.5f * density;
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(0xffe5e2da);
+        canvas.drawCircle(x, y, r + 1.8f * density, paint);
+        paint.setColor(0xff1e2126);
+        canvas.drawCircle(x, y, r, paint);
+        paint.setColor(0xff1b3f54);
+        canvas.drawCircle(x, y, r * 0.56f, paint);
+        paint.setColor(0xffa8e4ff);
+        canvas.drawCircle(x - 2.2f * density, y - 2.2f * density, 2f * density, paint);
+    }
+
+    private void drawNixieReticleHead(Canvas canvas, float x, float y) {
+        float spin = (SystemClock.uptimeMillis() % 2800L) * 360f / 2800f;
+        float r = 10.5f * density;
+        canvas.save();
+        canvas.translate(x, y);
+        canvas.rotate(spin);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(1.8f * density);
+        paint.setColor(0xff4ef088);
+        canvas.drawCircle(0f, 0f, r, paint);
+        canvas.drawLine(-r - 3f * density, 0f, -r * 0.45f, 0f, paint);
+        canvas.drawLine(r * 0.45f, 0f, r + 3f * density, 0f, paint);
+        canvas.drawLine(0f, -r - 3f * density, 0f, -r * 0.45f, paint);
+        canvas.drawLine(0f, r * 0.45f, 0f, r + 3f * density, paint);
+        canvas.restore();
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(0x66ff6b1a);
+        canvas.drawCircle(x, y, 5.5f * density, paint);
+        paint.setColor(0xffff9a3c);
+        canvas.drawCircle(x, y, 3f * density, paint);
+    }
+
+    private void drawDeLoreanCarHead(Canvas canvas, float x, float y, float angleDeg) {
+        canvas.save();
+        canvas.translate(x, y);
+        canvas.rotate(angleDeg);
+        float len = 14f * density;
+        float wid = 6.8f * density;
+        // Soft cyan flux underglow
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(0x556ce5ff);
+        canvas.drawRoundRect(-len - 2f * density, -wid - 2f * density, len + 2f * density, wid + 2f * density, 5f * density, 5f * density, paint);
+        // Brushed stainless steel DMC-12 chassis
+        paint.setColor(0xffd0d7e0);
+        canvas.drawRoundRect(-len, -wid, len, wid, 3.5f * density, 3.5f * density, paint);
+        // Dark wedge windshield + rear louvers
+        paint.setColor(0xff18202c);
+        canvas.drawRoundRect(-len * 0.55f, -wid * 0.72f, len * 0.42f, wid * 0.72f, 2f * density, 2f * density, paint);
+        // Glowing cyan flux core on roof
+        paint.setColor(0xff6ce5ff);
+        canvas.drawCircle(-len * 0.1f, 0f, 2.2f * density, paint);
+        // Twin glowing crimson taillights
+        paint.setColor(0xffff3b1f);
+        canvas.drawRect(-len, -wid * 0.78f, -len + 2.4f * density, -wid * 0.18f, paint);
+        canvas.drawRect(-len, wid * 0.18f, -len + 2.4f * density, wid * 0.78f, paint);
+        // Bright white headlights
+        paint.setColor(0xfffffae0);
+        canvas.drawRect(len - 2.2f * density, -wid * 0.72f, len, -wid * 0.2f, paint);
+        canvas.drawRect(len - 2.2f * density, wid * 0.2f, len, wid * 0.72f, paint);
+        canvas.restore();
     }
 }

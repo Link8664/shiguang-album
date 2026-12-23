@@ -42,14 +42,14 @@ function clipped(value: string, maximum: number) {
 export default function NativePhotoMap({ path, photos, contextPhotos, selection, viewKey, onSelect, holdCenter, followOutside, onViewportChange, onBrowseViewport,
   onOpenPhoto, onFailure, onMenu, onAlbums, onDiscovery, onShare, shareAvailable, topInset = 0, covered, lookup, onSearch, target, onPlaceArea, trail, onReadyChange,
   devicePosition, onLocateDevice, locateDeviceUrl, locating, progress, onTrailFrame, onInspectProgress, loading, bubbleStyle, trailContext, privacyCover,
-  trailStyle = DEFAULT_TRAIL_STYLE, waitingForTiles, providerLabel = '高德地图', mapStyle = 'standard', googleMapElements, retroSnake = false }: PhotoMapProps & {
+  trailStyle = DEFAULT_TRAIL_STYLE, waitingForTiles, providerLabel = '高德地图', mapStyle = 'standard', googleMapElements, themeSkin = 'warm' }: PhotoMapProps & {
   path: string;
   covered: boolean;
   waitingForTiles: boolean;
   providerLabel?: string;
   mapStyle?: MapStyle;
   googleMapElements?: GoogleMapElements;
-  retroSnake?: boolean;
+  themeSkin?: string;
   privacyCover?: PrivacyCover;
   onFailure: (reason: string) => void;
   onMenu: () => void;
@@ -339,20 +339,31 @@ export default function NativePhotoMap({ path, photos, contextPhotos, selection,
     if (ready && !covered && bubbleStyle) command(path, instance, { type: 'bubble-style', ...bubbleStyle });
   }, [path, instance, ready, covered, bubbleStyle]);
 
-  const simplifyLabels = Boolean(trail) && (trailStyle.simplifyLabels || retroSnake);
+  const themedTrail = themeSkin !== 'warm';
+  const simplifyLabels = Boolean(trail) && (trailStyle.simplifyLabels || themedTrail);
   useEffect(() => {
     if (ready && !covered) {
-      const palette = retroSnake ? { light: '#306230', dark: '#8bac0f' } : TRAIL_COLORS[trailStyle.color];
+      const themedPalettes: Record<string, { light: string; dark: string; width: number; glow: boolean }> = {
+        vintage: { light: '#7c4a26', dark: '#d4a36a', width: 3, glow: false },
+        polaroid: { light: '#d93025', dark: '#ff6d59', width: 4, glow: true },
+        gameboy: { light: '#306230', dark: '#8bac0f', width: 3, glow: false },
+        nixie: { light: '#1fb85a', dark: '#4ef088', width: 4, glow: true },
+        delorean: { light: '#ff521a', dark: '#ff8a2b', width: 5, glow: true },
+        portal: { light: '#22c938', dark: '#72ff45', width: 5, glow: true },
+      };
+      const themed = themedPalettes[themeSkin];
+      const palette = themed ? { light: themed.light, dark: themed.dark } : TRAIL_COLORS[trailStyle.color];
       command(path, instance, {
         type: 'trail-style',
         ...palette,
-        width: retroSnake ? 3 : trailStyle.width,
-        glow: retroSnake ? false : trailStyle.glow,
+        width: themed ? themed.width : trailStyle.width,
+        glow: themed ? themed.glow : trailStyle.glow,
         simplifyLabels,
-        retroSnake,
+        themeSkin,
+        retroSnake: themeSkin === 'gameboy',
       });
     }
-  }, [path, instance, ready, covered, trailStyle, simplifyLabels, retroSnake]);
+  }, [path, instance, ready, covered, trailStyle, simplifyLabels, themeSkin]);
 
   const context = trailContext
     ? {
