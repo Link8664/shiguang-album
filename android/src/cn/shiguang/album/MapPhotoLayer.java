@@ -18,6 +18,7 @@ import android.graphics.drawable.AnimatedImageDrawable;
 import android.graphics.drawable.Drawable;
 import android.os.SystemClock;
 import android.view.View;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
@@ -44,6 +45,10 @@ final class MapPhotoLayer extends View {
     private boolean trailHidden;
     private boolean trailAnimationsEnabled;
     private boolean trailImageRunning;
+    private boolean retroSnake;
+    private final List<Point> snakeTail = new ArrayList<>();
+    private List<Point> snakeStops = Collections.emptyList();
+    private int snakeStopIndex;
     private Bitmap thumbnail;
     private BitmapShader photoShader;
     private float bubbleX;
@@ -124,9 +129,61 @@ final class MapPhotoLayer extends View {
         invalidate();
     }
 
+    void setRetroSnake(boolean enabled) {
+        if (retroSnake == enabled) return;
+        retroSnake = enabled;
+        if (!enabled) {
+            snakeTail.clear();
+            snakeStops = Collections.emptyList();
+        }
+        invalidate();
+    }
+
+    void setSnakeStops(List<Point> stops, int currentStopIndex) {
+        snakeStops = stops == null ? Collections.emptyList() : stops;
+        snakeStopIndex = currentStopIndex;
+        if (retroSnake && trailPoint != null) invalidate();
+    }
+
+    private void recordSnakePoint(Point point) {
+        if (!retroSnake || point == null) {
+            if (point == null) snakeTail.clear();
+            return;
+        }
+        int cell = Math.max(4, Math.round(8 * density));
+        int gx = Math.round((float) point.x / cell) * cell;
+        int gy = Math.round((float) point.y / cell) * cell;
+        if (snakeTail.isEmpty()) {
+            snakeTail.add(new Point(gx, gy));
+            return;
+        }
+        Point last = snakeTail.get(snakeTail.size() - 1);
+        if (last.x == gx && last.y == gy) return;
+        int dist = Math.abs(gx - last.x) + Math.abs(gy - last.y);
+        if (dist > cell * 14) {
+            // Camera panned/jumped far; start a fresh visible snake segment cleanly.
+            snakeTail.clear();
+            snakeTail.add(new Point(gx, gy));
+            return;
+        }
+        int cx = last.x;
+        int cy = last.y;
+        int guard = 0;
+        while ((cx != gx || cy != gy) && guard++ < 18) {
+            if (Math.abs(gx - cx) >= Math.abs(gy - cy) && cx != gx) {
+                cx += gx > cx ? cell : -cell;
+            } else if (cy != gy) {
+                cy += gy > cy ? cell : -cell;
+            }
+            snakeTail.add(new Point(cx, cy));
+        }
+        while (snakeTail.size() > 28) snakeTail.remove(0);
+    }
+
     void trailPoint(Point point, float phase) {
         trailPoint = point;
         trailPhase = phase;
+        recordSnakePoint(point);
         syncTrailAnimation();
         invalidate();
     }
@@ -216,6 +273,9 @@ final class MapPhotoLayer extends View {
     @Override protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
         canvas.clipOutRect(attribution);
+        if (retroSnake && trailPoint != null) {
+            drawRetroLcdBackdrop(canvas);
+        }
         if (weatherEffects && weather != null) {
             float seconds = weatherAnimationRunning() ? (SystemClock.uptimeMillis() - weatherStartedAt) / 1000f : 0;
             weatherRenderer.drawAtmosphere(canvas, getWidth(), getHeight(), weather, darkMode, seconds);
@@ -225,6 +285,9 @@ final class MapPhotoLayer extends View {
             paint.setAlpha(trailPoint == null ? (darkMode ? 218 : 255) : 80);
             canvas.drawBitmap(heat, null, heatBounds, paint);
             paint.setAlpha(255);
+        }
+        if (retroSnake && trailPoint != null) {
+            drawRetroSnakeTrail(canvas);
         }
         bubbleVisible = false;
         Point bubbleAnchor = trailPoint != null ? trailPoint : anchor;
@@ -259,29 +322,40 @@ final class MapPhotoLayer extends View {
             bubbleY = Math.max(size + 5 * density, attribution.top - size - 3 * density);
         }
 
-        paint.setColor(Color.WHITE);
+        boolean snakeBubble = retroSnake && trailPoint != null;
+        paint.setColor(snakeBubble ? 0xff0f380f : Color.WHITE);
         paint.setStrokeWidth(2 * density);
         canvas.drawLine(bubbleAnchor.x, bubbleAnchor.y, bubbleX, bubbleY, paint);
         canvas.drawCircle(bubbleAnchor.x, bubbleAnchor.y, 4.5f * density, paint);
-        paint.setColor(0xff253b46);
+        paint.setColor(snakeBubble ? 0xff9bbc0f : 0xff253b46);
         canvas.drawCircle(bubbleAnchor.x, bubbleAnchor.y, 2.8f * density, paint);
-        paint.setColor(Color.WHITE);
+        paint.setColor(snakeBubble ? 0xff0f380f : Color.WHITE);
         bubbleBounds.set(bubbleX - size, bubbleY - size, bubbleX + size, bubbleY + size);
-        if ("circle".equals(bubbleShape)) canvas.drawCircle(bubbleX, bubbleY, size, paint);
-        else {
+        if (snakeBubble) {
+            canvas.drawRect(bubbleBounds, paint);
+            paint.setColor(0xff9bbc0f);
+            float rim = 2f * density;
+            canvas.drawRect(bubbleBounds.left + rim, bubbleBounds.top + rim,
+                    bubbleBounds.right - rim, bubbleBounds.bottom - rim, paint);
+        } else if ("circle".equals(bubbleShape)) {
+            canvas.drawCircle(bubbleX, bubbleY, size, paint);
+        } else {
             float corner = "rounded".equals(bubbleShape) ? bubbleBounds.width() * .24f : 0;
             canvas.drawRoundRect(bubbleBounds, corner, corner, paint);
         }
 
-        float inset = 2 * density;
+        float inset = (snakeBubble ? 4f : 2f) * density;
         photoBounds.set(bubbleX - size + inset, bubbleY - size + inset, bubbleX + size - inset, bubbleY + size - inset);
         float scale = Math.max(photoBounds.width() / thumbnail.getWidth(), photoBounds.height() / thumbnail.getHeight());
         bitmapMatrix.setScale(scale, scale);
         bitmapMatrix.postTranslate(bubbleX - thumbnail.getWidth() * scale / 2, bubbleY - thumbnail.getHeight() * scale / 2);
         photoShader.setLocalMatrix(bitmapMatrix);
         paint.setShader(photoShader);
-        if ("circle".equals(bubbleShape)) canvas.drawCircle(bubbleX, bubbleY, size - inset, paint);
-        else {
+        if (snakeBubble) {
+            canvas.drawRect(photoBounds, paint);
+        } else if ("circle".equals(bubbleShape)) {
+            canvas.drawCircle(bubbleX, bubbleY, size - inset, paint);
+        } else {
             float corner = "rounded".equals(bubbleShape) ? Math.max(0, bubbleBounds.width() * .24f - inset) : 0;
             canvas.drawRoundRect(photoBounds, corner, corner, paint);
         }
@@ -304,8 +378,79 @@ final class MapPhotoLayer extends View {
         continueContextAnimation();
     }
 
+    private void drawRetroLcdBackdrop(Canvas canvas) {
+        int w = getWidth();
+        int h = getHeight();
+        if (w <= 0 || h <= 0) return;
+        // Classic Game Boy olive LCD screen wash over the live map so roads stay legible in retro green.
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(darkMode ? 0x70132913 : 0x569bbc0f);
+        canvas.drawRect(0, 0, w, h, paint);
+
+        // Subtle dot-matrix LCD pixel grid
+        float step = Math.max(4f, 6f * density);
+        paint.setColor(darkMode ? 0x1e9bbc0f : 0x1a0f380f);
+        paint.setStrokeWidth(Math.max(1f, density * 0.75f));
+        for (float x = 0; x < w; x += step) {
+            canvas.drawLine(x, 0, x, h, paint);
+        }
+        for (float y = 0; y < h; y += step) {
+            canvas.drawLine(0, y, w, y, paint);
+        }
+
+        // Crisp dark-olive LCD bezel inner frame
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setColor(darkMode ? 0xaa6c9630 : 0xcc0f380f);
+        paint.setStrokeWidth(3f * density);
+        float half = 1.5f * density;
+        canvas.drawRect(half, half, w - half, h - half, paint);
+        paint.setStyle(Paint.Style.FILL);
+    }
+
+    private void drawRetroSnakeTrail(Canvas canvas) {
+        int cell = Math.max(4, Math.round(8 * density));
+        float half = cell * 0.44f;
+        boolean blink = ((SystemClock.uptimeMillis() / 360L) & 1L) == 0L;
+
+        // Draw photo-stop "pixel apples" & visited checkpoints along the real map
+        for (int i = 0; i < snakeStops.size(); i++) {
+            Point p = snakeStops.get(i);
+            if (p == null || p.x < -cell || p.y < -cell || p.x > getWidth() + cell || p.y > getHeight() + cell) continue;
+            float sx = Math.round((float) p.x / cell) * cell;
+            float sy = Math.round((float) p.y / cell) * cell;
+            if (i <= snakeStopIndex) {
+                paint.setColor(darkMode ? 0xff8bac0f : 0xff306230);
+                canvas.drawRect(sx - half * 0.75f, sy - half * 0.75f, sx + half * 0.75f, sy + half * 0.75f, paint);
+                paint.setColor(darkMode ? 0xff0f380f : 0xff9bbc0f);
+                canvas.drawRect(sx - half * 0.28f, sy - half * 0.28f, sx + half * 0.28f, sy + half * 0.28f, paint);
+            } else {
+                paint.setColor(blink ? (darkMode ? 0xffc7e655 : 0xff0f380f) : (darkMode ? 0xff6b9630 : 0xff306230));
+                float r = half * 0.9f;
+                canvas.drawRect(sx - r * 0.55f, sy - r, sx + r * 0.55f, sy + r, paint);
+                canvas.drawRect(sx - r, sy - r * 0.55f, sx + r, sy + r * 0.55f, paint);
+                paint.setColor(darkMode ? 0xff0f380f : 0xff9bbc0f);
+                canvas.drawRect(sx - r * 0.25f, sy - r * 0.25f, sx + r * 0.25f, sy + r * 0.25f, paint);
+            }
+        }
+
+        // Draw blocky segmented pixel Snake body trailing behind the walker
+        int count = snakeTail.size();
+        for (int i = 0; i < count; i++) {
+            Point seg = snakeTail.get(i);
+            boolean isTail = i == 0 && count > 2;
+            float s = isTail ? half * 0.65f : half;
+            paint.setColor(darkMode ? 0xffb7dc4a : 0xff0f380f);
+            canvas.drawRect(seg.x - s, seg.y - s, seg.x + s, seg.y + s, paint);
+            if (!isTail) {
+                paint.setColor(darkMode ? 0xff6e9928 : 0xff306230);
+                canvas.drawRect(seg.x - s * 0.45f, seg.y - s * 0.45f, seg.x + s * 0.12f, seg.y + s * 0.12f, paint);
+            }
+        }
+    }
+
     private boolean weatherAnimationRunning() {
-        return weatherEffects && weatherAnimate && trailAnimationsEnabled && weather != null && !"none".equals(weather.kind)
+        return ((weatherEffects && weatherAnimate && trailAnimationsEnabled && weather != null && !"none".equals(weather.kind))
+                || (retroSnake && trailPoint != null && trailAnimationsEnabled))
                 && ValueAnimator.areAnimatorsEnabled()
                 && isAttachedToWindow() && isShown() && getWindowVisibility() == VISIBLE;
     }
@@ -320,6 +465,35 @@ final class MapPhotoLayer extends View {
 
     private void drawTrailIcon(Canvas canvas, float x, float y) {
         if (trailHidden) return;
+        if (retroSnake) {
+            float cell = Math.max(5f, 9f * density);
+            float half = cell * 0.55f;
+            int dx = 1;
+            int dy = 0;
+            if (snakeTail.size() >= 2) {
+                Point head = snakeTail.get(snakeTail.size() - 1);
+                Point prev = snakeTail.get(snakeTail.size() - 2);
+                dx = head.x - prev.x;
+                dy = head.y - prev.y;
+            }
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(darkMode ? 0xffd2f262 : 0xff0f380f);
+            canvas.drawRect(x - half, y - half, x + half, y + half, paint);
+            // Crisp pixel Snake eyes facing travel direction
+            paint.setColor(darkMode ? 0xff0f380f : 0xff9bbc0f);
+            float eye = Math.max(1.8f, cell * 0.22f);
+            float off = half * 0.42f;
+            if (Math.abs(dx) >= Math.abs(dy)) {
+                float ex = dx >= 0 ? x + off * 0.7f : x - off * 0.7f;
+                canvas.drawRect(ex - eye * 0.5f, y - off - eye * 0.5f, ex + eye * 0.5f, y - off + eye * 0.5f, paint);
+                canvas.drawRect(ex - eye * 0.5f, y + off - eye * 0.5f, ex + eye * 0.5f, y + off + eye * 0.5f, paint);
+            } else {
+                float ey = dy >= 0 ? y + off * 0.7f : y - off * 0.7f;
+                canvas.drawRect(x - off - eye * 0.5f, ey - eye * 0.5f, x - off + eye * 0.5f, ey + eye * 0.5f, paint);
+                canvas.drawRect(x + off - eye * 0.5f, ey - eye * 0.5f, x + off + eye * 0.5f, ey + eye * 0.5f, paint);
+            }
+            return;
+        }
         float bob = (float) Math.sin(trailPhase * Math.PI * 2) * 1.3f * density;
         if (animatedBaby && trailImage != null) {
             // Match the original walker's 32×36 dp bounds and ground anchor.

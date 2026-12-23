@@ -179,6 +179,7 @@ final class GoogleNativeMap {
     private int trailWidth = 4;
     private boolean trailGlow = true;
     private boolean simplifyTrailLabels;
+    private boolean retroSnake;
     private boolean routeLineVisible = true;
     private boolean routePhotoVisible = true;
     private Coord trailVisualPosition;
@@ -1022,6 +1023,12 @@ final class GoogleNativeMap {
         if (simplify != simplifyTrailLabels) {
             simplifyTrailLabels = simplify;
             applyMapTheme();
+        }
+        boolean snake = command.optBoolean("retroSnake");
+        if (snake != retroSnake) {
+            retroSnake = snake;
+            if (layer != null) layer.setRetroSnake(snake);
+            scheduleRender();
         }
     }
 
@@ -1952,6 +1959,22 @@ final class GoogleNativeMap {
         loadThumbnail(anchor);
         Point anchorPoint = anchor != null ? projectToScreen(anchor.lat, anchor.lng) : null;
         layer.finishHeat(anchorPoint, zoom);
+        layer.setRetroSnake(retroSnake);
+        if (retroSnake && !route.isEmpty()) {
+            List<Point> stops = new ArrayList<>(Math.min(48, route.size()));
+            int stepStride = Math.max(1, route.size() / 40);
+            for (int i = 0; i < route.size(); i += stepStride) {
+                Coord c = route.get(i);
+                stops.add(projectToScreen(c.lat, c.lng));
+            }
+            if (route.size() > 1 && (route.size() - 1) % stepStride != 0) {
+                Coord last = route.get(route.size() - 1);
+                stops.add(projectToScreen(last.lat, last.lng));
+            }
+            layer.setSnakeStops(stops, Math.min(stops.size() - 1, trailStep / stepStride));
+        } else {
+            layer.setSnakeStops(Collections.emptyList(), 0);
+        }
         if (!route.isEmpty() && trailVisualPosition != null) {
             layer.trailPoint(projectToScreen(trailVisualPosition.lat, trailVisualPosition.lng), 0f);
         } else {

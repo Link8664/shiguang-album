@@ -42,13 +42,14 @@ function clipped(value: string, maximum: number) {
 export default function NativePhotoMap({ path, photos, contextPhotos, selection, viewKey, onSelect, holdCenter, followOutside, onViewportChange, onBrowseViewport,
   onOpenPhoto, onFailure, onMenu, onAlbums, onDiscovery, onShare, shareAvailable, topInset = 0, covered, lookup, onSearch, target, onPlaceArea, trail, onReadyChange,
   devicePosition, onLocateDevice, locateDeviceUrl, locating, progress, onTrailFrame, onInspectProgress, loading, bubbleStyle, trailContext, privacyCover,
-  trailStyle = DEFAULT_TRAIL_STYLE, waitingForTiles, providerLabel = '高德地图', mapStyle = 'standard', googleMapElements }: PhotoMapProps & {
+  trailStyle = DEFAULT_TRAIL_STYLE, waitingForTiles, providerLabel = '高德地图', mapStyle = 'standard', googleMapElements, retroSnake = false }: PhotoMapProps & {
   path: string;
   covered: boolean;
   waitingForTiles: boolean;
   providerLabel?: string;
   mapStyle?: MapStyle;
   googleMapElements?: GoogleMapElements;
+  retroSnake?: boolean;
   privacyCover?: PrivacyCover;
   onFailure: (reason: string) => void;
   onMenu: () => void;
@@ -338,11 +339,20 @@ export default function NativePhotoMap({ path, photos, contextPhotos, selection,
     if (ready && !covered && bubbleStyle) command(path, instance, { type: 'bubble-style', ...bubbleStyle });
   }, [path, instance, ready, covered, bubbleStyle]);
 
-  const simplifyLabels = Boolean(trail) && trailStyle.simplifyLabels;
+  const simplifyLabels = Boolean(trail) && (trailStyle.simplifyLabels || retroSnake);
   useEffect(() => {
-    if (ready && !covered) command(path, instance, { type: 'trail-style', ...TRAIL_COLORS[trailStyle.color],
-      width: trailStyle.width, glow: trailStyle.glow, simplifyLabels });
-  }, [path, instance, ready, covered, trailStyle, simplifyLabels]);
+    if (ready && !covered) {
+      const palette = retroSnake ? { light: '#306230', dark: '#8bac0f' } : TRAIL_COLORS[trailStyle.color];
+      command(path, instance, {
+        type: 'trail-style',
+        ...palette,
+        width: retroSnake ? 3 : trailStyle.width,
+        glow: retroSnake ? false : trailStyle.glow,
+        simplifyLabels,
+        retroSnake,
+      });
+    }
+  }, [path, instance, ready, covered, trailStyle, simplifyLabels, retroSnake]);
 
   const context = trailContext
     ? {

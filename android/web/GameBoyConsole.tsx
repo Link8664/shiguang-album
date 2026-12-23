@@ -146,6 +146,7 @@ export default function GameBoyConsole({
   const [snakePaused, setSnakePaused] = useState(false);
   const [snakeCursor, setSnakeCursor] = useState(0);
   const [flash, setFlash] = useState(false);
+  const [dpadPress, setDpadPress] = useState<'up' | 'down' | 'left' | 'right' | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const flashTimer = useRef(0);
 
@@ -522,20 +523,52 @@ export default function GameBoyConsole({
       {/* Ergonomic control deck: Cross D-Pad (left) + Staggered Burgundy B/A with embossed letters (right) */}
       <div className="gb-deck">
         <div className="gb-dpad-wrap" role="group" aria-label="方向键控制">
-          <div className="gb-dpad">
-            <button type="button" className="gb-dpad__btn gb-dpad__up" aria-label={mode === 'snake' ? '暂停或继续贪吃蛇' : '换一组回忆'} onClick={() => handleDpad('up')}>
-              <span aria-hidden="true">▲</span>
-            </button>
-            <button type="button" className="gb-dpad__btn gb-dpad__left" aria-label="上一张" onClick={() => handleDpad('left')}>
-              <span aria-hidden="true">◀</span>
-            </button>
-            <span className="gb-dpad__center" aria-hidden="true" />
-            <button type="button" className="gb-dpad__btn gb-dpad__right" aria-label="下一张" onClick={() => handleDpad('right')}>
-              <span aria-hidden="true">▶</span>
-            </button>
-            <button type="button" className="gb-dpad__btn gb-dpad__down" aria-label="回忆墙" onClick={() => handleDpad('down')}>
-              <span aria-hidden="true">▼</span>
-            </button>
+          <div className="gb-dpad" data-press={dpadPress ?? undefined}>
+            <svg className="gb-dpad__svg" viewBox="0 0 120 120" aria-hidden="true">
+              <defs>
+                <linearGradient id="gbDpadFace" x1="0" y1="0" x2="0.15" y2="1">
+                  <stop offset="0%" stopColor="#3a3e44" />
+                  <stop offset="48%" stopColor="#26292e" />
+                  <stop offset="100%" stopColor="#17191c" />
+                </linearGradient>
+                <radialGradient id="gbDpadPivot" cx="62%" cy="64%" r="58%">
+                  <stop offset="0%" stopColor="#353940" />
+                  <stop offset="68%" stopColor="#181a1d" />
+                  <stop offset="100%" stopColor="#0f1012" />
+                </radialGradient>
+              </defs>
+              {/* Soft outer shadow lip */}
+              <path
+                d="M44 9 H76 A6 6 0 0 1 82 15 V41 H108 A6 6 0 0 1 114 47 V79 A6 6 0 0 1 108 85 H82 V111 A6 6 0 0 1 76 117 H44 A6 6 0 0 1 38 111 V85 H12 A6 6 0 0 1 6 79 V47 A6 6 0 0 1 12 41 H38 V15 A6 6 0 0 1 44 9 Z"
+                fill="#0d0e10"
+              />
+              {/* Single seamless molded cross body */}
+              <path
+                d="M44 6 H76 A6 6 0 0 1 82 12 V38 H108 A6 6 0 0 1 114 44 V76 A6 6 0 0 1 108 82 H82 V108 A6 6 0 0 1 76 114 H44 A6 6 0 0 1 38 108 V82 H12 A6 6 0 0 1 6 76 V44 A6 6 0 0 1 12 38 H38 V12 A6 6 0 0 1 44 6 Z"
+                fill="url(#gbDpadFace)"
+                stroke="rgba(255,255,255,0.14)"
+                strokeWidth="1.2"
+              />
+              {/* Concave circular thumb pivot in center */}
+              <circle cx="60" cy="60" r="13.5" fill="url(#gbDpadPivot)" stroke="rgba(255,255,255,0.06)" strokeWidth="1" />
+              {/* Embossed matte directional triangles */}
+              <polygon points="60,16 53.5,27 66.5,27" fill="#141619" stroke="rgba(255,255,255,0.09)" strokeWidth="0.7" />
+              <polygon points="60,104 53.5,93 66.5,93" fill="#141619" stroke="rgba(255,255,255,0.09)" strokeWidth="0.7" />
+              <polygon points="16,60 27,53.5 27,66.5" fill="#141619" stroke="rgba(255,255,255,0.09)" strokeWidth="0.7" />
+              <polygon points="104,60 93,53.5 93,66.5" fill="#141619" stroke="rgba(255,255,255,0.09)" strokeWidth="0.7" />
+            </svg>
+            <button type="button" className="gb-dpad__hit gb-dpad__hit--up" aria-label={mode === 'snake' ? '暂停或继续贪吃蛇' : '换一组回忆'}
+              onPointerDown={() => setDpadPress('up')} onPointerUp={() => setDpadPress(null)} onPointerLeave={() => setDpadPress(null)} onPointerCancel={() => setDpadPress(null)}
+              onClick={() => handleDpad('up')} />
+            <button type="button" className="gb-dpad__hit gb-dpad__hit--left" aria-label="上一张"
+              onPointerDown={() => setDpadPress('left')} onPointerUp={() => setDpadPress(null)} onPointerLeave={() => setDpadPress(null)} onPointerCancel={() => setDpadPress(null)}
+              onClick={() => handleDpad('left')} />
+            <button type="button" className="gb-dpad__hit gb-dpad__hit--right" aria-label="下一张"
+              onPointerDown={() => setDpadPress('right')} onPointerUp={() => setDpadPress(null)} onPointerLeave={() => setDpadPress(null)} onPointerCancel={() => setDpadPress(null)}
+              onClick={() => handleDpad('right')} />
+            <button type="button" className="gb-dpad__hit gb-dpad__hit--down" aria-label="回忆墙"
+              onPointerDown={() => setDpadPress('down')} onPointerUp={() => setDpadPress(null)} onPointerLeave={() => setDpadPress(null)} onPointerCancel={() => setDpadPress(null)}
+              onClick={() => handleDpad('down')} />
           </div>
           <span className="gb-dpad-hint" aria-hidden="true">◀ ▶ 切图 · ▲ 换组 · ▼ 墙</span>
         </div>

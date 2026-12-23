@@ -222,89 +222,43 @@
   gap: 6px;
 }
 
-/* Unified single-piece molded cross D-pad (zero internal seam gaps!) */
+/* Unified single-piece molded SVG cross D-pad with 3D physical rocker tilt */
 .gb-dpad {
   position: relative;
-  width: 128px;
-  height: 128px;
+  width: 126px;
+  height: 126px;
   border-radius: 50%;
-  background: radial-gradient(circle, rgb(0 0 0 / .075) 0%, rgb(0 0 0 / .03) 62%, transparent 72%);
-  box-shadow: inset 0 2px 6px rgb(0 0 0 / .11), 0 1px 0 rgb(255 255 255 / .62);
-  filter: drop-shadow(0 4px 4px rgb(0 0 0 / .28));
-}
-
-.gb-dpad__btn {
-  position: absolute;
   display: grid;
   place-items: center;
+  background: radial-gradient(circle, rgb(0 0 0 / .08) 0%, rgb(0 0 0 / .035) 60%, transparent 72%);
+  box-shadow: inset 0 2px 6px rgb(0 0 0 / .11), 0 1px 0 rgb(255 255 255 / .62);
+}
+
+.gb-dpad__svg {
+  width: 110px;
+  height: 110px;
+  display: block;
+  pointer-events: none;
+  filter: drop-shadow(0 5px 7px rgb(0 0 0 / .30));
+  transition: transform 80ms cubic-bezier(.2, .8, .3, 1);
+  transform-origin: center;
+}
+.gb-dpad[data-press='up'] .gb-dpad__svg { transform: perspective(260px) rotateX(14deg) translateY(-1px); }
+.gb-dpad[data-press='down'] .gb-dpad__svg { transform: perspective(260px) rotateX(-14deg) translateY(1px); }
+.gb-dpad[data-press='left'] .gb-dpad__svg { transform: perspective(260px) rotateY(-14deg) translateX(-1px); }
+.gb-dpad[data-press='right'] .gb-dpad__svg { transform: perspective(260px) rotateY(14deg) translateX(1px); }
+
+.gb-dpad__hit {
+  position: absolute;
   padding: 0;
   border: 0;
-  background: #23262a;
-  color: #545961;
-  font-size: 11px;
-  box-shadow: none;
-  transition: background-color 80ms ease, transform 70ms ease;
+  background: transparent;
+  -webkit-tap-highlight-color: transparent;
 }
-.gb-dpad__btn:active {
-  background: #32363c;
-  color: #8c929c;
-  transform: scale(.96);
-}
-
-.gb-dpad__up {
-  top: 8px;
-  left: 44px;
-  width: 40px;
-  height: 38px;
-  border-radius: 7px 7px 0 0;
-  background: linear-gradient(180deg, #32363b 0%, #23262a 100%);
-  box-shadow: inset 0 1.5px 0 rgb(255 255 255 / .18);
-}
-.gb-dpad__down {
-  bottom: 8px;
-  left: 44px;
-  width: 40px;
-  height: 38px;
-  border-radius: 0 0 7px 7px;
-  background: linear-gradient(180deg, #23262a 0%, #191b1e 100%);
-  box-shadow: inset 0 -2px 0 #101113;
-}
-.gb-dpad__left {
-  top: 44px;
-  left: 8px;
-  width: 38px;
-  height: 40px;
-  border-radius: 7px 0 0 7px;
-  background: linear-gradient(180deg, #2d3136 0%, #1d1f23 100%);
-  box-shadow: inset 0 1.5px 0 rgb(255 255 255 / .14), inset 0 -2px 0 #101113;
-}
-.gb-dpad__right {
-  top: 44px;
-  right: 8px;
-  width: 38px;
-  height: 40px;
-  border-radius: 0 7px 7px 0;
-  background: linear-gradient(180deg, #2d3136 0%, #1d1f23 100%);
-  box-shadow: inset 0 1.5px 0 rgb(255 255 255 / .14), inset 0 -2px 0 #101113;
-}
-
-.gb-dpad__center {
-  position: absolute;
-  top: 44px;
-  left: 44px;
-  width: 40px;
-  height: 40px;
-  background: #23262a;
-  pointer-events: none;
-}
-.gb-dpad__center::after {
-  content: "";
-  position: absolute;
-  inset: 7px;
-  border-radius: 50%;
-  background: radial-gradient(circle at 60% 62%, #31353a 0%, #141618 74%);
-  box-shadow: inset 0 2px 3px rgb(0 0 0 / .68);
-}
+.gb-dpad__hit--up { top: 0; left: 36px; width: 54px; height: 46px; }
+.gb-dpad__hit--down { bottom: 0; left: 36px; width: 54px; height: 46px; }
+.gb-dpad__hit--left { top: 36px; left: 0; width: 46px; height: 54px; }
+.gb-dpad__hit--right { top: 36px; right: 0; width: 46px; height: 54px; }
 
 .gb-dpad-hint {
   font-size: 9px;
