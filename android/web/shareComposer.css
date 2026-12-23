@@ -128,10 +128,11 @@
 .discovery-year-actions { grid-template-columns:minmax(0,1fr) minmax(0,1fr) 42px; }
 .discovery-year-actions .discovery-share-year { padding:0; color:var(--app-control); background:var(--app-control-fill); }
 .native-map-tools .map-share-button:disabled,.offline-map-tools .map-share-button:disabled { opacity:.45; }
-.native-map-tools:has(.map-share-button) { gap:5px; padding-inline:8px; }
-.native-map-tools:has(.map-share-button) button,.native-map-tools:has(.map-share-button) .native-locate { min-width:36px; width:38px; min-height:38px; padding:0; }
-.native-map-tools:has(.map-share-button) .map-discovery-button { min-width:76px; width:auto; padding-inline:4px; }
-.native-map-tools:has(.map-share-button) .coordinate-ring { width:37px; min-height:37px; height:37px; }
+.native-map-tools:has(.map-share-button) { gap:4px; padding-inline:6px; }
+.native-map-tools:has(.map-share-button) button,.native-map-tools:has(.map-share-button) .native-locate { min-width:34px; width:35px; min-height:36px; padding:0; }
+.native-map-tools:has(.map-share-button) .native-map-tools__collapse { min-width:26px; width:26px; min-height:34px; }
+.native-map-tools:has(.map-share-button) .map-discovery-button { min-width:68px; width:auto; padding-inline:6px; }
+.native-map-tools:has(.map-share-button) .coordinate-ring { width:35px; min-height:35px; height:35px; }
 .trail-controls .trail-control { min-width:0; }
 @media (max-width:350px) { .native-map-tools:has(.map-share-button){gap:3px;padding-inline:5px}.native-map-tools:has(.map-share-button) button,.native-map-tools:has(.map-share-button) .native-locate{width:34px;min-width:34px}.native-map-tools:has(.map-share-button) .map-discovery-button{width:auto;min-width:64px;font-size:12px;gap:0}.offline-map-tools .map-discovery-button{font-size:12px;min-width:74px;padding-inline:4px} }
 @media (max-width:350px) { .share-stage{padding:12px 12px 9px}.share-preview-paper{width:min(100%,340px,42vh)}.share-options{padding-inline:13px}.share-template-grid,.share-format-grid{gap:5px}.share-template-art{height:56px}.share-template strong{font-size:11px}.share-camera-panel{padding:8px}.share-camera-panel-head span{display:none}.share-camera-choice button{padding-inline:3px}.share-camera-zoom{grid-template-columns:30px minmax(45px,1fr) 30px minmax(35px,auto)}.share-camera-zoom button:not(.share-zoom-step){grid-column:1/-1;justify-self:end} }

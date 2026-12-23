@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Images, LocateFixed, Search, Settings, ChevronRight, Share2 } from 'lucide-react';
+import { Images, LocateFixed, Search, Settings, ChevronRight, Share2, ChevronUp, ChevronDown } from 'lucide-react';
 import type { Photo } from '../../src/data';
 import type { PhotoMapProps } from '../../src/components/OfflinePhotoMap';
 import { heatBucketsForView, prepareHeatPoints } from './heatBuckets';
@@ -70,6 +70,9 @@ export default function NativePhotoMap({ path, photos, contextPhotos, selection,
   onTrailFrame: (route: number, step: number, seek: number) => void;
 }) {
   const host = useRef<HTMLElement>(null);
+  const toolsRef = useRef<HTMLDivElement>(null);
+  const pullStartY = useRef<number | null>(null);
+  const [toolsCollapsed, setToolsCollapsed] = useState(false);
   const mapStyleRef = useRef(mapStyle);
   mapStyleRef.current = mapStyle;
   const [instance] = useState(newMapInstance);
@@ -287,7 +290,8 @@ export default function NativePhotoMap({ path, photos, contextPhotos, selection,
     const display = () => {
       const size = element.getBoundingClientRect();
       const scale = window.devicePixelRatio;
-      const topRail = 52 + topInset;
+      const measuredTools = toolsRef.current?.getBoundingClientRect().height ?? (toolsCollapsed ? 24 : 52);
+      const topRail = Math.ceil(measuredTools) + topInset;
       if (size.height <= topRail + 26 || size.width < 1) {
         command(path, instance, { type: 'hide' });
         return;
@@ -309,9 +313,10 @@ export default function NativePhotoMap({ path, photos, contextPhotos, selection,
     };
     const observer = new ResizeObserver(scheduleDisplay);
     observer.observe(element);
+    if (toolsRef.current) observer.observe(toolsRef.current);
     display();
     return () => { observer.disconnect(); cancelAnimationFrame(frame); };
-  }, [path, instance, covered, topInset, privacyCover]);
+  }, [path, instance, covered, topInset, privacyCover, toolsCollapsed]);
 
   useEffect(() => {
     if (!ready) return;
@@ -443,15 +448,56 @@ export default function NativePhotoMap({ path, photos, contextPhotos, selection,
   }, [path, instance, active, selection, viewKey, ready, holdCenter, followOutside, covered]);
 
   return <section ref={host} className="photo-map native-map" aria-label={providerLabel}>
-    <div className="native-map-tools">
-      <button onClick={onAlbums} aria-label="选择相册"><Images size={20}/></button>
-      <a className="native-locate" href={locateDeviceUrl} role="button" aria-label="定位到当前位置" aria-disabled={locating}
-        onClick={event => { if (locating) event.preventDefault(); else onLocateDevice?.(); }}><LocateFixed size={20}/></a>
-      {progress && <CoordinateProgress progress={progress} converting={loading || !ready || converting} onInspect={onInspectProgress} />}
-      <button className="map-discovery-button" type="button" onClick={onDiscovery} aria-label="打开回忆与地点相册">历年今日<ChevronRight size={13}/></button>
-      <button onClick={onSearch} aria-label="搜索地名"><Search size={20}/></button>
-      <button className="map-share-button" type="button" aria-label="制作分享海报" onClick={onShare} disabled={!shareAvailable}><Share2 size={20}/></button>
-      <button onClick={onMenu} aria-label="设置"><Settings size={20}/></button>
+    <div
+      ref={toolsRef}
+      className={`native-map-tools${toolsCollapsed ? ' is-collapsed' : ''}`}
+      onPointerDown={event => { pullStartY.current = event.clientY; }}
+      onPointerMove={event => {
+        if (pullStartY.current === null) return;
+        const dy = event.clientY - pullStartY.current;
+        if (toolsCollapsed && dy >= 14) {
+          pullStartY.current = null;
+          setToolsCollapsed(false);
+        } else if (!toolsCollapsed && dy <= -18) {
+          pullStartY.current = null;
+          setToolsCollapsed(true);
+        }
+      }}
+      onPointerUp={() => { pullStartY.current = null; }}
+      onPointerCancel={() => { pullStartY.current = null; }}
+    >
+      {toolsCollapsed ? (
+        <button
+          type="button"
+          className="native-map-tools__handle"
+          aria-label="下滑或轻点展开地图菜单栏"
+          onClick={() => setToolsCollapsed(false)}
+        >
+          <span className="native-map-tools__pill" aria-hidden="true" />
+          <ChevronDown size={13} aria-hidden="true" />
+          <span>菜单</span>
+        </button>
+      ) : (
+        <>
+          <button onClick={onAlbums} aria-label="选择相册"><Images size={19}/></button>
+          <a className="native-locate" href={locateDeviceUrl} role="button" aria-label="定位到当前位置" aria-disabled={locating}
+            onClick={event => { if (locating) event.preventDefault(); else onLocateDevice?.(); }}><LocateFixed size={19}/></a>
+          {progress && <CoordinateProgress progress={progress} converting={loading || !ready || converting} onInspect={onInspectProgress} />}
+          <button className="map-discovery-button" type="button" onClick={onDiscovery} aria-label="打开回忆与地点相册">历年今日<ChevronRight size={13}/></button>
+          <button onClick={onSearch} aria-label="搜索地名"><Search size={19}/></button>
+          <button className="map-share-button" type="button" aria-label="制作分享海报" onClick={onShare} disabled={!shareAvailable}><Share2 size={19}/></button>
+          <button onClick={onMenu} aria-label="设置"><Settings size={19}/></button>
+          <button
+            type="button"
+            className="native-map-tools__collapse"
+            aria-label="收起地图菜单栏"
+            title="收起菜单栏（顶部下滑可再次呼出）"
+            onClick={() => setToolsCollapsed(true)}
+          >
+            <ChevronUp size={16}/>
+          </button>
+        </>
+      )}
     </div>
   </section>;
 }

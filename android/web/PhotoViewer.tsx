@@ -218,11 +218,15 @@ export default function PhotoViewer({
         </button>
         <div className="photo-viewer__top-center">
           <span className="photo-viewer__position" aria-live="polite">{index >= 0 ? index + 1 : '–'} / {photos.length}</span>
-          {sceneCode && <span className="photo-viewer__scene-code">{sceneCode}</span>}
-          {canLayer && <button type="button" className="photo-viewer__layer-toggle" aria-pressed={Boolean(showLayers)} onClick={() => {
-            localStorage.setItem(layersKey, String(!showLayers));
-            setShowLayers(!showLayers);
-          }}><Layers3 size={16} strokeWidth={1.6}/>叠影</button>}
+          {canLayer && <button type="button" className="photo-viewer__layer-toggle" aria-pressed={Boolean(showLayers)} onClick={event => {
+            event.stopPropagation();
+            onHaptic?.('card-swipe');
+            setShowLayers(current => {
+              const next = !current;
+              try { localStorage.setItem(layersKey, String(next)); } catch { /* ignore */ }
+              return next;
+            });
+          }}><Layers3 size={15} strokeWidth={1.75}/>{showLayers ? '叠影 开' : '叠影'}</button>}
         </div>
         {onOpenTidy || onRemoveFromGeoAlbum || (photo.source !== 'demo' && (deleteUrl || onDelete)) ? (
           <span className="photo-viewer__top-actions">
@@ -337,6 +341,7 @@ export default function PhotoViewer({
         <div className="photo-viewer__heading">
           <h2>{photo.source === 'local' ? formatPhotoDate(photo) : photo.title}</h2>
           {photo.source !== 'local' && <time dateTime={photo.takenAt}>{formatPhotoDate(photo)}</time>}
+          {sceneCode && <span className="photo-viewer__scene-code">{sceneCode}</span>}
         </div>
         <div className="photo-viewer__location">
           <MapPin aria-hidden="true" />
