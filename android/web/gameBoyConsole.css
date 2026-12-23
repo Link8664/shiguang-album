@@ -1,8 +1,7 @@
 /* ============================================================================
  * Authentic Game Boy Color Hardware Proportions in Classic DMG-01 Colorway
- * Sleek dark lens bezel + red POWER ))) LED + rainbow GAME BOY COLOR mark +
- * oval molded SHIGUANG badge + Cross D-pad + staggered embossed B/A domes +
- * horizontal SELECT/START pills + circular dot-matrix speaker grille
+ * Generous 10:9 pixel LCD bezel + unified molded Cross D-Pad + balanced 58px
+ * burgundy B/A domes + dead-center SELECT/START pills + bottom-right speaker
  * ============================================================================ */
 
 .random-photo-home[data-gb-console='true'] {
@@ -14,10 +13,10 @@
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  width: min(100%, 416px);
+  width: min(100%, 440px);
   height: 100%;
   margin: 0 auto;
-  padding: calc(8px + var(--app-safe-top)) 16px max(16px, var(--app-safe-bottom));
+  padding: calc(6px + var(--app-safe-top)) 12px max(16px, var(--app-safe-bottom));
   box-sizing: border-box;
   user-select: none;
   -webkit-user-select: none;
@@ -30,17 +29,17 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 2px 4px 6px;
+  padding: 2px 4px 4px;
 }
 
 .gb-power-ridge {
   display: inline-flex;
   align-items: center;
-  padding: 3px 10px;
+  padding: 4px 11px;
   border-radius: 999px;
   background: rgb(0 0 0 / .07);
   box-shadow: inset 0 1px 2px rgb(0 0 0 / .16), 0 1px 0 rgb(255 255 255 / .68);
-  font-size: 10px;
+  font-size: 10.5px;
   font-weight: 800;
   letter-spacing: .06em;
   color: #5b5d56;
@@ -49,8 +48,8 @@
 .gb-settings-btn {
   display: grid;
   place-items: center;
-  width: 34px;
-  height: 34px;
+  width: 36px;
+  height: 36px;
   padding: 0;
   border-radius: 50%;
   border: 1.5px solid #8a887e;
@@ -60,26 +59,26 @@
 }
 .gb-settings-btn:active { transform: translateY(1px) scale(.95); }
 
-/* Iconic sleek matte-black Game Boy Color screen lens bezel */
+/* Iconic sleek matte-black Game Boy Color screen lens bezel — enlarged & crisp */
 .gb-lens {
   position: relative;
-  padding: 16px 18px 12px 10px;
-  border-radius: 14px 14px 30px 30px;
+  padding: 14px 14px 12px 8px;
+  border-radius: 16px 16px 34px 34px;
   background: linear-gradient(165deg, #2b2d33 0%, #1d1f24 48%, #15171b 100%);
   border: 2px solid #121417;
   box-shadow:
     inset 0 1.5px 1.5px rgb(255 255 255 / .14),
     inset 0 -3px 6px rgb(0 0 0 / .55),
     0 2px 0 rgb(255 255 255 / .72),
-    0 10px 22px rgb(15 20 18 / .26);
+    0 12px 24px rgb(15 20 18 / .28);
 }
 
 .gb-lens__row {
   display: grid;
-  grid-template-columns: 44px minmax(0, 1fr);
+  grid-template-columns: 36px minmax(0, 1fr);
   align-items: center;
-  gap: 8px;
-  padding-right: 10px;
+  gap: 6px;
+  padding-right: 4px;
 }
 
 /* Red glowing POWER LED with 3 iconic curved arcs inside left black bezel */
@@ -88,13 +87,13 @@
   flex-direction: column;
   align-items: center;
   gap: 4px;
-  padding-bottom: 36px;
+  padding-bottom: 42px;
 }
 
 .gb-power-led__row {
   display: flex;
   align-items: center;
-  gap: 3px;
+  gap: 2px;
 }
 
 .gb-battery__led {
@@ -106,31 +105,31 @@
 }
 
 .gb-power-waves {
-  font-size: 9px;
+  font-size: 8.5px;
   font-weight: 800;
-  letter-spacing: .04em;
+  letter-spacing: .02em;
   color: #c8ccd6;
   line-height: 1;
 }
 
 .gb-battery__label {
-  font-size: 6.5px;
+  font-size: 6px;
   font-weight: 800;
-  letter-spacing: .08em;
+  letter-spacing: .07em;
   color: #bfc4cf;
 }
 
-/* Compact 10:9 dot-matrix olive LCD screen */
+/* Larger 10:9 dot-matrix olive LCD screen */
 .gb-lcd-frame {
   position: relative;
   display: block;
   width: 100%;
-  max-height: 31dvh;
+  max-height: 39dvh;
   aspect-ratio: 10 / 9;
   margin: 0 auto;
   padding: 0;
   border: 2.5px solid #0b0d0c;
-  border-radius: 3px;
+  border-radius: 4px;
   background: #9bbc0f;
   overflow: hidden;
   box-shadow:
@@ -171,7 +170,7 @@
 }
 
 .gb-lens__gb {
-  font-size: 14px;
+  font-size: 14.5px;
   font-weight: 900;
   font-style: italic;
   letter-spacing: .04em;
@@ -182,7 +181,7 @@
   display: inline-flex;
   align-items: baseline;
   gap: 1px;
-  font-size: 16px;
+  font-size: 16.5px;
   font-weight: 900;
   font-style: italic;
   letter-spacing: .01em;
@@ -193,43 +192,45 @@
 .gb-oval-badge {
   display: flex;
   justify-content: center;
-  margin: 4px 0 2px;
+  margin: 2px 0;
 }
 
 .gb-oval-badge span {
-  padding: 2px 14px;
+  padding: 2.5px 16px;
   border-radius: 999px;
-  border: 1.5px solid rgb(0 0 0 / .14);
-  box-shadow: inset 0 1px 1px rgb(0 0 0 / .12), 0 1px 0 rgb(255 255 255 / .72);
+  border: 1.5px solid rgb(0 0 0 / .13);
+  box-shadow: inset 0 1px 1px rgb(0 0 0 / .11), 0 1px 0 rgb(255 255 255 / .74);
   font-size: 10px;
   font-weight: 900;
   letter-spacing: .16em;
   color: #7c7b73;
 }
 
-/* Main control deck: Cross D-Pad (left) + Staggered Burgundy B/A Domes (right) */
+/* Main control deck: Unified Cross D-Pad (left) + Larger Staggered Burgundy B/A Domes (right) */
 .gb-deck {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 4px 4px 2px;
+  padding: 2px 6px;
 }
 
 .gb-dpad-wrap {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
 }
 
+/* Unified single-piece molded cross D-pad (zero internal seam gaps!) */
 .gb-dpad {
   position: relative;
-  width: 110px;
-  height: 110px;
+  width: 128px;
+  height: 128px;
   border-radius: 50%;
-  background: radial-gradient(circle, rgb(0 0 0 / .08) 0%, rgb(0 0 0 / .035) 64%, transparent 72%);
-  box-shadow: inset 0 2px 5px rgb(0 0 0 / .13), 0 1px 0 rgb(255 255 255 / .62);
+  background: radial-gradient(circle, rgb(0 0 0 / .075) 0%, rgb(0 0 0 / .03) 62%, transparent 72%);
+  box-shadow: inset 0 2px 6px rgb(0 0 0 / .11), 0 1px 0 rgb(255 255 255 / .62);
+  filter: drop-shadow(0 4px 4px rgb(0 0 0 / .28));
 }
 
 .gb-dpad__btn {
@@ -238,32 +239,62 @@
   place-items: center;
   padding: 0;
   border: 0;
-  background: linear-gradient(180deg, #35383c 0%, #1d1f22 100%);
-  color: #5b6067;
+  background: #23262a;
+  color: #545961;
   font-size: 11px;
-  box-shadow:
-    inset 0 1.5px 1px rgb(255 255 255 / .18),
-    0 3px 0 #101113,
-    0 5px 8px rgb(0 0 0 / .32);
-  transition: transform 80ms ease, filter 80ms ease;
+  box-shadow: none;
+  transition: background-color 80ms ease, transform 70ms ease;
 }
 .gb-dpad__btn:active {
-  filter: brightness(1.18);
-  transform: translateY(1.5px);
+  background: #32363c;
+  color: #8c929c;
+  transform: scale(.96);
 }
 
-.gb-dpad__up { top: 8px; left: 37px; width: 36px; height: 35px; border-radius: 6px 6px 0 0; }
-.gb-dpad__down { bottom: 8px; left: 37px; width: 36px; height: 35px; border-radius: 0 0 6px 6px; }
-.gb-dpad__left { top: 37px; left: 8px; width: 35px; height: 36px; border-radius: 6px 0 0 6px; }
-.gb-dpad__right { top: 37px; right: 8px; width: 35px; height: 36px; border-radius: 0 6px 6px 0; }
+.gb-dpad__up {
+  top: 8px;
+  left: 44px;
+  width: 40px;
+  height: 38px;
+  border-radius: 7px 7px 0 0;
+  background: linear-gradient(180deg, #32363b 0%, #23262a 100%);
+  box-shadow: inset 0 1.5px 0 rgb(255 255 255 / .18);
+}
+.gb-dpad__down {
+  bottom: 8px;
+  left: 44px;
+  width: 40px;
+  height: 38px;
+  border-radius: 0 0 7px 7px;
+  background: linear-gradient(180deg, #23262a 0%, #191b1e 100%);
+  box-shadow: inset 0 -2px 0 #101113;
+}
+.gb-dpad__left {
+  top: 44px;
+  left: 8px;
+  width: 38px;
+  height: 40px;
+  border-radius: 7px 0 0 7px;
+  background: linear-gradient(180deg, #2d3136 0%, #1d1f23 100%);
+  box-shadow: inset 0 1.5px 0 rgb(255 255 255 / .14), inset 0 -2px 0 #101113;
+}
+.gb-dpad__right {
+  top: 44px;
+  right: 8px;
+  width: 38px;
+  height: 40px;
+  border-radius: 0 7px 7px 0;
+  background: linear-gradient(180deg, #2d3136 0%, #1d1f23 100%);
+  box-shadow: inset 0 1.5px 0 rgb(255 255 255 / .14), inset 0 -2px 0 #101113;
+}
 
 .gb-dpad__center {
   position: absolute;
-  top: 37px;
-  left: 37px;
-  width: 36px;
-  height: 36px;
-  background: #232629;
+  top: 44px;
+  left: 44px;
+  width: 40px;
+  height: 40px;
+  background: #23262a;
   pointer-events: none;
 }
 .gb-dpad__center::after {
@@ -271,8 +302,8 @@
   position: absolute;
   inset: 7px;
   border-radius: 50%;
-  background: radial-gradient(circle at 60% 62%, #35393e 0%, #16181a 72%);
-  box-shadow: inset 0 2px 3px rgb(0 0 0 / .65);
+  background: radial-gradient(circle at 60% 62%, #31353a 0%, #141618 74%);
+  box-shadow: inset 0 2px 3px rgb(0 0 0 / .68);
 }
 
 .gb-dpad-hint {
@@ -282,12 +313,12 @@
   color: #696860;
 }
 
-/* Staggered classic burgundy B & A dome buttons with crisp embossed letters on cap */
+/* Harmonized larger staggered classic burgundy B & A dome buttons (58px) */
 .gb-ab-wrap {
   display: flex;
   align-items: center;
-  gap: 18px;
-  padding: 0 8px 6px 0;
+  gap: 20px;
+  padding: 0 8px 4px 0;
 }
 
 .gb-ab-col {
@@ -296,24 +327,24 @@
   align-items: center;
   gap: 5px;
 }
-.gb-ab-col--b { transform: translateY(14px); }
-.gb-ab-col--a { transform: translateY(-10px); }
+.gb-ab-col--b { transform: translateY(13px); }
+.gb-ab-col--a { transform: translateY(-13px); }
 
 .gb-dome-btn {
   display: grid;
   place-items: center;
-  width: 52px;
-  height: 52px;
+  width: 58px;
+  height: 58px;
   padding: 0;
   border-radius: 50%;
   border: 2px solid #4e0924;
-  background: radial-gradient(circle at 32% 28%, #df3e7c 0%, #a81c52 55%, #6e0e33 100%);
-  color: rgb(255 224 236 / .82);
-  font-size: 19px;
+  background: radial-gradient(circle at 32% 28%, #e24380 0%, #a81c52 55%, #6e0e33 100%);
+  color: rgb(255 228 238 / .86);
+  font-size: 21px;
   font-weight: 800;
   text-shadow: 0 -1px 1px rgb(68 6 28 / .72), 0 1px 0 rgb(255 190 215 / .36);
   box-shadow:
-    inset 0 3px 4px rgb(255 198 220 / .44),
+    inset 0 3px 4px rgb(255 198 220 / .46),
     inset 0 -4px 6px rgb(64 6 28 / .58),
     0 4px 0 #480820,
     0 8px 14px rgb(92 12 42 / .34);
@@ -330,70 +361,82 @@
   color: #63625a;
 }
 
-/* Bottom row: clean horizontal SELECT & START pills + iconic circular dot-matrix speaker grille */
+/* Bottom row: dead-center horizontal SELECT & START pills + bottom-right circular speaker */
 .gb-bottom-row {
   position: relative;
   display: flex;
   align-items: flex-end;
-  justify-content: space-between;
-  padding: 10px 6px 4px;
+  justify-content: center;
+  min-height: 78px;
+  padding: 6px 4px 2px;
 }
 
 .gb-meta-pills {
   display: flex;
   align-items: flex-start;
-  gap: 16px;
-  margin-left: 14%;
-  padding-bottom: 10px;
+  justify-content: center;
+  gap: 20px;
+  padding-bottom: 8px;
 }
 
 .gb-pill-unit {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
 }
 
 .gb-rubber-pill {
-  width: 44px;
-  height: 14px;
+  position: relative;
+  width: 50px;
+  height: 16px;
   padding: 0;
   border-radius: 999px;
   border: 1.5px solid #2b2d31;
-  background: linear-gradient(180deg, #52555c 0%, #2d3036 62%, #1d1f23 100%);
+  background: linear-gradient(180deg, #565a62 0%, #2f3238 62%, #1d1f23 100%);
   box-shadow:
-    inset 0 1.5px 1px rgb(255 255 255 / .24),
+    inset 0 1.5px 1px rgb(255 255 255 / .26),
     0 2.5px 0 #141518,
     0 4px 6px rgb(0 0 0 / .24);
   transition: transform 80ms ease;
 }
+/* Generous touch target around slim rubber pills */
+.gb-rubber-pill::after {
+  content: "";
+  position: absolute;
+  inset: -12px -6px;
+}
 .gb-rubber-pill:active { transform: translateY(1.5px) scale(.96); }
 
 .gb-pill-label {
-  font-size: 9px;
+  font-size: 9.5px;
   font-weight: 900;
   letter-spacing: .09em;
   color: #4f5056;
 }
 
 .gb-pill-sub {
-  font-size: 8px;
+  font-size: 8.5px;
   font-weight: 700;
   color: #706f67;
   white-space: nowrap;
 }
 
-/* Iconic Game Boy Color circular perforated dot-matrix speaker grille (bottom-right) */
+/* Iconic Game Boy Color circular perforated dot-matrix speaker grille tucked bottom-right */
 .gb-speaker-circle {
-  width: 68px;
-  height: 68px;
+  position: absolute;
+  right: 2px;
+  bottom: 0;
+  width: 76px;
+  height: 76px;
   border-radius: 50%;
   background:
-    radial-gradient(circle, #2a2c2f 2.1px, transparent 2.5px) 0 0 / 8.5px 8.5px,
+    radial-gradient(circle, #2a2c2f 2.2px, transparent 2.6px) 0 0 / 8.8px 8.8px,
     radial-gradient(circle at 50% 50%, rgb(0 0 0 / .07) 0%, transparent 72%);
   mask-image: radial-gradient(circle at 50% 50%, #000 58%, transparent 72%);
   -webkit-mask-image: radial-gradient(circle at 50% 50%, #000 58%, transparent 72%);
   opacity: .84;
+  pointer-events: none;
 }
 
 /* Dark Game Boy Midnight variant */
@@ -419,7 +462,7 @@
 :root[data-color-scheme='dark'] .gb-pill-sub { color: #8a948a; }
 :root[data-color-scheme='dark'] .gb-speaker-circle {
   background:
-    radial-gradient(circle, #060708 2.2px, transparent 2.6px) 0 0 / 8.5px 8.5px,
+    radial-gradient(circle, #060708 2.3px, transparent 2.7px) 0 0 / 8.8px 8.8px,
     radial-gradient(circle at 50% 50%, rgb(255 255 255 / .05) 0%, transparent 72%);
 }
 
