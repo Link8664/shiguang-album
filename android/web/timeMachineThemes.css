@@ -226,6 +226,8 @@
 .vt-frame-wrap {
   position: relative;
   width: min(100%, 286px);
+  perspective: 1150px;
+  touch-action: pan-y;
 }
 
 .vt-photo-frame {
@@ -255,33 +257,99 @@
   border-color: #7c644b;
 }
 
-/* Semi-transparent archival glassine vellum overlay (硫酸纸保护膜) */
+/* Dynamic shadow cast onto photo beneath the glassine vellum page */
+.vt-vellum-shadow {
+  position: absolute;
+  inset: -2px;
+  z-index: 2;
+  pointer-events: none;
+  border-radius: 4px;
+  background: linear-gradient(90deg, rgb(42 24 10 / .24) 0%, rgb(42 24 10 / .08) 38%, transparent 78%);
+  opacity: .9;
+  transition: opacity 620ms cubic-bezier(.22, .82, .25, 1), transform 620ms cubic-bezier(.22, .82, .25, 1);
+}
+.vt-vellum-shadow.is-lifted {
+  opacity: 0;
+  transform: scaleX(.18);
+  transform-origin: left center;
+}
+
+/* Realistic archival glassine vellum page with sweeping sheen & curled dog-ear corner */
 .vt-vellum-sheet {
   position: absolute;
-  inset: -4px;
+  inset: -5px;
   z-index: 3;
   display: flex;
   align-items: flex-end;
   justify-content: center;
   padding-bottom: 18px;
-  border: 1px solid rgb(225 212 186 / .8);
-  border-radius: 4px;
+  overflow: hidden;
+  border: 1px solid rgb(232 220 196 / .85);
+  border-radius: 2px 6px 6px 2px;
   background:
-    linear-gradient(125deg, rgb(255 253 246 / .72) 0%, rgb(245 238 224 / .58) 52%, rgb(255 250 238 / .74) 100%);
-  backdrop-filter: blur(5px) saturate(.75);
-  -webkit-backdrop-filter: blur(5px) saturate(.75);
+    radial-gradient(ellipse at 32% 24%, rgb(255 254 250 / .78) 0%, transparent 58%),
+    linear-gradient(122deg, rgb(255 253 247 / .78) 0%, rgb(246 239 224 / .66) 46%, rgb(255 251 242 / .82) 100%);
+  backdrop-filter: blur(5.5px) saturate(.74);
+  -webkit-backdrop-filter: blur(5.5px) saturate(.74);
   color: #5b3b20;
   font-family: "Shiguang Memory Serif", var(--app-display-font);
   font-size: 13px;
   letter-spacing: .16em;
   transform-origin: left center;
-  box-shadow: 6px 10px 24px rgb(60 36 16 / .18);
-  transition: transform 420ms cubic-bezier(.22, 1, .36, 1), opacity 320ms ease;
+  transform-style: preserve-3d;
+  box-shadow:
+    inset 12px 0 18px rgb(118 82 44 / .14),
+    inset -2px 0 6px rgb(255 253 248 / .65),
+    6px 10px 26px rgb(60 36 16 / .2);
+  transform: rotateY(0deg) skewY(0deg) scaleX(1);
+  transition:
+    transform 680ms cubic-bezier(.22, .78, .22, 1),
+    opacity 440ms cubic-bezier(.3, 0, .2, 1) 210ms,
+    box-shadow 560ms ease,
+    border-radius 520ms ease;
 }
+.vt-vellum-sheet__sheen {
+  position: absolute;
+  inset: -10% -35%;
+  pointer-events: none;
+  background: linear-gradient(108deg, transparent 34%, rgb(255 255 255 / .68) 49%, rgb(255 250 238 / .25) 56%, transparent 70%);
+  transform: translateX(-65%);
+  transition: transform 640ms cubic-bezier(.2, .72, .22, 1);
+}
+.vt-vellum-sheet__label {
+  position: relative;
+  z-index: 1;
+  text-shadow: 0 1px 0 rgb(255 253 246 / .85);
+}
+/* Delicate curled bottom-right page corner inviting touch */
+.vt-vellum-sheet__curl {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 34px;
+  height: 34px;
+  pointer-events: none;
+  background: linear-gradient(315deg, rgb(212 195 168 / .92) 0 46%, rgb(255 252 245 / .96) 48% 58%, transparent 59%);
+  box-shadow: -3px -3px 8px rgb(74 46 20 / .18);
+  border-top-left-radius: 8px;
+  transform-origin: bottom right;
+  animation: vt-curl-breathe 2.6s ease-in-out infinite;
+  transition: transform 280ms ease;
+}
+@keyframes vt-curl-breathe {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.12); }
+}
+.vt-vellum-sheet:active .vt-vellum-sheet__curl { transform: scale(1.38); }
 .vt-vellum-sheet.is-lifted {
   opacity: 0;
   pointer-events: none;
-  transform: perspective(700px) rotateY(-64deg) translateX(-14px);
+  border-radius: 2px 26px 26px 2px;
+  transform: rotateY(-116deg) skewY(-4.5deg) scaleX(.92);
+  box-shadow: -12px 14px 32px rgb(42 22 8 / .28);
+}
+.vt-vellum-sheet.is-lifted .vt-vellum-sheet__sheen {
+  transform: translateX(75%);
 }
 
 /* Dynamic Vintage City & Date Ink Postmark Stamp (复古邮戳) */
@@ -1491,6 +1559,14 @@
   font-weight: 600;
 }
 .nx-toggle:active { background: rgb(78 240 136 / .18); }
+
+.po-print-stage,
+.nx-monitor-bezel,
+.dl-viewport-row,
+.pt-vortex-wrap {
+  touch-action: pan-y;
+  user-select: none;
+}
 
 @media (prefers-reduced-motion: reduce) {
   .dl-flux__y, .pt-vial__bubble, .pt-vortex__ring--1, .pt-vortex__ring--2,

@@ -297,12 +297,10 @@ export default function PhotoViewer({
       >
         {canSwipeUpTrash && (
           <span className="photo-viewer__trash-hint" aria-hidden="true">
-            <svg className="photo-viewer__shredder-icon" viewBox="0 0 28 28" width="26" height="26" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M8.5 8.5V4.5a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v4" opacity=".82"/>
-              <rect x="4" y="8.5" width="20" height="8" rx="2.4"/>
-              <circle cx="20.4" cy="12.5" r="1.1" fill="currentColor" stroke="none"/>
-              <path d="M8.5 16.5l-.8 6.8M12.2 16.5l-.2 7.8M15.8 16.5l.4 7.4M19.5 16.5l1 6.4" className="photo-viewer__shredder-teeth"/>
-            </svg>
+            <span className="photo-viewer__shredder-mouth">
+              <span className="photo-viewer__shredder-teeth-bar" />
+            </span>
+            <span className="photo-viewer__shredder-led" />
           </span>
         )}
         {layered && companion && <PhotoViewerLayers key={photo.id} photo={photo} companion={companion} layout={layout}/>}
@@ -326,7 +324,13 @@ export default function PhotoViewer({
           />
         )}
         {lastTidied && onUndoTidied && (
-          <div className="photo-viewer__undo-bar" role="status">
+          <div
+            className="photo-viewer__undo-bar"
+            role="status"
+            onPointerDown={event => event.stopPropagation()}
+            onPointerUp={event => event.stopPropagation()}
+            onClick={event => event.stopPropagation()}
+          >
             <span>已粉碎移入待清理（{pendingTidyCount}）</span>
             <button type="button" onClick={() => onUndoTidied(lastTidied)}>撤销</button>
             {onOpenTidy && <button type="button" className="is-accent" onClick={onOpenTidy}>去清理</button>}

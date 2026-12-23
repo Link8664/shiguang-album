@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type MouseEvent, type PointerEvent } from 'react';
 import {
   Camera, ChevronLeft, ChevronRight, Eye, EyeOff, Images, Map, Radio,
   RotateCcw, Route, Settings, Sparkles, Zap,
@@ -9,6 +9,78 @@ import type { MemoryCoverDetails } from './MemoryCover';
 import { captureDay } from './photoDay';
 import type { CardHapticCue } from './haptics';
 import './timeMachineThemes.css';
+
+export function useStageSwipe({
+  enabled,
+  onPrev,
+  onNext,
+}: {
+  enabled: boolean;
+  onPrev: () => void;
+  onNext: () => void;
+}) {
+  const [dragX, setDragX] = useState(0);
+  const startRef = useRef<{ id: number; x: number; y: number; locked: boolean } | null>(null);
+  const suppressClickRef = useRef(false);
+  const clearTimerRef = useRef(0);
+
+  useEffect(() => () => window.clearTimeout(clearTimerRef.current), []);
+
+  const handlers = {
+    onPointerDown: (event: PointerEvent) => {
+      if (!enabled || !event.isPrimary) return;
+      startRef.current = { id: event.pointerId, x: event.clientX, y: event.clientY, locked: false };
+    },
+    onPointerMove: (event: PointerEvent) => {
+      const s = startRef.current;
+      if (!s || s.id !== event.pointerId) return;
+      const dx = event.clientX - s.x;
+      const dy = event.clientY - s.y;
+      if (!s.locked) {
+        if (Math.abs(dy) > 20 && Math.abs(dy) > Math.abs(dx)) {
+          startRef.current = null;
+          setDragX(0);
+          return;
+        }
+        if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.1) {
+          s.locked = true;
+          try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* ignore */ }
+        }
+      }
+      if (s.locked) {
+        setDragX(Math.max(-110, Math.min(110, dx)));
+      }
+    },
+    onPointerUp: (event: PointerEvent) => {
+      const s = startRef.current;
+      if (!s || s.id !== event.pointerId) return;
+      const dx = event.clientX - s.x;
+      const wasLocked = s.locked;
+      startRef.current = null;
+      setDragX(0);
+      if (wasLocked) {
+        suppressClickRef.current = true;
+        window.clearTimeout(clearTimerRef.current);
+        clearTimerRef.current = window.setTimeout(() => { suppressClickRef.current = false; }, 280);
+        if (dx <= -42) onNext();
+        else if (dx >= 42) onPrev();
+      }
+    },
+    onPointerCancel: () => {
+      startRef.current = null;
+      setDragX(0);
+    },
+    onClickCapture: (event: MouseEvent) => {
+      if (suppressClickRef.current) {
+        suppressClickRef.current = false;
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    },
+  };
+
+  return { dragX, handlers };
+}
 
 export type CustomThemeStageProps = {
   photo?: Photo;
@@ -80,7 +152,7 @@ function stampDate(photo?: Photo): string {
 }
 
 /* ============================================================================
- * 1. VINTAGE LEATHER PHOTO JOURNAL STAGE (怀旧手账：硫酸纸保护膜 + 城市邮戳 + 火漆)
+ * 1. VINTAGE LEATHER PHOTO JOURNAL STAGE (怀旧手账：拟真硫酸纸翻页 + 城市邮戳 + 火漆)
  * ============================================================================ */
 export function VintageAlbumStage({
   photo,
@@ -109,20 +181,31 @@ export function VintageAlbumStage({
     action();
   };
 
+  const swipe = useStageSwipe({
+    enabled: photos.length > 1,
+    onPrev: () => triggerFlip('prev', () => { onHaptic?.('card-swipe'); onMove(-1); }),
+    onNext: () => {
+      if (!vellumOpen) {
+        onHaptic?.('card-swipe');
+        setVellumOpen(true);
+        return;
+      }
+      triggerFlip('next', () => { onHaptic?.('card-swipe'); onMove(1); });
+    },
+  });
+
   const yearLabel = (photo && captureDay(photo)?.slice(0, 4)) || 'ARCHIVE';
   const captionParts = [details?.city, details?.season, details?.weather?.label].filter(Boolean);
   const postmarkCity = (details?.city || 'SHIGUANG').slice(0, 8).toUpperCase();
 
   return (
     <div className="tm-stage tm-vintage">
-      {/* Left stitched saddle-leather book spine */}
       <aside className="vt-spine" aria-hidden="true">
         <span className="vt-spine__band" />
         <span className="vt-spine__foil">拾光 · {yearLabel}</span>
         <span className="vt-spine__band" />
       </aside>
 
-      {/* Open archival linen album page with glassine vellum, city postmark & wax seal */}
       <div className="vt-book-body">
         <header className="vt-topbar">
           <div className="vt-folio-mark">
@@ -155,10 +238,13 @@ export function VintageAlbumStage({
           </div>
         </header>
 
-        <div className={`vt-page-sheet${flipping ? ` is-flip-${flipping}` : ''}`}>
+        <div
+          className={`vt-page-sheet${flipping ? ` is-flip-${flipping}` : ''}`}
+          style={swipe.dragX ? { transform: `translateX(${swipe.dragX * 0.25}px) rotate(${swipe.dragX * 0.015}deg)` } : undefined}
+          {...swipe.handlers}
+        >
           <span className="vt-page-stack" aria-hidden="true" />
 
-          {/* Crimson wax seal shuffle stamp */}
           <button
             type="button"
             className="vt-wax-seal"
@@ -182,21 +268,23 @@ export function VintageAlbumStage({
                   <span className="vt-corner vt-corner--tr" aria-hidden="true" />
                   <span className="vt-corner vt-corner--bl" aria-hidden="true" />
                   <span className="vt-corner vt-corner--br" aria-hidden="true" />
-                  <img src={photo.src || photo.thumbnail} alt={photo.title} decoding="async" />
+                  <img src={photo.src || photo.thumbnail} alt={photo.title} decoding="async" draggable="false" />
                 </button>
 
-                {/* Translucent glassine vellum overlay that lifts open smoothly */}
+                {/* Delicate physical glassine vellum overlay with curled corner, sheen & cast shadow */}
+                <div className={`vt-vellum-shadow${vellumOpen ? ' is-lifted' : ''}`} aria-hidden="true" />
                 <button
                   type="button"
                   className={`vt-vellum-sheet${vellumOpen ? ' is-lifted' : ''}`}
-                  aria-label="掀开硫酸纸查看照片"
+                  aria-label="轻触或左滑掀开硫酸纸查看照片"
                   tabIndex={vellumOpen ? -1 : 0}
                   onClick={() => { onHaptic?.('card-swipe'); setVellumOpen(true); }}
                 >
-                  <span>轻触掀开硫酸纸</span>
+                  <span className="vt-vellum-sheet__sheen" aria-hidden="true" />
+                  <span className="vt-vellum-sheet__label">轻触掀开硫酸纸</span>
+                  <span className="vt-vellum-sheet__curl" aria-hidden="true" />
                 </button>
 
-                {/* Dynamic City & Date Vintage Ink Postmark */}
                 <div className="vt-postmark" aria-hidden="true">
                   <span className="vt-postmark__ring">
                     <b>{postmarkCity}</b>
@@ -215,7 +303,6 @@ export function VintageAlbumStage({
           )}
         </div>
 
-        {/* Tactile brass & leather page-turn & travel bar */}
         <footer className="vt-controls" aria-label="手账翻页与工具">
           <button
             type="button"
@@ -260,7 +347,7 @@ export function VintageAlbumStage({
 }
 
 /* ============================================================================
- * 2. POLAROID SX-70 INSTANT CAMERA STAGE (拍立得：快门闪光 + 吐片 + 化学显影)
+ * 2. POLAROID SX-70 INSTANT CAMERA STAGE (拍立得：快门闪光 + 吐片 + 化学显影 + 左右滑动)
  * ============================================================================ */
 export function PolaroidCameraStage({
   photo,
@@ -301,12 +388,17 @@ export function PolaroidCameraStage({
     action();
   };
 
+  const swipe = useStageSwipe({
+    enabled: photos.length > 1,
+    onPrev: () => triggerShutter(() => { onHaptic?.('card-swipe'); onMove(-1); }, false),
+    onNext: () => triggerShutter(() => { onHaptic?.('card-swipe'); onMove(1); }, false),
+  });
+
   const remaining = Math.max(0, photos.length - index);
   const metaLine = [details?.city, details?.weather?.label].filter(Boolean).join(' · ');
 
   return (
     <div className={`tm-stage tm-polaroid${flashing ? ' is-flashing' : ''}`}>
-      {/* Top SX-70 silver & pebble-leather camera housing */}
       <header className="po-camera-head">
         <div className="po-top-chrome">
           <div className="po-brand">
@@ -322,7 +414,6 @@ export function PolaroidCameraStage({
         </div>
 
         <div className="po-body-deck">
-          {/* Optical glass lens viewfinder -> opens full photo */}
           <button
             type="button"
             className="po-lens"
@@ -339,7 +430,6 @@ export function PolaroidCameraStage({
             <small>{developing ? '显影中 · DEVELOPING' : '就绪 · READY'}</small>
           </div>
 
-          {/* Iconic tactile red physical shutter button -> ejects & develops random photo */}
           <button
             type="button"
             className="po-shutter-btn"
@@ -354,17 +444,20 @@ export function PolaroidCameraStage({
         <div className="po-eject-slot" aria-hidden="true" />
       </header>
 
-      {/* Instant print emerging from the slot with chemical developing effect */}
-      <section className="po-print-stage">
+      <section className="po-print-stage" {...swipe.handlers}>
         {photo ? (
-          <div key={`${photo.id}-${ejectKey}`} className={`po-print-card${developing ? ' is-developing' : ''}`}>
+          <div
+            key={`${photo.id}-${ejectKey}`}
+            className={`po-print-card${developing ? ' is-developing' : ''}`}
+            style={swipe.dragX ? { transform: `translateX(${swipe.dragX * 0.48}px) rotate(${swipe.dragX * 0.045}deg)` } : undefined}
+          >
             <button
               type="button"
               className="po-print-photo"
               onClick={() => { onHaptic?.('pinch-open'); onOpenPhoto(photo); }}
               aria-label={`打开 ${niceDate(photo)} 原图`}
             >
-              <img src={photo.src || photo.thumbnail} alt={photo.title} decoding="async" />
+              <img src={photo.src || photo.thumbnail} alt={photo.title} decoding="async" draggable="false" />
               <span className="po-dev-veil" aria-hidden="true" />
             </button>
             <div className="po-print-chin">
@@ -387,7 +480,6 @@ export function PolaroidCameraStage({
         )}
       </section>
 
-      {/* Chrome & leather camera bottom transport deck */}
       <footer className="po-controls" aria-label="拍立得相纸操控栏">
         <button
           type="button"
@@ -424,7 +516,7 @@ export function PolaroidCameraStage({
 }
 
 /* ============================================================================
- * 3. STEINS;GATE NIXIE DIVERGENCE METER STAGE (世界线仪：辉光管变动率 + CRT)
+ * 3. STEINS;GATE NIXIE DIVERGENCE METER STAGE (世界线仪：辉光管变动率 + CRT + 左右滑动)
  * ============================================================================ */
 export function NixieDivergenceStage({
   photo,
@@ -478,6 +570,12 @@ export function NixieDivergenceStage({
     action();
   };
 
+  const swipe = useStageSwipe({
+    enabled: photos.length > 1,
+    onPrev: () => triggerWorldlineShift(() => { onHaptic?.('card-swipe'); onMove(-1); }),
+    onNext: () => triggerWorldlineShift(() => { onHaptic?.('card-swipe'); onMove(1); }),
+  });
+
   return (
     <div className={`tm-stage tm-nixie${shifting ? ' is-shifting' : ''}`}>
       <header className="nx-topbar">
@@ -502,7 +600,6 @@ export function NixieDivergenceStage({
         </div>
       </header>
 
-      {/* Glowing 7-tube Nixie Divergence Meter rack */}
       <section className="nx-meter-chassis" aria-label={`当前世界线变动率 ${displayDiv}`}>
         <div className="nx-tubes">
           {displayDiv.split('').map((ch, idx) => (
@@ -518,17 +615,17 @@ export function NixieDivergenceStage({
         </div>
       </section>
 
-      {/* Recessed phosphor CRT Lab Monitor */}
-      <section className={`nx-monitor-bezel${crtScanlines ? ' has-crt' : ''}`}>
+      <section className={`nx-monitor-bezel${crtScanlines ? ' has-crt' : ''}`} {...swipe.handlers}>
         <button
           type="button"
           className="nx-crt-screen"
+          style={swipe.dragX ? { transform: `translateX(${swipe.dragX * 0.35}px)` } : undefined}
           onClick={() => { if (photo) { onHaptic?.('pinch-open'); onOpenPhoto(photo); } }}
           aria-label={photo ? `查看世界线 ${targetDiv} 照片` : emptyLabel}
         >
           {photo ? (
             <>
-              <img src={photo.src || photo.thumbnail} alt={photo.title} decoding="async" />
+              <img src={photo.src || photo.thumbnail} alt={photo.title} decoding="async" draggable="false" />
               {crtScanlines && <span className="nx-scanlines" aria-hidden="true" />}
               <span className="nx-crt-hud">
                 <span>{details?.city || 'ATTR-FIELD α'}</span>
@@ -541,7 +638,6 @@ export function NixieDivergenceStage({
         </button>
       </section>
 
-      {/* Heavy industrial metal D-Mail console deck */}
       <footer className="nx-deck" aria-label="世界线控制面板">
         <div className="nx-primary-row">
           <button
@@ -590,7 +686,7 @@ export function NixieDivergenceStage({
 }
 
 /* ============================================================================
- * 4. BACK TO THE FUTURE — DeLorean DMC-12 TIME CIRCUITS STAGE (回到未来 + 火焰电弧)
+ * 4. BACK TO THE FUTURE — DeLorean DMC-12 TIME CIRCUITS STAGE (回到未来 + 左右滑动)
  * ============================================================================ */
 export function DeLoreanStage({
   photo,
@@ -630,6 +726,12 @@ export function DeLoreanStage({
     fn();
   };
 
+  const swipe = useStageSwipe({
+    enabled: photos.length > 1,
+    onPrev: () => triggerJump(() => { onHaptic?.('card-swipe'); onMove(-1); }),
+    onNext: () => triggerJump(() => { onHaptic?.('card-swipe'); onMove(1); }),
+  });
+
   const renderRow = (
     tone: 'red' | 'green' | 'amber',
     label: string,
@@ -662,7 +764,7 @@ export function DeLoreanStage({
         {renderRow('amber', 'LAST TIME DEPARTED · 上一跳', departed)}
       </section>
 
-      <section className="dl-viewport-row">
+      <section className="dl-viewport-row" {...swipe.handlers}>
         <div className="dl-flux" aria-hidden="true">
           <svg viewBox="0 0 36 86" className="dl-flux__svg">
             <rect x="2" y="2" width="32" height="82" rx="6" fill="#15191f" stroke="#5b6573" strokeWidth="1.5" />
@@ -677,13 +779,13 @@ export function DeLoreanStage({
         <button
           type="button"
           className="dl-monitor"
+          style={swipe.dragX ? { transform: `translateX(${swipe.dragX * 0.35}px)` } : undefined}
           onClick={() => { if (photo) { onHaptic?.('pinch-open'); onOpenPhoto(photo); } }}
           aria-label={photo ? `打开 ${niceDate(photo)} 原图` : emptyLabel}
         >
           {photo ? (
             <>
-              <img src={photo.src || photo.thumbnail} alt={photo.title} decoding="async" />
-              {/* Twin blazing tire-fire streaks & electric flash on 88 MPH jump */}
+              <img src={photo.src || photo.thumbnail} alt={photo.title} decoding="async" draggable="false" />
               <span className="dl-fire-track dl-fire-track--l" aria-hidden="true" />
               <span className="dl-fire-track dl-fire-track--r" aria-hidden="true" />
               <span className="dl-monitor__hud">
@@ -743,7 +845,7 @@ export function DeLoreanStage({
 }
 
 /* ============================================================================
- * 5. RICK & MORTY — INTERDIMENSIONAL PORTAL GUN STAGE (跨维度传送门枪 + 旋涡吞吐)
+ * 5. RICK & MORTY — INTERDIMENSIONAL PORTAL GUN STAGE (跨维度传送门枪 + 左右滑动)
  * ============================================================================ */
 export function PortalGunStage({
   photo,
@@ -771,6 +873,12 @@ export function PortalGunStage({
     fn();
   };
 
+  const swipe = useStageSwipe({
+    enabled: photos.length > 1,
+    onPrev: () => triggerWarp(() => { onHaptic?.('card-swipe'); onMove(-1); }),
+    onNext: () => triggerWarp(() => { onHaptic?.('card-swipe'); onMove(1); }),
+  });
+
   const dim = dimensionCode(photo);
 
   return (
@@ -790,7 +898,7 @@ export function PortalGunStage({
         </button>
       </header>
 
-      <section className="pt-vortex-wrap">
+      <section className="pt-vortex-wrap" {...swipe.handlers}>
         <div className="pt-vortex" aria-hidden="true">
           <span className="pt-vortex__ring pt-vortex__ring--1" />
           <span className="pt-vortex__ring pt-vortex__ring--2" />
@@ -799,11 +907,12 @@ export function PortalGunStage({
         <button
           type="button"
           className="pt-portal-window"
+          style={swipe.dragX ? { transform: `translateX(${swipe.dragX * 0.42}px) rotate(${swipe.dragX * 0.14}deg)` } : undefined}
           onClick={() => { if (photo) { onHaptic?.('pinch-open'); onOpenPhoto(photo); } }}
           aria-label={photo ? `进入维度 ${dim} 查看原图` : emptyLabel}
         >
           {photo ? (
-            <img src={photo.src || photo.thumbnail} alt={photo.title} decoding="async" />
+            <img src={photo.src || photo.thumbnail} alt={photo.title} decoding="async" draggable="false" />
           ) : (
             <span className="pt-empty">{emptyLabel}</span>
           )}

@@ -5,6 +5,7 @@ import { formatPhotoDate } from '../../src/lib/photos';
 import type { MemoryCoverDetails } from './MemoryCover';
 import { captureDay } from './photoDay';
 import type { CardHapticCue } from './haptics';
+import { useStageSwipe } from './TimeMachineThemes';
 import './gameBoyConsole.css';
 
 type LcdMode = 'dmg' | 'snake' | 'gbc';
@@ -471,6 +472,12 @@ export default function GameBoyConsole({
     }
   };
 
+  const lcdSwipe = useStageSwipe({
+    enabled: photos.length > 1 || mode === 'snake',
+    onPrev: () => handleDpad('left'),
+    onNext: () => handleDpad('right'),
+  });
+
   const modeLabel = mode === 'dmg' ? 'DMG 绿屏' : mode === 'snake' ? '贪吃蛇轨迹' : 'GBC 彩屏';
 
   return (
@@ -498,8 +505,15 @@ export default function GameBoyConsole({
             className={`gb-lcd-frame${flash ? ' is-flashing' : ''}`}
             onClick={handleButtonA}
             aria-label={mode === 'snake' ? '查看当前贪吃蛇足迹照片' : '打开像素屏幕中的原图'}
+            {...lcdSwipe.handlers}
           >
-            <canvas ref={canvasRef} width={LCD_W} height={LCD_H} className="gb-lcd-canvas" />
+            <canvas
+              ref={canvasRef}
+              width={LCD_W}
+              height={LCD_H}
+              className="gb-lcd-canvas"
+              style={lcdSwipe.dragX ? { transform: `translateX(${lcdSwipe.dragX * 0.25}px)` } : undefined}
+            />
             <span className="gb-lcd-grid" aria-hidden="true" />
           </button>
         </div>

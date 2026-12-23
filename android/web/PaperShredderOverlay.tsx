@@ -382,6 +382,69 @@ export default function PaperShredderOverlay({
         }
       }
 
+      // Draw the horizontal brushed-gunmetal shredder feed slot across the top during shatter
+      {
+        const headW = Math.min(stageW - 24, Math.max(pW + 22, 220));
+        const headLeft = (stageW - headW) * 0.5;
+        const headH = 26;
+        const slotY = Math.max(20, Math.min(pTop + 4, 48));
+        const yTop = slotY - headH * 0.5;
+        const headAlpha = u < 0.72 ? 1 : Math.max(0, 1 - (u - 0.72) / 0.28);
+        if (headAlpha > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = headAlpha;
+          const dropGrad = ctx.createLinearGradient(0, yTop + headH, 0, yTop + headH + 18);
+          dropGrad.addColorStop(0, 'rgba(0,0,0,0.48)');
+          dropGrad.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.fillStyle = dropGrad;
+          ctx.fillRect(headLeft + 6, yTop + headH - 2, headW - 12, 18);
+
+          ctx.beginPath();
+          ctx.roundRect(headLeft, yTop, headW, headH, 8);
+          const bodyGrad = ctx.createLinearGradient(0, yTop, 0, yTop + headH);
+          bodyGrad.addColorStop(0, '#444b49');
+          bodyGrad.addColorStop(0.24, '#2d3331');
+          bodyGrad.addColorStop(0.76, '#1a1e1d');
+          bodyGrad.addColorStop(1, '#111413');
+          ctx.fillStyle = bodyGrad;
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+          ctx.lineWidth = 1;
+          ctx.stroke();
+
+          const mouthX = headLeft + 14;
+          const mouthW = headW - 28;
+          const mouthH = 6;
+          const mouthY = slotY - mouthH * 0.5 + 1;
+          ctx.beginPath();
+          ctx.roundRect(mouthX, mouthY, mouthW, mouthH, 3);
+          ctx.fillStyle = '#060807';
+          ctx.fill();
+
+          ctx.strokeStyle = 'rgba(255,216,192,0.34)';
+          ctx.lineWidth = 1;
+          for (let tx = mouthX + 10; tx < mouthX + mouthW - 6; tx += 12) {
+            ctx.beginPath();
+            ctx.moveTo(tx, mouthY + 1);
+            ctx.lineTo(tx, mouthY + mouthH - 1);
+            ctx.stroke();
+          }
+
+          const pulse = 0.72 + 0.28 * Math.sin((elapsed / 1000) * 40);
+          const ledX = headLeft + headW - 10;
+          const ledY = yTop + 8;
+          ctx.beginPath();
+          ctx.arc(ledX, ledY, 2.5, 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(255,90,58,${pulse.toFixed(3)})`;
+          ctx.fill();
+          ctx.beginPath();
+          ctx.arc(ledX, ledY, 6, 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(255,90,58,${(pulse * 0.28).toFixed(3)})`;
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+
       ctx.restore();
 
       if (u < 1) {
