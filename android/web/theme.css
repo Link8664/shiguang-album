@@ -89,45 +89,49 @@
   --map-trail: #e59b79;
 }
 
-:root[data-skin='ocean'] {
-  --app-canvas:#e8f0f1; --app-surface:#f7fbfa; --app-surface-raised:#fff; --app-soft-surface:#e2edef; --app-text:#172b32;
-  --app-muted:#587078; --app-control:#315d69; --app-control-fill:#e0ebec; --app-line:#cfddde;
-  --app-link:#966526; --app-accent:#174655; --app-accent-alt:#d49d4f; --app-selected:#d9e9eb;
-  --app-warning:#f6ead4; --app-warning-text:#68491d; --app-playback:#dcebef; --app-playback-text:#285560;
-  --app-photo:#e1e9e9; --app-handle:#28474f; --app-settings-card:#e0ebec; --app-focus:#c7832c;
-  --app-snackbar:#173f4a; --app-snackbar-text:#edf8f8; --app-snackbar-action:#f0c77e;
-  --map-bg:#dbeaec; --map-control-bg:#f8fcfbed; --map-attribution:#f8fcfbd9; --map-attribution-text:#435e65;
-  --map-water:#c4dfe3; --map-land:#e4ece7; --map-border:#adbec0; --map-selection:#1e6070; --map-selection-fill:#66a1ad; --map-trail:#c48735;
+:root[data-skin='polaroid'] {
+  --app-canvas:#ece9e2; --app-surface:#faf8f3; --app-surface-raised:#ffffff; --app-soft-surface:#e6e2d8;
+  --app-display-font:"Noto Serif SC","Songti SC",Georgia,serif;
+  --app-text:#1f2124; --app-muted:#61656c; --app-control:#2b2e33; --app-control-fill:#e3dfd5; --app-line:#d0cac0;
+  --app-link:#d42d26; --app-accent:#d93025; --app-accent-alt:#e99a1e; --app-selected:#f7e2df;
+  --app-warning:#f8ecd2; --app-warning-text:#6c4814; --app-playback:#efeae0; --app-playback-text:#2c2520;
+  --app-photo:#e1ddd3; --app-handle:#474a50; --app-button-fg:#ffffff; --app-settings-card:#e7e3da; --app-focus:#d93025;
+  --app-snackbar:#232529; --app-snackbar-text:#f8f6f0; --app-snackbar-action:#f5b43c;
+  --map-bg:#e3dfd6; --map-control-bg:#faf8f3f0; --map-attribution:#faf8f3dd; --map-attribution-text:#555860;
+  --map-water:#c8dce2; --map-land:#efeae0; --map-border:#beb8ac; --map-selection:#d93025; --map-selection-fill:#e47668; --map-trail:#d93025;
 }
-:root[data-skin='graphite'] {
-  --app-canvas:#ecebe7; --app-surface:#faf9f5; --app-surface-raised:#fff; --app-soft-surface:#e8e7e2; --app-text:#272a29;
-  --app-muted:#686d6b; --app-control:#525a57; --app-control-fill:#e7e6e1; --app-line:#d8d6cf;
-  --app-link:#8a503d; --app-accent:#343737; --app-accent-alt:#ad735d; --app-selected:#e1e3df;
-  --app-warning:#f1e8d6; --app-warning-text:#625033; --app-playback:#e5e9e7; --app-playback-text:#485552;
-  --app-photo:#e3e3df; --app-handle:#343737; --app-settings-card:#e7e6e1; --app-focus:#ad735d;
-  --app-snackbar:#303432; --app-snackbar-text:#f7f7f3; --app-snackbar-action:#e2af97;
-  --map-bg:#e1e5e3; --map-control-bg:#faf9f4ed; --map-attribution:#faf9f4d9; --map-attribution-text:#555d59;
-  --map-water:#d4dfdf; --map-land:#e9e7df; --map-border:#babdb9; --map-selection:#4d5b57; --map-selection-fill:#879792; --map-trail:#a66750;
+:root[data-skin='polaroid'][data-color-scheme='dark'] {
+  --app-canvas:#141517; --app-surface:#1d1e22; --app-surface-raised:#25272c; --app-soft-surface:#2a2c32;
+  --app-display-font:"Noto Serif SC","Songti SC",Georgia,serif;
+  --app-text:#f3f1ec; --app-muted:#a9adb5; --app-control:#e2e0da; --app-control-fill:#30333a; --app-line:#41454f;
+  --app-link:#ff6d59; --app-accent:#f0493a; --app-accent-alt:#f5b43c; --app-selected:#3c2322;
+  --app-warning:#3a2f1d; --app-warning-text:#f4d498; --app-playback:#282a30; --app-playback-text:#f0ebe0;
+  --app-photo:#2a2c31; --app-handle:#a0a5af; --app-button-fg:#ffffff; --app-settings-card:#26282e; --app-focus:#ff6d59;
+  --app-snackbar:#efece4; --app-snackbar-text:#1b1d20; --app-snackbar-action:#c92c21;
+  --map-bg:#181a1e; --map-control-bg:#25272df0; --map-attribution:#1c1e23eb; --map-attribution-text:#b8bcc4;
+  --map-water:#192930; --map-land:#282a2f; --map-border:#4b505a; --map-selection:#f0493a; --map-selection-fill:#b8493c; --map-trail:#ff5c48;
 }
-:root[data-skin='ocean'][data-color-scheme='dark'] {
-  --app-canvas:#0e171a; --app-surface:#142024; --app-surface-raised:#1a292e; --app-soft-surface:#223238; --app-text:#e7f0f1;
-  --app-muted:#a8bbc0; --app-control:#c9dfe3; --app-control-fill:#26373c; --app-line:#374b51;
-  --app-link:#efc27b; --app-accent:#9fd5df; --app-accent-alt:#e4b45e; --app-selected:#24444d;
-  --app-warning:#3b3122; --app-warning-text:#f0d39d; --app-playback:#1d3840; --app-playback-text:#c1e0e5;
-  --app-photo:#223136; --app-handle:#a7bdc2; --app-button-fg:#0c2930; --app-settings-card:#223238;
-  --app-focus:#efc27b; --app-snackbar:#dcebed; --app-snackbar-text:#123038; --app-snackbar-action:#865916;
-  --map-bg:#102125; --map-control-bg:#1e3035ed; --map-attribution:#14282deb; --map-attribution-text:#bdd0d4;
-  --map-water:#102b33; --map-land:#243338; --map-border:#465c61; --map-selection:#9fd5df; --map-selection-fill:#5ba0ae; --map-trail:#e7b45d;
+:root[data-skin='nixie'] {
+  --app-canvas:#1c1714; --app-surface:#251f1a; --app-surface-raised:#2f2720; --app-soft-surface:#2d251e;
+  --app-display-font:"JetBrains Mono","SFMono-Regular",ui-monospace,"Noto Sans SC",monospace;
+  --app-text:#f5e5d0; --app-muted:#bfa184; --app-control:#ffd2a1; --app-control-fill:#382d24; --app-line:#524032;
+  --app-link:#ff8a3d; --app-accent:#ff6b1a; --app-accent-alt:#4ef088; --app-selected:#452c1b;
+  --app-warning:#3d2d18; --app-warning-text:#ffd180; --app-playback:#222820; --app-playback-text:#8dffb0;
+  --app-photo:#2a221c; --app-handle:#c8986b; --app-button-fg:#1a0d04; --app-settings-card:#2b231c; --app-focus:#ff7a29;
+  --app-snackbar:#ffeed8; --app-snackbar-text:#1f1309; --app-snackbar-action:#c94b0c;
+  --map-bg:#141a15; --map-control-bg:#241e18f0; --map-attribution:#1b1612eb; --map-attribution-text:#c4a688;
+  --map-water:#10221c; --map-land:#1e261f; --map-border:#3f4d3d; --map-selection:#ff7a29; --map-selection-fill:#b8581d; --map-trail:#4ef088;
 }
-:root[data-skin='graphite'][data-color-scheme='dark'] {
-  --app-canvas:#111312; --app-surface:#1a1d1c; --app-surface-raised:#222524; --app-soft-surface:#292c2a; --app-text:#ececea;
-  --app-muted:#b4b6b3; --app-control:#d0d2cf; --app-control-fill:#303332; --app-line:#424543;
-  --app-link:#e4ad97; --app-accent:#d5d9d6; --app-accent-alt:#cf927a; --app-selected:#393d3b;
-  --app-warning:#393328; --app-warning-text:#e8d4a9; --app-playback:#2b3331; --app-playback-text:#d0dad6;
-  --app-photo:#292c2b; --app-handle:#b8bbb8; --app-button-fg:#202321; --app-settings-card:#292c2a;
-  --app-focus:#e0a48c; --app-snackbar:#e8e9e6; --app-snackbar-text:#292c2a; --app-snackbar-action:#874c37;
-  --map-bg:#1b2221; --map-control-bg:#292e2ced; --map-attribution:#202523eb; --map-attribution-text:#c7cac7;
-  --map-water:#1c2a2d; --map-land:#303432; --map-border:#535957; --map-selection:#d5d9d6; --map-selection-fill:#939b97; --map-trail:#d29178;
+:root[data-skin='nixie'][data-color-scheme='dark'] {
+  --app-canvas:#0f0c0a; --app-surface:#18130f; --app-surface-raised:#211a14; --app-soft-surface:#261e17;
+  --app-display-font:"JetBrains Mono","SFMono-Regular",ui-monospace,"Noto Sans SC",monospace;
+  --app-text:#f8e8d4; --app-muted:#b99a7c; --app-control:#ffd4a6; --app-control-fill:#31261e; --app-line:#47372b;
+  --app-link:#ff9247; --app-accent:#ff7020; --app-accent-alt:#4ef088; --app-selected:#422716;
+  --app-warning:#382814; --app-warning-text:#ffd285; --app-playback:#16241a; --app-playback-text:#7efca6;
+  --app-photo:#221b15; --app-handle:#b9895d; --app-button-fg:#190c03; --app-settings-card:#211a14; --app-focus:#ff8533;
+  --app-snackbar:#f8e8d4; --app-snackbar-text:#1c1108; --app-snackbar-action:#c94b0c;
+  --map-bg:#0d1410; --map-control-bg:#1d1712f0; --map-attribution:#14100ceb; --map-attribution-text:#be9f80;
+  --map-water:#0b1c17; --map-land:#161f18; --map-border:#334535; --map-selection:#ff7d2e; --map-selection-fill:#b35219; --map-trail:#4ef088;
 }
 :root[data-skin='vintage'] {
   --app-canvas:#f0e6d2; --app-surface:#fbf5e8; --app-surface-raised:#fffaf0; --app-soft-surface:#e9dcc3;
@@ -173,25 +177,49 @@
   --map-bg:#101f11; --map-control-bg:#1c311ded; --map-attribution:#122413eb; --map-attribution-text:#9fc26c;
   --map-water:#132a17; --map-land:#213722; --map-border:#40663b; --map-selection:#9bbc0f; --map-selection-fill:#5e8b24; --map-trail:#b9e14c;
 }
-:root[data-skin='sakura'] {
-  --app-canvas:#f6ecf0; --app-surface:#fff9fb; --app-surface-raised:#fff; --app-soft-surface:#f0e1e7;
-  --app-text:#301d26; --app-muted:#7a5b68; --app-control:#6c374c; --app-control-fill:#eedde4; --app-line:#e0c9d3;
-  --app-link:#a84166; --app-accent:#7d3350; --app-accent-alt:#d87898; --app-selected:#edd9e2;
-  --app-warning:#f8e6d5; --app-warning-text:#714526; --app-playback:#f2e2e8; --app-playback-text:#6c2e47;
-  --app-photo:#ecdee4; --app-handle:#7c435a; --app-button-fg:#fff8fa; --app-settings-card:#efe0e6; --app-focus:#c95c82;
-  --app-snackbar:#4a2031; --app-snackbar-text:#fdf2f6; --app-snackbar-action:#f6b3c9;
-  --map-bg:#f0e3e8; --map-control-bg:#fff9fbed; --map-attribution:#fff9fbd9; --map-attribution-text:#6d4e5b;
-  --map-water:#d6e3ea; --map-land:#f5eaee; --map-border:#cbb4be; --map-selection:#7d3350; --map-selection-fill:#c97896; --map-trail:#bf4c75;
+:root[data-skin='delorean'] {
+  --app-canvas:#cfd4da; --app-surface:#e6eaee; --app-surface-raised:#f4f6f8; --app-soft-surface:#d9dfe5;
+  --app-display-font:"JetBrains Mono","SFMono-Regular",ui-monospace,"Noto Sans SC",monospace;
+  --app-text:#161b22; --app-muted:#4f5a67; --app-control:#222b36; --app-control-fill:#c8cfd8; --app-line:#aeb7c2;
+  --app-link:#c93818; --app-accent:#d93c1a; --app-accent-alt:#15943c; --app-selected:#f2dad3;
+  --app-warning:#f8e7c5; --app-warning-text:#73420a; --app-playback:#dde3e9; --app-playback-text:#1c2530;
+  --app-photo:#c4cbd3; --app-handle:#3a4552; --app-button-fg:#fff; --app-settings-card:#d5dce3; --app-focus:#ff5a2b;
+  --app-snackbar:#181d24; --app-snackbar-text:#f0f4f8; --app-snackbar-action:#ff9447;
+  --map-bg:#cbd2d9; --map-control-bg:#eef1f5ed; --map-attribution:#eef1f5d9; --map-attribution-text:#46525f;
+  --map-water:#b5c5d4; --map-land:#dde2e7; --map-border:#9aa4b0; --map-selection:#d93c1a; --map-selection-fill:#e87452; --map-trail:#ff5624;
 }
-:root[data-skin='sakura'][data-color-scheme='dark'] {
-  --app-canvas:#161014; --app-surface:#20171d; --app-surface-raised:#281d24; --app-soft-surface:#30222b;
-  --app-text:#f4e9ee; --app-muted:#c1a7b3; --app-control:#e2c4d1; --app-control-fill:#382832; --app-line:#4e3a46;
-  --app-link:#f1a9c2; --app-accent:#eaa2bc; --app-accent-alt:#d97f9f; --app-selected:#472c3a;
-  --app-warning:#3c2d24; --app-warning-text:#f1d0b2; --app-playback:#36222d; --app-playback-text:#f0cedc;
-  --app-photo:#31232c; --app-handle:#c2a4b2; --app-button-fg:#2c121e; --app-settings-card:#2e2129; --app-focus:#f1a9c2;
-  --app-snackbar:#f2e1e8; --app-snackbar-text:#341724; --app-snackbar-action:#9c385c;
-  --map-bg:#1c1419; --map-control-bg:#2d2028ed; --map-attribution:#22181eeb; --map-attribution-text:#cfb8c2;
-  --map-water:#202730; --map-land:#2f222a; --map-border:#58424f; --map-selection:#eaa2bc; --map-selection-fill:#aa647e; --map-trail:#ee8eb0;
+:root[data-skin='delorean'][data-color-scheme='dark'] {
+  --app-canvas:#0d1015; --app-surface:#161b22; --app-surface-raised:#1f252e; --app-soft-surface:#232a34;
+  --app-display-font:"JetBrains Mono","SFMono-Regular",ui-monospace,"Noto Sans SC",monospace;
+  --app-text:#edf2f7; --app-muted:#9aa6b4; --app-control:#d5dde6; --app-control-fill:#2a323e; --app-line:#3b4654;
+  --app-link:#ff7b47; --app-accent:#ff5a2b; --app-accent-alt:#34e86a; --app-selected:#3a241f;
+  --app-warning:#3a2b14; --app-warning-text:#ffcb66; --app-playback:#1e2630; --app-playback-text:#d8e4ef;
+  --app-photo:#252c36; --app-handle:#909dac; --app-button-fg:#12151a; --app-settings-card:#202731; --app-focus:#ff7b47;
+  --app-snackbar:#e6ecf2; --app-snackbar-text:#141920; --app-snackbar-action:#c93818;
+  --map-bg:#11161d; --map-control-bg:#212934ed; --map-attribution:#161c24eb; --map-attribution-text:#a8b4c2;
+  --map-water:#13212e; --map-land:#202730; --map-border:#404c5b; --map-selection:#ff6e42; --map-selection-fill:#b84c2c; --map-trail:#ff7a33;
+}
+:root[data-skin='portal'] {
+  --app-canvas:#e6eee9; --app-surface:#f5faf7; --app-surface-raised:#ffffff; --app-soft-surface:#dceae1;
+  --app-display-font:"JetBrains Mono","SFMono-Regular",ui-monospace,"Noto Sans SC",monospace;
+  --app-text:#13241a; --app-muted:#4d6b58; --app-control:#1f5133; --app-control-fill:#d2e6d9; --app-line:#b6d3c0;
+  --app-link:#1a8a3e; --app-accent:#1a8c3a; --app-accent-alt:#6ee635; --app-selected:#cff0d6;
+  --app-warning:#f2f0c4; --app-warning-text:#555210; --app-playback:#d8f0df; --app-playback-text:#153d22;
+  --app-photo:#cde0d4; --app-handle:#28663f; --app-button-fg:#fff; --app-settings-card:#d7e9dd; --app-focus:#2bc44d;
+  --app-snackbar:#0f2416; --app-snackbar-text:#e6ffe9; --app-snackbar-action:#78ff47;
+  --map-bg:#d6e9dc; --map-control-bg:#f4fbf6ed; --map-attribution:#f4fbf6d9; --map-attribution-text:#3d5e48;
+  --map-water:#bfe0ce; --map-land:#e2f0e6; --map-border:#9dc1aa; --map-selection:#1a8c3a; --map-selection-fill:#59c972; --map-trail:#1ea844;
+}
+:root[data-skin='portal'][data-color-scheme='dark'] {
+  --app-canvas:#09120d; --app-surface:#101e16; --app-surface-raised:#16291e; --app-soft-surface:#1a3023;
+  --app-display-font:"JetBrains Mono","SFMono-Regular",ui-monospace,"Noto Sans SC",monospace;
+  --app-text:#e7ffec; --app-muted:#8ec29e; --app-control:#bdf5ca; --app-control-fill:#203a2a; --app-line:#2e543d;
+  --app-link:#7aff52; --app-accent:#63f03c; --app-accent-alt:#36d4b2; --app-selected:#1f4428;
+  --app-warning:#323415; --app-warning-text:#e7f086; --app-playback:#163020; --app-playback-text:#c3f7cf;
+  --app-photo:#1c3224; --app-handle:#7fc995; --app-button-fg:#091a0d; --app-settings-card:#192e21; --app-focus:#7aff52;
+  --app-snackbar:#d8ffe0; --app-snackbar-text:#0b2412; --app-snackbar-action:#158534;
+  --map-bg:#0c1a12; --map-control-bg:#182e20ed; --map-attribution:#102116eb; --map-attribution-text:#99cca8;
+  --map-water:#0e261f; --map-land:#192d21; --map-border:#315941; --map-selection:#63f03c; --map-selection-fill:#349e2b; --map-trail:#7aff52;
 }
 
 

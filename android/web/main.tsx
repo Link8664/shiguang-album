@@ -69,6 +69,7 @@ import { AnniversaryMapYearSelector } from './OnThisDay.tsx';
 import { buildAnniversaryModel, anniversaryPhotos, type AnniversarySelection, type AnniversaryDate } from './onThisDay';
 import ShareComposer, { type ShareSource } from './ShareComposer';
 import SkinPicker from './SkinPicker';
+import ThemeTransitionOverlay from './ThemeTransitionOverlay';
 import {
   COLOR_SCHEME_STORAGE_KEY, readColorSchemeMode, readSkin, SKIN_STORAGE_KEY,
   type ColorSchemeMode, type Skin,
@@ -258,6 +259,7 @@ function App() {
   const [overviewFit, setOverviewFit] = useState(0);
   const [shareSource, setShareSource] = useState<ShareSource | null>(null);
   const [skin, setSkin] = useState<Skin>(readSkin);
+  const [skinTransition, setSkinTransition] = useState<{ skin: Skin; key: number } | null>(null);
   const [colorSchemeMode, setColorSchemeMode] = useState<ColorSchemeMode>(readColorSchemeMode);
   const [resolvedDark, setResolvedDark] = useState(() => root.dataset.colorScheme === 'dark');
   const { preference: localePref, locale, setPreference: setLocalePref, t } = useLocale();
@@ -447,11 +449,13 @@ function App() {
       void fetch(path + 'display-mode/' + (immersiveFullscreen ? 'immersive-on' : 'immersive-off'), { cache: 'no-store' }).catch(() => {});
     }
   }, [path]);
+  const randomHomeVisible = randomHome && !startup && !dayOnMap;
   useEffect(() => {
     if (!path || isiOS) return;
-    const darkBars = Boolean(opened) || resolvedScheme === 'dark';
+    const darkHomeChassis = randomHomeVisible && !panel && (skin === 'nixie' || skin === 'delorean' || skin === 'portal');
+    const darkBars = Boolean(opened) || resolvedScheme === 'dark' || skin === 'nixie' || darkHomeChassis;
     void fetch(path + 'display-mode/' + (darkBars ? 'bars-dark' : 'bars-light'), { cache: 'no-store' }).catch(() => {});
-  }, [path, opened, resolvedScheme]);
+  }, [path, opened, resolvedScheme, randomHomeVisible, panel, skin]);
   useEffect(() => {
     if (!opened && viewerFullscreen) setViewerFullscreen(false);
   }, [opened, viewerFullscreen]);
@@ -459,7 +463,6 @@ function App() {
     if (!path || isiOS) return;
     void fetch(path + 'display-mode/' + (viewerFullscreen ? 'viewer-on' : 'viewer-off'), { cache: 'no-store' }).catch(() => {});
   }, [path, viewerFullscreen]);
-  const randomHomeVisible = randomHome && !startup && !dayOnMap;
   const [showTrailLine, setShowTrailLine] = useState(() => localStorage.getItem('shiguang-hide-trail') !== 'true');
   const [showTrailPhoto, setShowTrailPhoto] = useState(() => localStorage.getItem('shiguang-hide-trail-photo') !== 'true');
   const [privacyEnabled, setPrivacyEnabled] = useState(() => localStorage.getItem(PRIVACY_ENABLED_KEY) === 'true');
@@ -565,6 +568,10 @@ function App() {
     localStorage.setItem('shiguang-disable-startup', String(!enabled));
   };
   const chooseSkin = (value: Skin) => {
+    if (value !== skin) {
+      setSkinTransition({ skin: value, key: Date.now() });
+      triggerCardHaptic(path, hapticCards, value === 'nixie' || value === 'delorean' || value === 'portal' ? 'card-refresh' : 'pinch-open');
+    }
     setSkin(value); document.documentElement.dataset.skin = value;
     localStorage.setItem(SKIN_STORAGE_KEY, value);
   };
@@ -1955,10 +1962,14 @@ function App() {
       else if (festivalPicker) setFestivalPicker(false);
       else if (mapTextSettingsOpen) setMapTextSettingsOpen(false);
       else if (playbackOptionsOpen) setPlaybackOptionsOpen(false);
+      else if (tidySheet) setTidySheet(null);
       else if (opened) {
-        const dayBack = document.querySelector<HTMLButtonElement>('[data-close-photo-day]');
-        if (dayBack) dayBack.click();
-        else setOpened(undefined);
+        if (viewerFullscreen) setViewerFullscreen(false);
+        else {
+          const dayBack = document.querySelector<HTMLButtonElement>('[data-close-photo-day]');
+          if (dayBack) dayBack.click();
+          else setOpened(undefined);
+        }
       }
       else if (cacheOpen) { if (!cacheWorking) setCacheOpen(false); }
       else if (panel) setPanel(false);
@@ -1975,7 +1986,7 @@ function App() {
         const randomBack = document.querySelector<HTMLButtonElement>('[data-close-memory-wall-menu]')
           ?? document.querySelector<HTMLButtonElement>('[data-back-random-home]');
         if (randomBack) randomBack.click();
-        else setRandomHome(false);
+        else return false;
       }
       else if (mapExpanded) setMapExpanded(false);
       else if (playback) stopPlayback();
@@ -1983,6 +1994,12 @@ function App() {
       else if (usingWeatherFilter) applyWeatherFilter([]);
       else if (range || anniversary) resetFilters();
       else if (geoAlbumId) { resetFilters(); setGeoAlbumId(undefined); }
+      else if (album) {
+        // Bottom-most root is the Random Card Home screen; pressing Back in Map Album returns there first.
+        follow.reset();
+        setRandomHomeExiting(false);
+        setRandomHome(true);
+      }
       else return false;
       return true;
     };
@@ -3080,6 +3097,7 @@ function App() {
       {!pendingDelete && <button onClick={() => {setDeletedNotice('');setLocateNotice('');setProgressNotice(undefined);}}>关闭</button>}
     </div>}
     {welcome}
+    <ThemeTransitionOverlay transition={skinTransition} onDone={() => setSkinTransition(null)}/>
   </PrivacyCoverContext.Provider>;
 }
 

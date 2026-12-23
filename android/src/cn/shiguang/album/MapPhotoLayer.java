@@ -49,6 +49,8 @@ final class MapPhotoLayer extends View {
     private final List<Point> snakeTail = new ArrayList<>();
     private List<Point> snakeStops = Collections.emptyList();
     private int snakeStopIndex;
+    private int snakeLastStopIndex = -1;
+    private long snakeGrowAt;
     private Bitmap thumbnail;
     private BitmapShader photoShader;
     private float bubbleX;
@@ -135,49 +137,94 @@ final class MapPhotoLayer extends View {
         if (!enabled) {
             snakeTail.clear();
             snakeStops = Collections.emptyList();
+            snakeLastStopIndex = -1;
+            snakeGrowAt = 0L;
         }
         invalidate();
     }
 
     void setSnakeStops(List<Point> stops, int currentStopIndex) {
         snakeStops = stops == null ? Collections.emptyList() : stops;
-        snakeStopIndex = currentStopIndex;
+        if (retroSnake && currentStopIndex > snakeLastStopIndex && snakeLastStopIndex >= 0) {
+            snakeGrowAt = SystemClock.uptimeMillis();
+        }
+        if (currentStopIndex < snakeLastStopIndex) {
+            snakeTail.clear();
+        }
+        snakeLastStopIndex = currentStopIndex;
+        snakeStopIndex = Math.max(0, currentStopIndex);
         if (retroSnake && trailPoint != null) invalidate();
+    }
+
+    private int snakeTargetSegments() {
+        // Start with 3 crisp blocks; grow by +1 block for every new location stop reached (capped at 18).
+        return Math.max(3, Math.min(18, 3 + snakeStopIndex));
     }
 
     private void recordSnakePoint(Point point) {
         if (!retroSnake || point == null) {
-            if (point == null) snakeTail.clear();
+            if (point == null) {
+                snakeTail.clear();
+                snakeLastStopIndex = -1;
+            }
             return;
         }
-        int cell = Math.max(4, Math.round(8 * density));
-        int gx = Math.round((float) point.x / cell) * cell;
-        int gy = Math.round((float) point.y / cell) * cell;
         if (snakeTail.isEmpty()) {
-            snakeTail.add(new Point(gx, gy));
+            snakeTail.add(new Point(point.x, point.y));
             return;
         }
         Point last = snakeTail.get(snakeTail.size() - 1);
-        if (last.x == gx && last.y == gy) return;
-        int dist = Math.abs(gx - last.x) + Math.abs(gy - last.y);
-        if (dist > cell * 14) {
-            // Camera panned/jumped far; start a fresh visible snake segment cleanly.
+        double dist = Math.hypot(point.x - last.x, point.y - last.y);
+        if (dist < 2.5 * density) return;
+        if (dist > 140 * density) {
+            // Camera jumped far; reset spine cleanly so blocks never stretch across the screen.
             snakeTail.clear();
-            snakeTail.add(new Point(gx, gy));
+            snakeTail.add(new Point(point.x, point.y));
             return;
         }
-        int cx = last.x;
-        int cy = last.y;
-        int guard = 0;
-        while ((cx != gx || cy != gy) && guard++ < 18) {
-            if (Math.abs(gx - cx) >= Math.abs(gy - cy) && cx != gx) {
-                cx += gx > cx ? cell : -cell;
-            } else if (cy != gy) {
-                cy += gy > cy ? cell : -cell;
+        snakeTail.add(new Point(point.x, point.y));
+        // Keep enough raw arc length for up to 18 spaced segments (~14dp each)
+        int maxRawPoints = 220;
+        while (snakeTail.size() > maxRawPoints) snakeTail.remove(0);
+    }
+
+    /** Samples cleanly spaced, non-overlapping segment centers behind the head so blocks never clump. */
+    private List<Point> sampleSnakeBody() {
+        List<Point> result = new ArrayList<>();
+        if (trailPoint == null) return result;
+        int targetCount = snakeTargetSegments();
+        float spacing = 13.5f * density;
+        float minSeparation = 10.5f * density;
+        float needed = spacing;
+        float prevX = trailPoint.x;
+        float prevY = trailPoint.y;
+
+        for (int i = snakeTail.size() - 1; i >= 0 && result.size() < targetCount; i--) {
+            Point p = snakeTail.get(i);
+            float dx = p.x - prevX;
+            float dy = p.y - prevY;
+            float segLen = (float) Math.hypot(dx, dy);
+            if (segLen < 0.5f) continue;
+            float consumed = 0f;
+            while (segLen - consumed >= needed && result.size() < targetCount) {
+                consumed += needed;
+                float t = consumed / segLen;
+                int sx = Math.round(prevX + dx * t);
+                int sy = Math.round(prevY + dy * t);
+                // Avoid stacking blocks on top of the head or any already-placed segment on sharp turns
+                boolean overlaps = Math.hypot(sx - trailPoint.x, sy - trailPoint.y) < minSeparation;
+                for (int k = 0; !overlaps && k < result.size(); k++) {
+                    Point existing = result.get(k);
+                    if (Math.hypot(sx - existing.x, sy - existing.y) < minSeparation) overlaps = true;
+                }
+                if (!overlaps) result.add(new Point(sx, sy));
+                needed = spacing;
             }
-            snakeTail.add(new Point(cx, cy));
+            needed -= (segLen - consumed);
+            prevX = p.x;
+            prevY = p.y;
         }
-        while (snakeTail.size() > 28) snakeTail.remove(0);
+        return result;
     }
 
     void trailPoint(Point point, float phase) {
@@ -408,42 +455,43 @@ final class MapPhotoLayer extends View {
     }
 
     private void drawRetroSnakeTrail(Canvas canvas) {
-        int cell = Math.max(4, Math.round(8 * density));
-        float half = cell * 0.44f;
+        float half = 4.6f * density;
         boolean blink = ((SystemClock.uptimeMillis() / 360L) & 1L) == 0L;
 
-        // Draw photo-stop "pixel apples" & visited checkpoints along the real map
+        // Draw upcoming photo stops as crisp blinking pixel apples & visited stops as tiny dots
         for (int i = 0; i < snakeStops.size(); i++) {
             Point p = snakeStops.get(i);
-            if (p == null || p.x < -cell || p.y < -cell || p.x > getWidth() + cell || p.y > getHeight() + cell) continue;
-            float sx = Math.round((float) p.x / cell) * cell;
-            float sy = Math.round((float) p.y / cell) * cell;
+            if (p == null || p.x < -20 || p.y < -20 || p.x > getWidth() + 20 || p.y > getHeight() + 20) continue;
             if (i <= snakeStopIndex) {
-                paint.setColor(darkMode ? 0xff8bac0f : 0xff306230);
-                canvas.drawRect(sx - half * 0.75f, sy - half * 0.75f, sx + half * 0.75f, sy + half * 0.75f, paint);
-                paint.setColor(darkMode ? 0xff0f380f : 0xff9bbc0f);
-                canvas.drawRect(sx - half * 0.28f, sy - half * 0.28f, sx + half * 0.28f, sy + half * 0.28f, paint);
+                paint.setColor(darkMode ? 0xaa8bac0f : 0xaa306230);
+                float r = 2.6f * density;
+                canvas.drawRect(p.x - r, p.y - r, p.x + r, p.y + r, paint);
             } else {
-                paint.setColor(blink ? (darkMode ? 0xffc7e655 : 0xff0f380f) : (darkMode ? 0xff6b9630 : 0xff306230));
-                float r = half * 0.9f;
-                canvas.drawRect(sx - r * 0.55f, sy - r, sx + r * 0.55f, sy + r, paint);
-                canvas.drawRect(sx - r, sy - r * 0.55f, sx + r, sy + r * 0.55f, paint);
+                paint.setColor(blink ? (darkMode ? 0xffd2f262 : 0xff0f380f) : (darkMode ? 0xff7da638 : 0xff306230));
+                float r = 4.4f * density;
+                canvas.drawRect(p.x - r * 0.55f, p.y - r, p.x + r * 0.55f, p.y + r, paint);
+                canvas.drawRect(p.x - r, p.y - r * 0.55f, p.x + r, p.y + r * 0.55f, paint);
                 paint.setColor(darkMode ? 0xff0f380f : 0xff9bbc0f);
-                canvas.drawRect(sx - r * 0.25f, sy - r * 0.25f, sx + r * 0.25f, sy + r * 0.25f, paint);
+                canvas.drawRect(p.x - r * 0.25f, p.y - r * 0.25f, p.x + r * 0.25f, p.y + r * 0.25f, paint);
             }
         }
 
-        // Draw blocky segmented pixel Snake body trailing behind the walker
-        int count = snakeTail.size();
-        for (int i = 0; i < count; i++) {
-            Point seg = snakeTail.get(i);
-            boolean isTail = i == 0 && count > 2;
-            float s = isTail ? half * 0.65f : half;
+        // Draw cleanly spaced, non-overlapping pixel Snake body blocks behind the head
+        List<Point> body = sampleSnakeBody();
+        int count = body.size();
+        for (int i = count - 1; i >= 0; i--) {
+            Point seg = body.get(i);
+            boolean isTail = i == count - 1 && count >= 2;
+            float s = isTail ? half * 0.72f : half;
+            // Thin bright LCD halo outline separates each block clearly from the map & neighbors
+            paint.setColor(darkMode ? 0xff0f380f : 0xff9bbc0f);
+            float pad = 1.2f * density;
+            canvas.drawRect(seg.x - s - pad, seg.y - s - pad, seg.x + s + pad, seg.y + s + pad, paint);
             paint.setColor(darkMode ? 0xffb7dc4a : 0xff0f380f);
             canvas.drawRect(seg.x - s, seg.y - s, seg.x + s, seg.y + s, paint);
             if (!isTail) {
                 paint.setColor(darkMode ? 0xff6e9928 : 0xff306230);
-                canvas.drawRect(seg.x - s * 0.45f, seg.y - s * 0.45f, seg.x + s * 0.12f, seg.y + s * 0.12f, paint);
+                canvas.drawRect(seg.x - s * 0.44f, seg.y - s * 0.44f, seg.x + s * 0.14f, seg.y + s * 0.14f, paint);
             }
         }
     }
@@ -466,31 +514,49 @@ final class MapPhotoLayer extends View {
     private void drawTrailIcon(Canvas canvas, float x, float y) {
         if (trailHidden) return;
         if (retroSnake) {
-            float cell = Math.max(5f, 9f * density);
-            float half = cell * 0.55f;
-            int dx = 1;
-            int dy = 0;
+            float half = 6.2f * density;
+            float dx = 1f;
+            float dy = 0f;
             if (snakeTail.size() >= 2) {
                 Point head = snakeTail.get(snakeTail.size() - 1);
-                Point prev = snakeTail.get(snakeTail.size() - 2);
-                dx = head.x - prev.x;
-                dy = head.y - prev.y;
+                Point prev = snakeTail.get(Math.max(0, snakeTail.size() - 4));
+                if (Math.hypot(head.x - prev.x, head.y - prev.y) > 1f) {
+                    dx = head.x - prev.x;
+                    dy = head.y - prev.y;
+                }
             }
             paint.setStyle(Paint.Style.FILL);
+            // Crisp bright outline around head so it pops off roads & body segments
+            float pad = 1.4f * density;
+            paint.setColor(darkMode ? 0xff0f380f : 0xff9bbc0f);
+            canvas.drawRect(x - half - pad, y - half - pad, x + half + pad, y + half + pad, paint);
             paint.setColor(darkMode ? 0xffd2f262 : 0xff0f380f);
             canvas.drawRect(x - half, y - half, x + half, y + half, paint);
-            // Crisp pixel Snake eyes facing travel direction
+            // Directional pixel Snake eyes
             paint.setColor(darkMode ? 0xff0f380f : 0xff9bbc0f);
-            float eye = Math.max(1.8f, cell * 0.22f);
-            float off = half * 0.42f;
+            float eye = 2.2f * density;
+            float off = half * 0.44f;
             if (Math.abs(dx) >= Math.abs(dy)) {
-                float ex = dx >= 0 ? x + off * 0.7f : x - off * 0.7f;
+                float ex = dx >= 0 ? x + off * 0.72f : x - off * 0.72f;
                 canvas.drawRect(ex - eye * 0.5f, y - off - eye * 0.5f, ex + eye * 0.5f, y - off + eye * 0.5f, paint);
                 canvas.drawRect(ex - eye * 0.5f, y + off - eye * 0.5f, ex + eye * 0.5f, y + off + eye * 0.5f, paint);
             } else {
-                float ey = dy >= 0 ? y + off * 0.7f : y - off * 0.7f;
+                float ey = dy >= 0 ? y + off * 0.72f : y - off * 0.72f;
                 canvas.drawRect(x - off - eye * 0.5f, ey - eye * 0.5f, x - off + eye * 0.5f, ey + eye * 0.5f, paint);
                 canvas.drawRect(x + off - eye * 0.5f, ey - eye * 0.5f, x + off + eye * 0.5f, ey + eye * 0.5f, paint);
+            }
+            // Brief "+1" pixel badge rising above the Snake head when eating a new location stop!
+            long growAge = SystemClock.uptimeMillis() - snakeGrowAt;
+            if (snakeGrowAt > 0L && growAge >= 0L && growAge < 700L) {
+                float u = growAge / 700f;
+                int alpha = Math.round((1f - u) * 255f);
+                paint.setTypeface(Typeface.MONOSPACE);
+                paint.setTextAlign(Paint.Align.CENTER);
+                paint.setTextSize(11f * density);
+                paint.setColor(darkMode ? 0xffd2f262 : 0xff0f380f);
+                paint.setAlpha(alpha);
+                canvas.drawText("+1", x, y - half - (6f + u * 14f) * density, paint);
+                paint.setAlpha(255);
             }
             return;
         }

@@ -85,12 +85,16 @@ export default function usePhotoViewerGestures({
 
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     const stage = event.currentTarget;
-    if (event.button !== 0 || points.current.size >= 2) return;
+    if (event.button !== 0) return;
+    if (event.isPrimary && !pinch.current && axis.current === 'none' && points.current.size > 0) {
+      points.current.clear();
+    }
+    if (points.current.size >= 2) return;
     const joiningPinch = Boolean((onPinchClose || allowZoom) && event.pointerType === 'touch' && points.current.size === 1);
     if (!event.isPrimary && !joiningPinch) return;
     const point = { x: event.clientX, y: event.clientY };
     points.current.set(event.pointerId, point);
-    stage.setPointerCapture(event.pointerId);
+    try { stage.setPointerCapture(event.pointerId); } catch { /* ignore stale pointer */ }
     stage.dataset.tracking = '';
     if (joiningPinch) {
       pinched.current = true;

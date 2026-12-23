@@ -397,26 +397,227 @@
 }
 
 
-/* ---------- 3. SAKURA WASHI PAPER ([data-skin='sakura']) ---------- */
+/* ---------- 3. POLAROID SX-70 ([data-skin='polaroid']) — GLOBAL BUTTONS & MAP HUD ---------- */
 
-:root[data-skin='sakura'] body,
-:root[data-skin='sakura'] .chooser,
-:root[data-skin='sakura'] .random-photo-home {
+:root[data-skin='polaroid'] .chooser header {
+  border-bottom: 3px solid transparent;
+  background-image: linear-gradient(var(--app-surface), var(--app-surface)),
+    linear-gradient(90deg, #e53935 0 20%, #fb8c00 20% 40%, #fdd835 40% 60%, #43a047 60% 80%, #1e88e5 80% 100%);
+  background-origin: border-box;
+  background-clip: padding-box, border-box;
+}
+:root[data-skin='polaroid'] .settings-group {
+  border: 1.5px solid #cbc6bc;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .8), 0 4px 14px rgb(0 0 0 / .08);
+}
+:root[data-skin='polaroid'][data-color-scheme='dark'] .settings-group {
+  border-color: #3e424c;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .08), 0 6px 18px rgb(0 0 0 / .42);
+}
+:root[data-skin='polaroid'] .settings-group__icon {
+  border-radius: 999px;
+  border: 1.5px solid #b5b0a6;
+  background: radial-gradient(circle at 32% 28%, #ff6355 0%, #d92b22 62%, #9c1711 100%);
+  color: #fff;
+  box-shadow: 0 2px 6px rgb(217 43 34 / .32);
+}
+:root[data-skin='polaroid'] .map-option input[type=checkbox]:checked,
+:root[data-skin='polaroid'] .native-setting-row input[type=checkbox]:checked {
+  background: linear-gradient(180deg, #ef4437 0%, #c62820 100%);
+  border-color: #8f1812;
+}
+:root[data-skin='polaroid'] .floating-control,
+:root[data-skin='polaroid'] .native-map-tools button,
+:root[data-skin='polaroid'] .native-map-tools .native-locate {
+  border: 1.5px solid #c9c4ba;
+  background: linear-gradient(180deg, #fffefb 0%, #ebe7de 100%);
+  color: #202226;
+  box-shadow: inset 0 1px 0 #fff, 0 4px 12px rgb(0 0 0 / .16);
+}
+:root[data-skin='polaroid'][data-color-scheme='dark'] .floating-control,
+:root[data-skin='polaroid'][data-color-scheme='dark'] .native-map-tools button,
+:root[data-skin='polaroid'][data-color-scheme='dark'] .native-map-tools .native-locate {
+  border-color: #424650;
+  background: linear-gradient(180deg, #2e3138 0%, #202228 100%);
+  color: #f3f1ec;
+}
+:root[data-skin='polaroid'] .trail-playing .map-photo-bubble {
+  border-radius: 3px;
+  padding: 3px 3px 9px;
+  background: #fffefb;
+  border: 1px solid #d7d1c6;
+  box-shadow: 0 8px 18px rgb(0 0 0 / .28);
+}
+:root[data-skin='polaroid'] .trail-status {
+  border: 1.5px solid #ccc6bc;
+  border-top: 3px solid #d93025;
+  box-shadow: 0 8px 22px rgb(0 0 0 / .18);
+}
+
+/* ---------- 4. STEINS;GATE NIXIE DIVERGENCE ([data-skin='nixie']) — GLOBAL HARDWARE ---------- */
+
+:root[data-skin='nixie'] body,
+:root[data-skin='nixie'] .chooser {
+  background-color: #16110e;
   background-image:
-    radial-gradient(circle at 86% 12%, rgb(244 176 202 / .26), transparent 46%),
-    radial-gradient(circle at 12% 84%, rgb(232 160 188 / .18), transparent 48%),
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='90' height='90'%3E%3Cfilter id='w'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.65' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='90' height='90' filter='url(%23w)' opacity='.045'/%3E%3C/svg%3E");
+    radial-gradient(circle at 50% 8%, rgb(255 112 24 / .14), transparent 44%),
+    linear-gradient(180deg, #1b1511 0%, #110d0a 100%);
 }
-:root[data-skin='sakura'] .settings-group {
-  border: 1px solid rgb(216 144 170 / .36);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / .7), 0 4px 14px rgb(125 51 80 / .07);
+:root[data-skin='nixie'] .chooser header {
+  border-bottom: 1.5px solid #6b4c33;
+  box-shadow: 0 3px 14px rgb(255 107 26 / .14);
 }
-:root[data-skin='sakura'][data-color-scheme='dark'] .settings-group {
-  border-color: rgb(234 162 188 / .24);
-  box-shadow: inset 0 1px 0 rgb(255 220 235 / .08), 0 6px 18px rgb(0 0 0 / .35);
+:root[data-skin='nixie'] .settings-group,
+:root[data-skin='nixie'] .settings-options {
+  border-radius: 14px;
+  border: 1.5px solid #594331;
+  background: linear-gradient(180deg, #282019 0%, #1b1510 100%);
+  box-shadow: inset 0 1px 0 rgb(255 186 122 / .14), 0 6px 18px rgb(0 0 0 / .46);
+}
+:root[data-skin='nixie'] .settings-group__icon {
+  border-radius: 9px;
+  border: 1px solid rgb(255 154 76 / .46);
+  background: radial-gradient(circle at 50% 42%, rgb(255 120 30 / .32), #23160d 78%);
+  color: #ffa244;
+  box-shadow: 0 0 10px rgb(255 107 26 / .28);
+}
+:root[data-skin='nixie'] .map-option input[type=checkbox]:checked,
+:root[data-skin='nixie'] .native-setting-row input[type=checkbox]:checked {
+  border-color: #ff9238;
+  background: linear-gradient(180deg, #ff7a22 0%, #c94608 100%);
+  box-shadow: 0 0 10px rgb(255 107 26 / .48);
+}
+:root[data-skin='nixie'] .floating-control,
+:root[data-skin='nixie'] .native-map-tools button,
+:root[data-skin='nixie'] .native-map-tools .native-locate {
+  border: 1.5px solid #664c37;
+  background: linear-gradient(180deg, #32261d 0%, #1e1610 100%);
+  color: #ffd3a3;
+  box-shadow: inset 0 1px 0 rgb(255 196 138 / .18), 0 4px 12px rgb(0 0 0 / .45);
+}
+:root[data-skin='nixie'] .sheet-handle {
+  border-top: 1.5px solid #634935;
+  background: linear-gradient(180deg, #2a2018 0%, #1a140f 100%);
+}
+:root[data-skin='nixie'] .sheet-handle::before {
+  background: linear-gradient(90deg, #c94708, #ffa244, #c94708);
+}
+:root[data-skin='nixie'] .trail-playing .photo-map__frame::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 460;
+  pointer-events: none;
+  border: 2px solid rgb(78 240 136 / .45);
+  background: repeating-linear-gradient(0deg, rgb(78 240 136 / .06) 0 1px, transparent 1px 4px);
+  box-shadow: inset 0 0 26px rgb(12 36 18 / .45);
+}
+:root[data-skin='nixie'] .trail-playing .leaflet-overlay-pane path {
+  stroke: #4ef088 !important;
+  filter: drop-shadow(0 0 6px rgb(78 240 136 / .75));
+}
+:root[data-skin='nixie'] .trail-status {
+  border: 1.5px solid #6b4e36;
+  background: linear-gradient(180deg, #241d17 0%, #16110d 100%);
+  color: #8dffb0;
+  box-shadow: 0 0 18px rgb(255 107 26 / .2), 0 8px 20px rgb(0 0 0 / .52);
 }
 
-/* ---------- 4. MAP PHOTO SHEET & HARDWARE DETAILS ---------- */
+/* ---------- 5. DELOREAN DMC-12 ([data-skin='delorean']) — GLOBAL HARDWARE ---------- */
+
+:root[data-skin='delorean'] .chooser header {
+  border-bottom: 2px solid #ff4526;
+  box-shadow: 0 2px 0 #35e86a, 0 4px 0 #ffb326;
+}
+:root[data-skin='delorean'] .settings-group {
+  border: 1.5px solid #8c96a3;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .45), 0 5px 14px rgb(0 0 0 / .16);
+}
+:root[data-skin='delorean'][data-color-scheme='dark'] .settings-group {
+  border-color: #465160;
+  background: linear-gradient(180deg, #222832 0%, #161b22 100%);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .12), 0 6px 18px rgb(0 0 0 / .48);
+}
+:root[data-skin='delorean'] .settings-group__icon {
+  border-radius: 8px;
+  border: 1px solid #6c7785;
+  background: linear-gradient(160deg, #28303b, #14181f);
+  color: #ff5a2b;
+  box-shadow: 0 0 8px rgb(255 90 43 / .28);
+}
+:root[data-skin='delorean'] .map-option input[type=checkbox]:checked,
+:root[data-skin='delorean'] .native-setting-row input[type=checkbox]:checked {
+  background: linear-gradient(180deg, #ff5f2e 0%, #c93214 100%);
+  box-shadow: 0 0 10px rgb(255 90 43 / .45);
+}
+:root[data-skin='delorean'] .floating-control,
+:root[data-skin='delorean'] .native-map-tools button,
+:root[data-skin='delorean'] .native-map-tools .native-locate {
+  border: 1.5px solid #6b7684;
+  background: linear-gradient(180deg, #323945 0%, #1e242d 100%);
+  color: #e6eef7;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .22), 0 4px 12px rgb(0 0 0 / .36);
+}
+:root[data-skin='delorean'] .trail-playing .leaflet-overlay-pane path {
+  stroke: #ff6a22 !important;
+  filter: drop-shadow(0 0 7px rgb(255 110 30 / .85));
+}
+:root[data-skin='delorean'] .trail-status {
+  border: 1.5px solid #6c7785;
+  background: linear-gradient(180deg, #202630 0%, #12161d 100%);
+  color: #ff9a52;
+  box-shadow: 0 0 18px rgb(108 229 255 / .24), 0 8px 20px rgb(0 0 0 / .46);
+}
+
+/* ---------- 6. RICK & MORTY PORTAL GUN ([data-skin='portal']) — GLOBAL HARDWARE ---------- */
+
+:root[data-skin='portal'] .chooser header {
+  border-bottom: 2px solid #59eb38;
+  box-shadow: 0 4px 14px rgb(89 235 56 / .2);
+}
+:root[data-skin='portal'] .settings-group {
+  border: 1.5px solid color-mix(in srgb, var(--app-accent) 36%, var(--app-line));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .35), 0 4px 16px rgb(34 148 56 / .12);
+}
+:root[data-skin='portal'] .settings-group__icon {
+  border-radius: 999px;
+  border: 1.5px solid #35c442;
+  background: radial-gradient(circle at 38% 34%, #b4ff62 0%, #2ab838 68%, #10631d 100%);
+  color: #08200c;
+  box-shadow: 0 0 10px rgb(98 245 64 / .42);
+}
+:root[data-skin='portal'] .map-option input[type=checkbox]:checked,
+:root[data-skin='portal'] .native-setting-row input[type=checkbox]:checked {
+  background: linear-gradient(180deg, #8bff4d 0%, #27b334 100%);
+  border-color: #166e22;
+  box-shadow: 0 0 10px rgb(106 255 68 / .5);
+}
+:root[data-skin='portal'] .floating-control,
+:root[data-skin='portal'] .native-map-tools button,
+:root[data-skin='portal'] .native-map-tools .native-locate {
+  border: 1.5px solid #59c972;
+  box-shadow: 0 0 10px rgb(98 245 64 / .2), 0 4px 12px rgb(0 0 0 / .18);
+}
+:root[data-skin='portal'] .trail-playing .leaflet-overlay-pane path {
+  stroke: #66ff42 !important;
+  filter: drop-shadow(0 0 7px rgb(102 255 66 / .85));
+}
+:root[data-skin='portal'] .trail-playing .map-photo-bubble {
+  border-radius: 50%;
+  border: 2.5px solid #8eff52;
+  box-shadow: 0 0 16px rgb(104 255 64 / .65);
+}
+:root[data-skin='portal'] .trail-playing .map-photo-bubble img {
+  border-radius: 50%;
+}
+:root[data-skin='portal'] .trail-status {
+  border: 1.5px solid #5ce63c;
+  background: linear-gradient(180deg, #13291a 0%, #0a180f 100%);
+  color: #b4ff7a;
+  box-shadow: 0 0 18px rgb(96 245 64 / .28), 0 8px 20px rgb(0 0 0 / .42);
+}
+
+/* ---------- 7. MAP PHOTO SHEET & HARDWARE DETAILS ---------- */
 :root[data-skin='gameboy'] .photo-sheet,
 :root[data-skin='gameboy'] .photo-sheet .gallery-section {
   background-color: #d7d5cd;

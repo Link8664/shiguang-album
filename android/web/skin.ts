@@ -1,10 +1,11 @@
 export const SKINS = [
-  { value: 'warm', label: '暖阳', description: '象牙白与墨绿' },
-  { value: 'ocean', label: '远海', description: '雾蓝与深海蓝' },
-  { value: 'graphite', label: '石墨', description: '柔灰与炭黑' },
-  { value: 'vintage', label: '怀旧相册', description: '旧纸米黄与牛皮棕' },
-  { value: 'gameboy', label: 'Game Boy', description: '经典掌机橄榄绿' },
-  { value: 'sakura', label: '樱笺', description: '浅樱和纸与黛红' },
+  { value: 'warm', label: '拾光原色', badge: '极简通透', description: '象牙白与墨绿，轻盈经典的回忆卡片墙' },
+  { value: 'vintage', label: '怀旧手账', badge: '硫酸纸·邮戳', description: '皮质书脊、半透硫酸纸、城市邮戳与火漆翻页' },
+  { value: 'polaroid', label: '拍立得', badge: '快门吐片显影', description: 'SX-70 复古机身，按快门吐片并在镜头下慢慢显影' },
+  { value: 'gameboy', label: 'Game Boy', badge: '掌机·贪吃蛇', description: '经典 DMG-01 掌机按键与贪吃蛇像素地图足迹' },
+  { value: 'nixie', label: '世界线仪', badge: '辉光管·闪回', description: '发光 Nixie 辉光管变动率、CRT 扫描线与世界线跃迁' },
+  { value: 'delorean', label: '回到未来', badge: '88 MPH 火焰', description: 'DMC-12 三排时间电路、通量电容与电弧火焰跃迁' },
+  { value: 'portal', label: '传送门枪', badge: '虫洞漩涡', description: '荧光传送液玻璃管、维度编号与螺旋虫洞吞吐转场' },
 ] as const;
 
 export type Skin = (typeof SKINS)[number]['value'];

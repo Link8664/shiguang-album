@@ -13,6 +13,9 @@ import useMemoryHomeGestures from './useMemoryHomeGestures';
 import type { CardHapticCue } from './haptics';
 import type { Skin } from './skin';
 import GameBoyConsole from './GameBoyConsole';
+import {
+  DeLoreanStage, NixieDivergenceStage, PolaroidCameraStage, PortalGunStage, VintageAlbumStage,
+} from './TimeMachineThemes';
 import './randomPhotoHome.css';
 import './memoryWall.css';
 
@@ -158,15 +161,39 @@ export default function RandomPhotoHome({ source, catalog, filter, skin, details
     onOpen: openWall,
     onHaptic,
   });
+  useEffect(() => {
+    gestures.resetAll(stage.current);
+  }, [wall, hidden, blocked, skin]);
 
   const gbConsole = skin === 'gameboy' && !wall;
+  const customStage = !wall && (
+    skin === 'vintage' || skin === 'polaroid' || skin === 'nixie' || skin === 'delorean' || skin === 'portal'
+  );
+  const prevSelected = index > 0 ? visibleOrder[index - 1] : visibleOrder[visibleOrder.length - 1];
+  const stageProps = {
+    photo: selected,
+    prevPhoto: prevSelected,
+    photos: visibleOrder,
+    index,
+    details: selected ? detailsFor(selected) : undefined,
+    emptyLabel,
+    onMove: (dir: number) => move(dir, true),
+    onShuffle: () => move(3, false),
+    onOpenPhoto: (target: Photo) => onPhoto(target, visibleOrder),
+    onOpenWall: openWall,
+    onOpenMap: onMap,
+    onOpenTrail: onTrail,
+    onSettings,
+    onHaptic,
+  };
 
   return <section className="random-photo-home" aria-label="随机照片首页" data-wall={wall || undefined}
-    data-group={Boolean(activeGroup) || undefined} data-gb-console={gbConsole || undefined} data-exiting={exiting || undefined} hidden={hidden} inert={blocked || hidden || exiting}>
-    {selected?.thumbnail && !privacyCover && !gbConsole && <div className="random-photo-home__wash" aria-hidden="true">
+    data-group={Boolean(activeGroup) || undefined} data-gb-console={gbConsole || undefined}
+    data-custom-stage={customStage || undefined} data-exiting={exiting || undefined} hidden={hidden} inert={blocked || hidden || exiting}>
+    {selected?.thumbnail && !privacyCover && !gbConsole && !customStage && <div className="random-photo-home__wash" aria-hidden="true">
       <img key={selected.id} src={selected.thumbnail} alt="" decoding="async"/>
     </div>}
-    {(!wall || activeGroup) && !gbConsole && <header className="random-photo-home__header">
+    {(!wall || activeGroup) && !gbConsole && !customStage && <header className="random-photo-home__header">
       <div className="random-photo-home__heading">
         {activeGroup && <button type="button" data-back-random-home className="random-photo-home__settings"
           aria-label="返回回忆墙" onClick={back}><ArrowLeft size={21} strokeWidth={1.7}/></button>}
@@ -213,8 +240,18 @@ export default function RandomPhotoHome({ source, catalog, filter, skin, details
         onSettings={onSettings}
         onHaptic={onHaptic}
       />
+    ) : skin === 'vintage' ? (
+      <VintageAlbumStage {...stageProps} />
+    ) : skin === 'polaroid' ? (
+      <PolaroidCameraStage {...stageProps} />
+    ) : skin === 'nixie' ? (
+      <NixieDivergenceStage {...stageProps} />
+    ) : skin === 'delorean' ? (
+      <DeLoreanStage {...stageProps} />
+    ) : skin === 'portal' ? (
+      <PortalGunStage {...stageProps} />
     ) : <>
-      <div ref={stage} className="random-photo-home__body" {...gestures}
+      <div ref={stage} className="random-photo-home__body" {...gestures.handlers}
         onKeyDown={event => {
           if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
           event.preventDefault();

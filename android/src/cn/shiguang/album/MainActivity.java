@@ -1052,9 +1052,22 @@ public final class MainActivity extends Activity {
 
     @Override public void onBackPressed() { back(); }
 
+    private long lastExitBackAt;
+
     private void back() {
         browser.evaluateJavascript("window.albumBack ? window.albumBack() : false", value -> {
-            if (!"true".equals(value)) finish();
+            if ("true".equals(value)) {
+                lastExitBackAt = 0L;
+                return;
+            }
+            long now = SystemClock.elapsedRealtime();
+            if (now - lastExitBackAt <= 2200L) {
+                finish();
+            } else {
+                lastExitBackAt = now;
+                android.widget.Toast.makeText(this, "再按一次返回键退出拾光",
+                        android.widget.Toast.LENGTH_SHORT).show();
+            }
         });
     }
 
