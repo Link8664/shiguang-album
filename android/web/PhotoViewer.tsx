@@ -15,9 +15,12 @@ import { animatePhotoFlight, capturePhotoFlight } from './photoViewerFlight';
 import usePhotoViewerGestures from './usePhotoViewerGestures';
 import PaperShredderOverlay, { type ShredderPayload } from './PaperShredderOverlay';
 import type { CardHapticCue } from './haptics';
+import type { Skin } from './skin';
+import { photoSceneCode, usesThemedQuote } from './themeQuotes';
 import './photoViewer.css';
 
 type PhotoViewerProps = {
+  skin?: Skin;
   photo: Photo;
   photos: readonly Photo[];
   onClose: () => void;
@@ -50,13 +53,14 @@ type PhotoViewerProps = {
   allowLayers?: boolean;
   poemFor?: (photo: Photo) => MemoryPoem | undefined;
   onOpenDay?: () => void;
-  day?: Omit<PhotoDayViewProps, 'anchor' | 'anchorRef' | 'backRef' | 'onSelect' | 'poem'> & { onSelect: (photo: Photo) => void };
+  day?: Omit<PhotoDayViewProps, 'anchor' | 'anchorRef' | 'backRef' | 'onSelect' | 'poem' | 'skin'> & { onSelect: (photo: Photo) => void };
 };
 
 const layersKey = 'shiguang-photo-viewer-layers';
 const layerLayouts = ['fold', 'glass', 'folio'] as const;
 
 export default function PhotoViewer({
+  skin = 'warm',
   photo,
   photos,
   onClose,
@@ -179,9 +183,13 @@ export default function PhotoViewer({
   const rawLocation = photo.location.trim() || '无位置信息';
   const emphasizePlace = Boolean(onOpenDay && !resolvedAddress && approximateAddress && !photo.positionEstimated);
   const canResolveAddress = !resolvedAddress && addressEnabled && Boolean(onResolveAddress);
+  const sceneCode = photoSceneCode(skin, photo);
+  const hasThemedQuotes = usesThemedQuote(skin);
+  const weatherKind = weather?.kind;
 
   return (
     <section ref={root} className={'photo-viewer' + (onOpenDay ? ' photo-viewer--memories' : '') + (showingDay ? ' photo-viewer--day-open' : '') + (immersive ? ' photo-viewer--immersive' : '')}
+      data-skin-viewer={skin}
       data-layered={layered || undefined}
       data-zoomable={allowLayers || undefined}
       role="dialog" aria-modal="true" aria-label={showingDay ? '这一天的照片' : '照片大图预览'}
@@ -210,6 +218,7 @@ export default function PhotoViewer({
         </button>
         <div className="photo-viewer__top-center">
           <span className="photo-viewer__position" aria-live="polite">{index >= 0 ? index + 1 : '–'} / {photos.length}</span>
+          {sceneCode && <span className="photo-viewer__scene-code">{sceneCode}</span>}
           {canLayer && <button type="button" className="photo-viewer__layer-toggle" aria-pressed={Boolean(showLayers)} onClick={() => {
             localStorage.setItem(layersKey, String(!showLayers));
             setShowLayers(!showLayers);
@@ -293,7 +302,9 @@ export default function PhotoViewer({
           </span>
         )}
         {layered && companion && <PhotoViewerLayers key={photo.id} photo={photo} companion={companion} layout={layout}/>}
-        {layered && poem && <DayPoetry poem={poem} layer/>}
+        {layered && (poem || hasThemedQuotes) && (
+          <DayPoetry poem={poem} skin={skin} photo={photo} weatherKind={weatherKind} layer/>
+        )}
         {privacyCover ? <PrivacyCoverArtwork cover={privacyCover} className="privacy-cover-art--viewer photo-viewer__transfer-art"/>
           : <img
           key={photo.id}
@@ -320,6 +331,9 @@ export default function PhotoViewer({
       </div>
 
       <footer className="photo-viewer__details" inert={showingDay}>
+        {hasThemedQuotes && (
+          <DayPoetry compact skin={skin} photo={photo} weatherKind={weatherKind} />
+        )}
         <div className="photo-viewer__heading">
           <h2>{photo.source === 'local' ? formatPhotoDate(photo) : photo.title}</h2>
           {photo.source !== 'local' && <time dateTime={photo.takenAt}>{formatPhotoDate(photo)}</time>}
@@ -359,6 +373,7 @@ export default function PhotoViewer({
       </footer>
       {day && <PhotoDayView {...day} key={day.date} anchor={photo} anchorRef={anchorTile} backRef={dayBack}
         poem={poem}
+        skin={skin}
         onBack={() => leaveDay()} onSelect={(next, tile) => {
           if (next.id === photo.id) leaveDay(tile);
           else {

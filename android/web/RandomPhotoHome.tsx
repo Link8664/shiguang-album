@@ -202,7 +202,9 @@ export default function RandomPhotoHome({ source, catalog, filter, skin, details
           {activeGroup && <span className="memory-wall__group-size">{activeGroup.photos.length.toLocaleString()} 张照片</span>}
         </div>
       </div>
-      {poem && activeGroup && <DayPoetry key={activeGroup.id} poem={poem}/>}
+      {activeGroup && (poem || (skin && skin !== 'warm' && skin !== 'vintage')) && (
+        <DayPoetry key={activeGroup.id} poem={poem} skin={skin} photo={poemPhoto ?? activeGroup.photos[0]}/>
+      )}
       <div className="random-photo-home__tools">
         {activeGroup && onTrail && activeGroup.photos[0] && <button type="button" className="random-photo-home__trail-pill"
           aria-label="在地图中播放足迹" onClick={() => onTrail(activeGroup.photos[0])}>

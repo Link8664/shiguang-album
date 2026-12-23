@@ -1,6 +1,9 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { X } from 'lucide-react';
+import { Sparkles, X } from 'lucide-react';
+import type { Photo } from '../../src/data';
 import { recordMemoryPoem, type MemoryPoem } from './memoryPoetry';
+import type { Skin } from './skin';
+import { photoSceneCode, pickThemeQuote, type ThemeQuote } from './themeQuotes';
 import './dayPoetry.css';
 
 function PoemBackdrop({ poem, layer }: { poem: MemoryPoem; layer: boolean }) {
@@ -27,39 +30,159 @@ function PoemBackdrop({ poem, layer }: { poem: MemoryPoem; layer: boolean }) {
   </div>;
 }
 
-export default function DayPoetry({ poem, layer = false }: {
-  poem: MemoryPoem;
+function ThemedBackdrop({ quote, sceneCode, layer }: { quote: ThemeQuote; sceneCode?: string; layer: boolean }) {
+  const lines = sceneCode ? [sceneCode, ...quote.watermark] : quote.watermark;
+  return (
+    <div
+      className={`day-poetry__themed-watermark day-poetry__themed-watermark--${quote.skin}`}
+      data-layer={layer || undefined}
+      aria-hidden="true"
+    >
+      {lines.map((line, idx) => <span key={idx}>{line}</span>)}
+    </div>
+  );
+}
+
+export default function DayPoetry({
+  poem,
+  layer = false,
+  skin = 'warm',
+  photo,
+  weatherKind,
+  compact = false,
+}: {
+  poem?: MemoryPoem;
   layer?: boolean;
+  skin?: Skin;
+  photo?: Photo;
+  weatherKind?: string;
+  compact?: boolean;
 }) {
-  const [reading, setReading] = useState<MemoryPoem>();
+  const [open, setOpen] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
-  useEffect(() => { recordMemoryPoem(poem); }, [poem]);
-  useLayoutEffect(() => {
-    if (reading && !dialog.current?.open) dialog.current?.showModal();
-  }, [reading]);
+  const quote = useMemo(() => pickThemeQuote(skin, photo, weatherKind), [skin, photo, weatherKind]);
+  const sceneCode = useMemo(() => photoSceneCode(skin, photo), [skin, photo]);
 
-  return <div className="day-poetry" data-layer={layer || undefined} onPointerDown={event => event.stopPropagation()}>
-    <PoemBackdrop poem={poem} layer={layer}/>
-    <button type="button" className="day-poetry__title" aria-label={`读全诗 · ${poem.title}`} aria-haspopup="dialog"
-      onClick={() => setReading(poem)}>{poem.title}</button>
-    <span className="day-poetry__ink-tap" aria-hidden="true" onClick={() => setReading(poem)}/>
-    <dialog ref={dialog} className="day-poetry__reader" aria-labelledby={titleId}
-      onClose={() => setReading(undefined)} onKeyDown={event => event.stopPropagation()}
-      onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}>
-      {reading && <article>
-        <header>
-          <div>
-            <p>{reading.era}{reading.form === 'ci' ? '词' : ''} · {reading.author}</p>
-            <h2 id={titleId}>{reading.title}</h2>
-          </div>
-          <button type="button" aria-label="关闭全诗" data-close-memory-poem autoFocus onClick={() => dialog.current?.close()}><X size={19}/></button>
-        </header>
-        {reading.preface && <p className="day-poetry__preface">{reading.preface}</p>}
-        <div className="day-poetry__verse" data-lyrics={reading.form === 'ci' || undefined}>
-          {reading.lines.map((line, index) => <p key={index}>{line}</p>)}
-        </div>
-      </article>}
-    </dialog>
-  </div>;
+  useEffect(() => {
+    if (!quote && poem) recordMemoryPoem(poem);
+  }, [quote, poem]);
+
+  useLayoutEffect(() => {
+    if (open && !dialog.current?.open) dialog.current?.showModal();
+  }, [open]);
+
+  if (!quote && !poem) return null;
+
+  const activeSkin = quote ? quote.skin : skin;
+
+  if (compact && quote) {
+    return (
+      <div className={`day-poetry day-poetry--compact day-poetry--skin-${activeSkin}`} onPointerDown={event => event.stopPropagation()}>
+        <button
+          type="button"
+          className="day-poetry__quote-bar"
+          aria-label={`查看 ${quote.title} 台词档案`}
+          aria-haspopup="dialog"
+          onClick={() => setOpen(true)}
+        >
+          <span className="day-poetry__quote-bar-top">
+            <Sparkles size={12} aria-hidden="true" />
+            <strong>{quote.title}</strong>
+            <em>{sceneCode || quote.badge}</em>
+          </span>
+          <span className="day-poetry__quote-bar-line">{quote.lines[0]}</span>
+        </button>
+        <dialog
+          ref={dialog}
+          className={`day-poetry__reader day-poetry__reader--${activeSkin}`}
+          aria-labelledby={titleId}
+          onClose={() => setOpen(false)}
+          onKeyDown={event => event.stopPropagation()}
+          onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}
+        >
+          {open && (
+            <article>
+              <header>
+                <div>
+                  <p>{quote.source} · {quote.speaker}</p>
+                  <h2 id={titleId}>{quote.title}</h2>
+                </div>
+                <button type="button" aria-label="关闭台词档案" data-close-memory-poem autoFocus onClick={() => dialog.current?.close()}>
+                  <X size={19} />
+                </button>
+              </header>
+              <p className="day-poetry__scene-tag">{sceneCode || quote.badge}</p>
+              <div className="day-poetry__verse day-poetry__verse--themed">
+                {quote.lines.map((line, index) => <p key={index}>{line}</p>)}
+              </div>
+            </article>
+          )}
+        </dialog>
+      </div>
+    );
+  }
+
+  return (
+    <div className={`day-poetry day-poetry--skin-${activeSkin}`} data-layer={layer || undefined} onPointerDown={event => event.stopPropagation()}>
+      {quote ? (
+        <ThemedBackdrop quote={quote} sceneCode={sceneCode} layer={layer} />
+      ) : (
+        poem && <PoemBackdrop poem={poem} layer={layer} />
+      )}
+      <button
+        type="button"
+        className="day-poetry__title"
+        aria-label={quote ? `查看台词 · ${quote.title}` : `读全诗 · ${poem!.title}`}
+        aria-haspopup="dialog"
+        onClick={() => setOpen(true)}
+      >
+        {quote ? quote.title : poem!.title}
+      </button>
+      <span className="day-poetry__ink-tap" aria-hidden="true" onClick={() => setOpen(true)} />
+      <dialog
+        ref={dialog}
+        className={`day-poetry__reader day-poetry__reader--${activeSkin}`}
+        aria-labelledby={titleId}
+        onClose={() => setOpen(false)}
+        onKeyDown={event => event.stopPropagation()}
+        onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}
+      >
+        {open && quote && (
+          <article>
+            <header>
+              <div>
+                <p>{quote.source} · {quote.speaker}</p>
+                <h2 id={titleId}>{quote.title}</h2>
+              </div>
+              <button type="button" aria-label="关闭台词档案" data-close-memory-poem autoFocus onClick={() => dialog.current?.close()}>
+                <X size={19} />
+              </button>
+            </header>
+            <p className="day-poetry__scene-tag">{sceneCode || quote.badge}</p>
+            <div className="day-poetry__verse day-poetry__verse--themed">
+              {quote.lines.map((line, index) => <p key={index}>{line}</p>)}
+            </div>
+          </article>
+        )}
+        {open && !quote && poem && (
+          <article>
+            <header>
+              <div>
+                <p>{poem.era}{poem.form === 'ci' ? '词' : ''} · {poem.author}</p>
+                <h2 id={titleId}>{poem.title}</h2>
+              </div>
+              <button type="button" aria-label="关闭全诗" data-close-memory-poem autoFocus onClick={() => dialog.current?.close()}>
+                <X size={19} />
+              </button>
+            </header>
+            {poem.preface && <p className="day-poetry__preface">{poem.preface}</p>}
+            <div className="day-poetry__verse" data-lyrics={poem.form === 'ci' || undefined}>
+              {poem.lines.map((line, index) => <p key={index}>{line}</p>)}
+            </div>
+          </article>
+        )}
+      </dialog>
+    </div>
+  );
 }

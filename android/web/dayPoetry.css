@@ -151,3 +151,190 @@
 }
 .day-poetry__verse p { margin: 0; }
 .day-poetry__verse[data-lyrics] p + p { margin-top: .4em; }
+.day-poetry__verse--themed {
+  text-align: left;
+  font-size: 15.5px;
+  line-height: 1.78;
+}
+.day-poetry__verse--themed p + p { margin-top: .55em; }
+
+/* Themed ambient watermark lines (Nixie, DeLorean, Portal, Game Boy, Polaroid) */
+.day-poetry__themed-watermark {
+  position: absolute;
+  z-index: -1;
+  inset: 10% 10px 10%;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: flex-end;
+  pointer-events: none;
+  overflow: hidden;
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-weight: 800;
+  font-size: clamp(16px, 6.2vw, 30px);
+  letter-spacing: .16em;
+  opacity: .14;
+  text-transform: uppercase;
+}
+.day-poetry__themed-watermark[data-layer] {
+  z-index: 0;
+  opacity: .24;
+}
+.day-poetry__themed-watermark--polaroid { color: #f6efe2; font-family: "Shiguang Verse Serif", Georgia, serif; }
+.day-poetry__themed-watermark--gameboy { color: #b7dc4a; }
+.day-poetry__themed-watermark--nixie { color: #ff8c38; text-shadow: 0 0 12px rgb(255 107 26 / .5); }
+.day-poetry__themed-watermark--delorean { color: #6ce5ff; text-shadow: 0 0 12px rgb(108 229 255 / .45); }
+.day-poetry__themed-watermark--portal { color: #7cff42; text-shadow: 0 0 12px rgb(110 255 62 / .5); }
+
+/* Compact in-viewer theme dialogue & scene element bar */
+.day-poetry--compact {
+  width: 100%;
+  margin: 0 0 10px;
+}
+.day-poetry__quote-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  padding: 8px 11px;
+  border-radius: 12px;
+  border: 1px solid rgb(255 255 255 / .16);
+  background: rgb(255 255 255 / .07);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: transform 120ms ease, background 120ms ease;
+}
+.day-poetry__quote-bar:active { transform: scale(.985); }
+.day-poetry__quote-bar-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  line-height: 1.2;
+}
+.day-poetry__quote-bar-top strong {
+  font-weight: 750;
+  letter-spacing: .04em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.day-poetry__quote-bar-top em {
+  margin-left: auto;
+  flex: none;
+  font-style: normal;
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 9.5px;
+  letter-spacing: .06em;
+  opacity: .84;
+}
+.day-poetry__quote-bar-line {
+  font-size: 12.5px;
+  line-height: 1.45;
+  opacity: .92;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.day-poetry--skin-polaroid .day-poetry__quote-bar {
+  border-color: rgb(255 255 255 / .24);
+  background: linear-gradient(180deg, rgb(255 252 246 / .12), rgb(255 252 246 / .06));
+  border-left: 3px solid #e53935;
+}
+.day-poetry--skin-gameboy .day-poetry__quote-bar {
+  border-radius: 5px;
+  border: 2px solid #9bbc0f;
+  background: rgb(15 56 15 / .86);
+  color: #dceea4;
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  box-shadow: inset 0 0 0 1px #306230;
+}
+.day-poetry--skin-gameboy .day-poetry__quote-bar-line::after {
+  content: " ▼";
+  color: #b7dc4a;
+  font-size: 10px;
+}
+.day-poetry--skin-nixie .day-poetry__quote-bar {
+  border-color: rgb(255 130 48 / .48);
+  background: linear-gradient(180deg, rgb(42 24 14 / .82), rgb(22 14 10 / .88));
+  color: #ffe2c0;
+  box-shadow: inset 0 0 14px rgb(255 107 26 / .12);
+}
+.day-poetry--skin-nixie .day-poetry__quote-bar-top em { color: #ff9a3c; text-shadow: 0 0 6px #ff6b1a; }
+.day-poetry--skin-delorean .day-poetry__quote-bar {
+  border-color: rgb(108 229 255 / .36);
+  background: linear-gradient(180deg, rgb(28 34 44 / .86), rgb(14 18 24 / .9));
+  color: #e6f0fa;
+}
+.day-poetry--skin-delorean .day-poetry__quote-bar-top em { color: #ff5a2b; text-shadow: 0 0 6px rgb(255 90 43 / .55); }
+.day-poetry--skin-portal .day-poetry__quote-bar {
+  border-color: rgb(110 255 62 / .48);
+  background: linear-gradient(180deg, rgb(14 36 20 / .86), rgb(8 20 12 / .9));
+  color: #e4ffea;
+  box-shadow: 0 0 14px rgb(102 255 64 / .14);
+}
+.day-poetry--skin-portal .day-poetry__quote-bar-top em { color: #8eff52; }
+
+.day-poetry__scene-tag {
+  display: inline-block;
+  margin: 12px 0 0;
+  padding: 3px 9px;
+  border-radius: 6px;
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .08em;
+  background: var(--app-selected);
+  color: var(--app-accent);
+}
+
+/* Bespoke reader modal skins */
+.day-poetry__reader--vintage {
+  background: #f6ebd5;
+  color: #2f2014;
+  border-color: #b89668;
+}
+.day-poetry__reader--polaroid article {
+  border-top: 4px solid transparent;
+  background-image: linear-gradient(var(--app-surface), var(--app-surface)),
+    linear-gradient(90deg, #e53935 0 20%, #fb8c00 20% 40%, #fdd835 40% 60%, #43a047 60% 80%, #1e88e5 80% 100%);
+  background-origin: border-box;
+  background-clip: padding-box, border-box;
+}
+.day-poetry__reader--gameboy {
+  border-radius: 8px;
+  border: 3px solid #0f380f;
+  background: #c7d989;
+  color: #0f380f;
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+}
+.day-poetry__reader--gameboy article {
+  border: 2px solid #0f380f;
+  border-radius: 4px;
+  background: #d9e6a8;
+}
+.day-poetry__reader--nixie {
+  background: #17110d;
+  color: #f6e4cd;
+  border: 1.5px solid #ff7a24;
+  box-shadow: 0 18px 60px rgb(0 0 0 / .75), 0 0 28px rgb(255 107 26 / .28);
+}
+.day-poetry__reader--nixie h2 { color: #ffa040; text-shadow: 0 0 10px rgb(255 107 26 / .55); }
+.day-poetry__reader--delorean {
+  background: #141920;
+  color: #edf3fa;
+  border: 1.5px solid #6c7785;
+  box-shadow: 0 18px 60px rgb(0 0 0 / .72), 0 0 24px rgb(108 229 255 / .24);
+}
+.day-poetry__reader--delorean h2 { color: #ff6a33; }
+.day-poetry__reader--portal {
+  background: #0c1b12;
+  color: #e8ffec;
+  border: 2px solid #68ff42;
+  box-shadow: 0 18px 60px rgb(0 0 0 / .72), 0 0 28px rgb(104 255 66 / .32);
+}
+.day-poetry__reader--portal h2 { color: #9eff5a; }
+

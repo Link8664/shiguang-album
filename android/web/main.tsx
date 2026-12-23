@@ -2952,7 +2952,7 @@ function App() {
       onHaptic={cue => triggerCardHaptic(path, hapticCards, cue)}
       onCardReviewed={() => updateTidy(current => recordCardKeep(current, 1))}
       onSettings={openSettings} onMap={openMapFromRandom} onTrail={openTrailFromRandom}/>}
-    {preview && <PhotoViewer photo={preview} photos={previewPhotos.filter(p => p.id === preview.id || !pendingTrash.some(t => t.id === p.id))}
+    {preview && <PhotoViewer skin={skin} photo={preview} photos={previewPhotos.filter(p => p.id === preview.id || !pendingTrash.some(t => t.id === p.id))}
       onClose={() => { setViewerFullscreen(false); setOpened(undefined); }} onChange={photo => setOpened(photo.id)}
       allowLayers={true}
       fullscreen={viewerFullscreen}

@@ -4,6 +4,8 @@ import type { Photo } from '../../src/data';
 import DayPoetry from './DayPoetry';
 import PhotoMemoryArtwork from './PhotoMemoryArtwork';
 import type { MemoryPoem } from './memoryPoetry';
+import type { Skin } from './skin';
+import { usesThemedQuote } from './themeQuotes';
 import './photoMemories.css';
 
 const PAGE_SIZE = 45;
@@ -21,13 +23,14 @@ export type PhotoDayViewProps = {
   anchorRef: Ref<HTMLButtonElement>;
   backRef: Ref<HTMLButtonElement>;
   poem?: MemoryPoem;
+  skin?: Skin;
 };
 
 const dayHeading = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', timeZone: 'UTC' });
 const daySubheading = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', weekday: 'long', timeZone: 'UTC' });
 
 export default function PhotoDayView({
-  date, photos, anchor, located, pending, onBack, onSelect, onPlay, onMap, anchorRef, backRef, poem,
+  date, photos, anchor, located, pending, onBack, onSelect, onPlay, onMap, anchorRef, backRef, poem, skin = 'warm',
 }: PhotoDayViewProps) {
   const [limit, setLimit] = useState(PAGE_SIZE);
   const heading = useId();
@@ -42,7 +45,7 @@ export default function PhotoDayView({
         <h1 id={heading}>{dayHeading.format(day)}</h1>
         <p>{daySubheading.format(day)} · {photos.length.toLocaleString()} 张照片</p>
       </div>
-      {poem && <DayPoetry poem={poem}/>}
+      {(poem || usesThemedQuote(skin)) && <DayPoetry poem={poem} skin={skin} photo={anchor}/>}
     </header>
     <div className="photo-day__scroll">
       <div className="photo-day__grid">
