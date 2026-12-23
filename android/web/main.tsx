@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ArrowLeft, Check, Download, Images, Image as ImageIcon, CalendarDays, CloudSun, Search, Play, Pause, Maximize2, Minimize2, X, Database, ChevronRight, Settings, Share2, PanelsTopLeft, Pin, Map, Train, MoreHorizontal, Shuffle, Sparkles, Palette, Compass, Layers, ShieldCheck, Globe } from 'lucide-react';
+import { ArrowLeft, BarChart3, Check, Download, Images, Image as ImageIcon, CalendarDays, CloudSun, Search, Play, Pause, Maximize2, Minimize2, X, Database, ChevronRight, Settings, Share2, PanelsTopLeft, Pin, Map, Train, MoreHorizontal, Shuffle, Sparkles, Palette, Compass, Layers, ShieldCheck, Globe } from 'lucide-react';
 import { demoAlbums, type Photo } from '../../src/data';
 import { localDemoPhotos } from '../../src/localExamples';
 import { filterPhotos, formatPhotoDate, haversineKm } from '../../src/lib/photos';
@@ -15,6 +15,11 @@ import {
 } from './mapStyle';
 import PhotoViewer from './PhotoViewer';
 import RandomPhotoHome from './RandomPhotoHome';
+import CardTidySheet from './CardTidySheet';
+import {
+  emptyCardTidyState, formatTidyBytes, loadCardTidyState, recordCardHidden, recordCardKeep,
+  recordCardRestored, recordCardTrashed, restoreAllHiddenCards, saveCardTidyState, type CardTidyState,
+} from './cardTidy';
 import {
   cancelTrailHaptic, HAPTIC_CARDS_STORAGE_KEY, HAPTIC_TRAIL_STORAGE_KEY, haversineMeters,
   readHapticPreference, syncHapticPreference, triggerCardHaptic, triggerOfflineTrailHaptic,
@@ -257,6 +262,27 @@ function App() {
   const { preference: localePref, locale, setPreference: setLocalePref, t } = useLocale();
   const [openInfoTip, setOpenInfoTip] = useState<string | null>(null);
   const toggleInfoTip = (id: string) => setOpenInfoTip(cur => cur === id ? null : id);
+  const [tidy, setTidy] = useState<CardTidyState>(() => loadCardTidyState());
+  const [pendingTrash, setPendingTrash] = useState<Photo[]>([]);
+  const [tidySheet, setTidySheet] = useState<'queue' | 'stats' | null>(null);
+  const [trashBusy, setTrashBusy] = useState(false);
+  const [tidyNotice, setTidyNotice] = useState('');
+  const [lastTidied, setLastTidied] = useState<Photo | null>(null);
+  const lastTidiedTimer = useRef(0);
+  const [pendingWidgetPhotoId, setPendingWidgetPhotoId] = useState<string>();
+  const updateTidy = (updater: (current: CardTidyState) => CardTidyState) => {
+    setTidy(current => {
+      const next = updater(current);
+      saveCardTidyState(next);
+      return next;
+    });
+  };
+  const excludedTidyIds = useMemo(() => {
+    const ids = new Set<string>(tidy.hiddenIds);
+    for (const p of pendingTrash) ids.add(p.id);
+    return ids;
+  }, [tidy.hiddenIds, pendingTrash]);
+  useEffect(() => () => window.clearTimeout(lastTidiedTimer.current), []);
   useEffect(() => {
     const onScheme = (event: Event) => {
       const detail = (event as CustomEvent<string>).detail;
@@ -881,8 +907,42 @@ function App() {
   }, [path, reload, libraryRevision]);
 
   useEffect(() => {
+    const onBatchResult = (event: Event) => {
+      const detail = (event as CustomEvent<{ ids?: string[]; bytes?: number; status?: string; message?: string }>).detail;
+      setTrashBusy(false);
+      if (!detail) return;
+      if (detail.status === 'removed' && Array.isArray(detail.ids) && detail.ids.length) {
+        triggerCardHaptic(path, hapticCards, 'card-shred');
+        const removed = new Set(detail.ids);
+        const bytes = typeof detail.bytes === 'number' && detail.bytes > 0 ? detail.bytes : 0;
+        setPendingTrash(current => current.filter(item => !removed.has(item.id)));
+        setLastTidied(current => current && removed.has(current.id) ? null : current);
+        updateTidy(current => recordCardTrashed(current, detail.ids!, bytes));
+        setPhotos(current => current.filter(item => !removed.has(item.id)));
+        setDiscoveryLibrary(current => current.filter(item => !removed.has(item.id)));
+        setVisible(current => current.filter(item => !removed.has(item.id)));
+        setOpened(current => current && removed.has(current) ? undefined : current);
+        setHeatRevision(value => value + 1);
+        setTidyNotice(`已将 ${detail.ids.length} 张移入系统回收站${bytes > 0 ? `，释放约 ${formatTidyBytes(bytes)}` : ''}`);
+      } else if (detail.status === 'cancelled') {
+        setTidyNotice(detail.message || '已取消移入回收站，待清理队列已保留');
+      } else if (detail.status === 'error') {
+        setTidyNotice(detail.message || '批量移入回收站失败，请稍后重试');
+      }
+    };
+    window.addEventListener('album-photo-trash-batch', onBatchResult);
+    return () => window.removeEventListener('album-photo-trash-batch', onBatchResult);
+  }, [path, hapticCards]);
+
+  useEffect(() => {
     const accept = (event: Event) => {
-      const request = parseWidgetOpenRequest((event as CustomEvent).detail);
+      const raw = (event as CustomEvent<Record<string, unknown> | null>).detail;
+      if (raw && typeof raw.photoId === 'string' && raw.photoId.trim()) {
+        setPendingWidgetPhotoId(raw.photoId.trim());
+        setStartup(false);
+        setPanel(false);
+      }
+      const request = parseWidgetOpenRequest(raw);
       if (request) setWidgetPeriod(request);
     };
     const status = (event: Event) => {
@@ -910,6 +970,22 @@ function App() {
       window.removeEventListener('album-widget-available', requestAvailable);
     };
   }, [path, access?.allowed]);
+
+  useEffect(() => {
+    if (!pendingWidgetPhotoId || !access?.allowed) return;
+    const target = photos.find(item => item.id === pendingWidgetPhotoId)
+      ?? discoveryLibrary.find(item => item.id === pendingWidgetPhotoId);
+    if (target) {
+      setRandomHome(false);
+      setRandomPreviewPhotos(undefined);
+      openPhoto(target);
+      setPendingWidgetPhotoId(undefined);
+      return;
+    }
+    if (albums && allAlbum && album?.id !== allAlbum.id) {
+      choose(allAlbum, { remember: false });
+    }
+  }, [pendingWidgetPhotoId, access?.allowed, photos, discoveryLibrary, albums, allAlbum, album?.id]);
 
   useEffect(() => {
     if (!widgetPeriod || !albums || !access?.allowed) return;
@@ -2317,6 +2393,20 @@ function App() {
           {tipBox('tip.cache')}
         </div>}
         <div className="setting-block">
+          <button className="native-setting-row settings-entry" type="button" onClick={() => {
+            setTidyNotice('');
+            setTidySheet(pendingTrash.length ? 'queue' : 'stats');
+          }}>
+            <span className="setting-label-wrap"><BarChart3 size={18}/> {t('setting.photoTidy')} {tipBtn('tip.photoTidy')}</span>
+            <span className="settings-row-status">
+              {pendingTrash.length > 0 ? `待清理 ${pendingTrash.length} 张`
+                : tidy.stats.trashed > 0 ? `已清理 ${tidy.stats.trashed} 张` : ''}
+              <ChevronRight size={18}/>
+            </span>
+          </button>
+          {tipBox('tip.photoTidy')}
+        </div>
+        <div className="setting-block">
           <a className="native-setting-row settings-entry" href={path + 'widget-pin'}>
             <span className="setting-label-wrap"><PanelsTopLeft size={18}/> {t('setting.widgetPin')} {tipBtn('tip.widgetPin')}</span>
             <ChevronRight size={18}/>
@@ -2784,29 +2874,47 @@ function App() {
       </div>
       {playbackDock}
     </main>
-    {randomHome && <RandomPhotoHome path={path} source={randomSource} catalog={randomCatalog}
+    {randomHome && <RandomPhotoHome source={randomSource} catalog={randomCatalog}
       reducedMotion={reducedMotion}
       exiting={randomHomeExiting}
+      excludedIds={excludedTidyIds}
       filter={`${randomPreferences.location}:${randomPreferences.count}:${access?.location}`}
       detailsFor={randomCoverDetails} poemFor={poemFor} showPlace={randomPreferences.place} hidden={!randomHomeVisible} onWeather={setRandomWeatherPhotos}
       emptyLabel={loading ? '正在打开相册…' : randomWaitingForPositions ? '正在读取拍摄位置…'
         : randomSource.length ? '当前相册没有符合筛选的照片' : '当前相册还没有照片'}
-      blocked={Boolean(opened || panel || shareSource || discoveryOpen || albumPickerOpen)}
+      blocked={Boolean(opened || panel || shareSource || discoveryOpen || albumPickerOpen || tidySheet)}
       onPhoto={(photo, scope) => { setRandomPreviewPhotos(scope); openPhoto(photo); }}
       onHaptic={cue => triggerCardHaptic(path, hapticCards, cue)}
-      onBatchTrashed={ids => {
-        const removed = new Set(ids);
-        setPhotos(current => current.filter(item => !removed.has(item.id)));
-        setDiscoveryLibrary(current => current.filter(item => !removed.has(item.id)));
-        setVisible(current => current.filter(item => !removed.has(item.id)));
-        setOpened(current => current && removed.has(current) ? undefined : current);
-        setHeatRevision(value => value + 1);
-      }}
+      onCardReviewed={() => updateTidy(current => recordCardKeep(current, 1))}
       onSettings={openSettings} onMap={openMapFromRandom} onTrail={openTrailFromRandom}/>}
-    {preview && <PhotoViewer photo={preview} photos={previewPhotos}
+    {preview && <PhotoViewer photo={preview} photos={previewPhotos.filter(p => p.id === preview.id || !pendingTrash.some(t => t.id === p.id))}
       onClose={() => setOpened(undefined)} onChange={photo => setOpened(photo.id)}
       allowLayers={true}
       poemFor={poemFor}
+      onHaptic={cue => triggerCardHaptic(path, hapticCards, cue)}
+      pendingTidyCount={pendingTrash.length}
+      onOpenTidy={() => { setTidyNotice(''); setTidySheet(pendingTrash.length ? 'queue' : 'stats'); }}
+      lastTidied={lastTidied}
+      onUndoTidied={photo => {
+        setPendingTrash(current => current.filter(item => item.id !== photo.id));
+        setLastTidied(null);
+        updateTidy(current => recordCardRestored(current, 1));
+        setOpened(photo.id);
+      }}
+      onSwipeUpTrash={geoAlbumId ? undefined : (target => {
+        setPendingTrash(current => current.some(item => item.id === target.id) ? current : [target, ...current]);
+        setLastTidied(target);
+        setTidyNotice('');
+        window.clearTimeout(lastTidiedTimer.current);
+        lastTidiedTimer.current = window.setTimeout(() => setLastTidied(null), 4500);
+        const activeList = previewPhotos.filter(p => p.id !== target.id && !pendingTrash.some(t => t.id === p.id));
+        const oldIdx = previewPhotos.findIndex(p => p.id === target.id);
+        const nextPhoto = previewPhotos.slice(oldIdx + 1).find(p => !pendingTrash.some(t => t.id === p.id))
+          ?? activeList[Math.max(0, Math.min(oldIdx - 1, activeList.length - 1))];
+        window.setTimeout(() => {
+          setOpened(current => current === target.id ? nextPhoto?.id : current);
+        }, 260);
+      })}
       onOpenDay={previewDay && !dayOnMap ? () => {
         triggerCardHaptic(path, hapticCards, 'pinch-open');
         setDayReview({ date: previewDay, anchorId: preview.id, view: 'album' });
@@ -2841,6 +2949,48 @@ function App() {
       onConfigureTrailStyle={() => setTrailStyleOpen(true)} onClose={closeShare}/>}
     {chooser}
     {settings}
+    {tidySheet && <CardTidySheet
+      path={path}
+      pending={pendingTrash}
+      tidy={tidy}
+      initialTab={tidySheet}
+      busy={trashBusy}
+      notice={tidyNotice}
+      onRestoreOne={photo => {
+        setPendingTrash(current => current.filter(item => item.id !== photo.id));
+        setLastTidied(current => current?.id === photo.id ? null : current);
+        updateTidy(current => recordCardRestored(current, 1));
+      }}
+      onRestoreAllPending={() => {
+        const count = pendingTrash.length;
+        setPendingTrash([]);
+        setLastTidied(null);
+        if (count) updateTidy(current => recordCardRestored(current, count));
+      }}
+      onHideOne={photo => {
+        setPendingTrash(current => current.filter(item => item.id !== photo.id));
+        setLastTidied(current => current?.id === photo.id ? null : current);
+        updateTidy(current => recordCardHidden(current, [photo.id]));
+        setTidyNotice('已仅从卡片推荐中隐藏，原图已保留');
+      }}
+      onHideAllPending={() => {
+        const ids = pendingTrash.map(p => p.id);
+        setPendingTrash([]);
+        setLastTidied(null);
+        if (ids.length) updateTidy(current => recordCardHidden(current, ids));
+        setTidyNotice(`已将 ${ids.length} 张移出卡片推荐（未删除原图）`);
+      }}
+      onCommitTrash={() => { setTrashBusy(true); setTidyNotice(''); }}
+      onRestoreAllHidden={() => {
+        updateTidy(current => restoreAllHiddenCards(current));
+        setTidyNotice('已恢复全部移出推荐的照片');
+      }}
+      onResetStats={() => {
+        updateTidy(current => ({ hiddenIds: current.hiddenIds, stats: emptyCardTidyState().stats }));
+        setTidyNotice('已重置整理统计数据');
+      }}
+      onPreview={photo => { setTidySheet(null); setPanel(false); openPhoto(photo); }}
+      onClose={() => setTidySheet(null)}/>}
     {festivalDialog}
     {mapTextDialog}
     {privacyDialog}

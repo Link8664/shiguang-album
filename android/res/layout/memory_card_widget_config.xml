@@ -46,7 +46,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:text="实时预览 · 桌面点击右上角刷新按钮可原地「换一张」"
+            android:text="实时预览 · 桌面右下角 ‹ › 可原地翻抽相片，点照片直达大图"
             android:textColor="@color/widget_text_muted"
             android:textSize="12sp" />
 
@@ -87,7 +87,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="44dp"
                 android:checked="true"
-                android:text="全部回忆随机推荐"
+                android:text="精选回忆随机抽取（自动过滤截屏）"
                 android:textColor="@color/widget_text_primary" />
 
             <RadioButton
@@ -104,6 +104,24 @@
                 android:text="历年今日（无同日照时自动回退）"
                 android:textColor="@color/widget_text_primary" />
         </RadioGroup>
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="18dp"
+            android:text="@string/card_widget_interval_label"
+            android:textColor="@color/widget_text_primary"
+            android:textStyle="bold" />
+
+        <cn.shiguang.album.ModernPickerSpinner
+            android:id="@+id/card_interval_spinner"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginTop="6dp"
+            android:background="@drawable/widget_picker_field"
+            android:contentDescription="@string/card_widget_interval_label"
+            android:paddingStart="16dp"
+            android:paddingEnd="48dp" />
 
         <TextView
             android:layout_width="wrap_content"
@@ -126,7 +144,7 @@
             android:layout_width="match_parent"
             android:layout_height="44dp"
             android:checked="true"
-            android:text="显示拍摄日期与季节/城市"
+            android:text="显示拍摄日期与季节/相册"
             android:textColor="@color/widget_text_primary" />
 
         <CheckBox

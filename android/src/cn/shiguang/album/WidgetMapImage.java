@@ -38,15 +38,15 @@ final class WidgetMapImage {
     }
 
     static String activeProvider(Context context) {
-        android.content.SharedPreferences map = context.getSharedPreferences("map-settings", Context.MODE_PRIVATE);
-        String provider = map.getString("map-provider", "");
+        android.content.SharedPreferences shiguangMap = context.getSharedPreferences("shiguang-map", Context.MODE_PRIVATE);
+        android.content.SharedPreferences amapPrefs = context.getSharedPreferences("map-settings", Context.MODE_PRIVATE);
+        String provider = shiguangMap.getString("map-provider", "");
         if ("google".equals(provider)) {
-            android.content.SharedPreferences google = context.getSharedPreferences("google-map-settings", Context.MODE_PRIVATE);
-            return google.getBoolean("google-consent", false) ? "google" : "";
+            return shiguangMap.getBoolean("google-consent", false) ? "google" : "";
         }
         if ("offline".equals(provider)) return "";
-        if ("amap".equals(provider) || map.getBoolean("prefer-online", true)) {
-            return map.getBoolean("amap-consent", false) ? "amap" : "";
+        if ("amap".equals(provider) || amapPrefs.getBoolean("prefer-online", true)) {
+            return amapPrefs.getBoolean("amap-consent", false) ? "amap" : "";
         }
         return "";
     }

@@ -4,12 +4,17 @@
     <string name="widget_description">可按时间、相册、城市与视角筛选的照片热力与足迹</string>
     <string name="widget_map_description">照片位置分布图，点按在拾光中查看地图</string>
     <string name="widget_play">播放</string>
-    <string name="widget_play_description">在桌面组件内播放足迹</string>
+    <string name="widget_pause">暂停</string>
+    <string name="widget_resume">继续</string>
+    <string name="widget_play_description">在桌面组件内播放或暂停足迹</string>
     <string name="widget_stop">停止</string>
+    <string name="widget_zoom_in">放大视图</string>
+    <string name="widget_zoom_out">缩小视图</string>
+    <string name="widget_photo_bubble_desc">查看当前照片</string>
     <string name="widget_refresh">刷新组件</string>
     <string name="widget_settings">组件设置</string>
     <string name="widget_config_title">拾光足迹组件</string>
-    <string name="widget_privacy_tip">桌面地图使用本机缓存的位置，按约 500 米范围模糊显示。点按播放可以在桌面组件内回放足迹。</string>
+    <string name="widget_privacy_tip">桌面地图使用本机缓存的位置，点按地图即可播放或暂停沿路足迹，暂停时轻点气泡照片可直接进入大图查看。</string>
     <string name="widget_album_label">相册来源</string>
     <string name="widget_period_label">时间范围</string>
     <string name="widget_period_month">本月</string>
@@ -31,10 +36,12 @@
     <string name="widget_mode_both">热力 + 足迹</string>
     <string name="widget_apply">保存组件</string>
     <string name="card_widget_name">拾光回忆卡片</string>
-    <string name="card_widget_description">拍立得照片回忆卡片，搭配古诗词与拍摄日期，支持桌面一键换一张</string>
-    <string name="card_widget_shuffle">换一张回忆卡片</string>
+    <string name="card_widget_description">简洁拍立得回忆卡片，搭配古诗词、自动定时刷新与桌面切卡抽取</string>
+    <string name="card_widget_shuffle">抽下一张回忆卡片</string>
+    <string name="card_widget_prev">上一张回忆卡片</string>
     <string name="card_widget_config_title">拾光回忆卡片组件</string>
-    <string name="card_widget_config_tip">以拍立得画册风格在桌面展示精选旧照与古诗词。全部在本机渲染，支持 2×2 / 4×2 / 4×4 尺寸。</string>
-    <string name="card_widget_source_label">推荐范围</string>
+    <string name="card_widget_config_tip">简洁拍立得画册风格，支持桌面左右翻卡抽取、定时自动刷新与指定回忆来源。点击照片直达大图查看。</string>
+    <string name="card_widget_source_label">回忆刷新来源</string>
+    <string name="card_widget_interval_label">定时自动刷新</string>
     <string name="card_widget_display_label">卡片内容</string>
 </resources>

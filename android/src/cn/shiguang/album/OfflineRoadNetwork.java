@@ -468,6 +468,38 @@ final class OfflineRoadNetwork implements AutoCloseable {
         }
     }
 
+    /** Resolves cached or locally computable walking-road coordinates for widget route playback. */
+    List<double[]> resolveWalkingSegment(double[] from, double[] to, int maxPoints) {
+        try {
+            String rev = revision(null);
+            RouteRequest request = new RouteRequest(0, from, to, "foot");
+            String cached = cache.get(request.key, rev);
+            JSONArray encoded = null;
+            if (cached != null) {
+                if (cached.startsWith("{\"status\":")) return null;
+                encoded = new JSONObject(cached).optJSONArray("points");
+            } else if (missingTiles(from, to).isEmpty() && profilesReady("foot")) {
+                RouteJob job = new RouteJob(request, routeGeneration, cacheEpoch);
+                job.active = () -> !closed;
+                runRoute(job, rev);
+                if ("ready".equals(job.status)) encoded = job.points;
+            }
+            if (encoded == null || encoded.length() < 2) return null;
+            List<double[]> raw = new ArrayList<>(encoded.length());
+            for (int i = 0; i < encoded.length(); i++) {
+                JSONArray pt = encoded.optJSONArray(i);
+                if (pt == null || pt.length() < 2) continue;
+                double lat = pt.optDouble(0, Double.NaN);
+                double lon = pt.optDouble(1, Double.NaN);
+                if (finiteCoordinate(lat, lon)) raw.add(new double[]{lat, lon});
+            }
+            if (raw.size() < 2) return null;
+            return simplify(raw, Math.max(4, maxPoints));
+        } catch (Exception unavailable) {
+            return null;
+        }
+    }
+
     private static String routeCacheStatus(String value) throws Exception {
         return value.startsWith("{\"status\":") ? new JSONObject(value).optString("status", "ready") : "ready";
     }

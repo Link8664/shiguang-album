@@ -252,7 +252,9 @@ final class DeviceLibrary {
         int todayDay = today.get(Calendar.DAY_OF_MONTH);
         Calendar photoCal = Calendar.getInstance();
 
+        boolean excludeScreenshots = "all".equals(requestedAlbumId);
         List<Photo> filtered = new ArrayList<Photo>();
+        List<Photo> fallbackAll = new ArrayList<Photo>();
         for (Photo photo : selected.photos) {
             if ("recent30".equals(sourceMode) && photo.takenAt < recentCutoff) continue;
             if ("onthisday".equals(sourceMode)) {
@@ -260,10 +262,16 @@ final class DeviceLibrary {
                 photoCal.setTimeInMillis(photo.takenAt);
                 if (photoCal.get(Calendar.MONTH) != todayMonth || photoCal.get(Calendar.DAY_OF_MONTH) != todayDay) continue;
             }
+            fallbackAll.add(photo);
+            if (excludeScreenshots && isLikelyScreenshot(photo)) continue;
             filtered.add(photo);
         }
+        if (filtered.isEmpty()) filtered.addAll(fallbackAll);
         if (filtered.isEmpty() && "onthisday".equals(sourceMode)) {
-            filtered.addAll(selected.photos);
+            for (Photo photo : selected.photos) {
+                if (!excludeScreenshots || !isLikelyScreenshot(photo)) filtered.add(photo);
+            }
+            if (filtered.isEmpty()) filtered.addAll(selected.photos);
         }
         if (filtered.isEmpty()) return Collections.emptyList();
 
@@ -288,6 +296,14 @@ final class DeviceLibrary {
                     hasGps ? loc.latitude : 0d, hasGps ? loc.longitude : 0d, hasGps));
         }
         return out;
+    }
+
+    private static boolean isLikelyScreenshot(Photo photo) {
+        String album = photo.albumName == null ? "" : photo.albumName.toLowerCase(Locale.ROOT);
+        String p = photo.path == null ? "" : photo.path.toLowerCase(Locale.ROOT);
+        return album.contains("screenshot") || album.contains("截屏") || album.contains("截图")
+                || album.contains("screenrecord") || album.contains("录屏")
+                || p.contains("/screenshots/") || p.contains("screenshot_") || p.contains("截屏");
     }
 
     WidgetMeta widgetMeta() throws Exception {

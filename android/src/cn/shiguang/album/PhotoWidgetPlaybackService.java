@@ -17,11 +17,11 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
-/** Updates a single visible launcher card in response to its Play action. */
+/** Updates a single visible launcher card in response to its Play/Resume action. */
 public final class PhotoWidgetPlaybackService extends Service {
     private static final String CHANNEL = "widget-footsteps";
     private static final int NOTIFICATION = 491704;
-    private static final long FRAME_INTERVAL_MS = 560L;
+    private static final long FRAME_INTERVAL_MS = 520L;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private int widget = AppWidgetManager.INVALID_APPWIDGET_ID;
@@ -51,7 +51,7 @@ public final class PhotoWidgetPlaybackService extends Service {
             if (playing == null) stopSelf(startId);
             return START_NOT_STICKY;
         }
-        clearPlayback();
+        clearPlayback(false);
         widget = requested;
         long turn = ++generation;
         long token = PhotoWidgetProvider.beginPlayback(this, requested);
@@ -61,12 +61,16 @@ public final class PhotoWidgetPlaybackService extends Service {
 
     private void play(int id, long token, long turn) {
         android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+        boolean completedNaturally = false;
         try (PhotoWidgetProvider.Playback scene = PhotoWidgetProvider.loadPlayback(this, id)) {
             if (scene == null) return;
-            for (int index = 0; index < scene.frameCount(); index++) {
+            int total = scene.frameCount();
+            int startIndex = scene.resumeStartIndex(this, id);
+            for (int index = startIndex; index < total; index++) {
                 if (Thread.currentThread().isInterrupted() || !PhotoWidgetProvider.playbackActive(this, id, token)) return;
                 long began = SystemClock.elapsedRealtime();
                 if (!scene.publish(this, id, token, index)) return;
+                if (index == total - 1) completedNaturally = true;
                 Thread.sleep(Math.max(1L, FRAME_INTERVAL_MS - (SystemClock.elapsedRealtime() - began)));
             }
         } catch (InterruptedException stopped) {
@@ -74,19 +78,21 @@ public final class PhotoWidgetPlaybackService extends Service {
         } catch (Exception unavailable) {
             // Return to the normal card when the album is no longer available.
         } finally {
+            final boolean resetToIdle = completedNaturally;
             ui.post(() -> {
                 if (turn != generation) return;
-                clearPlayback();
+                clearPlayback(resetToIdle);
                 stopSelf(lastStartId);
             });
         }
     }
 
-    private void clearPlayback() {
+    private void clearPlayback(boolean clearPausedState) {
         generation++;
         if (playing != null) playing.cancel(true);
         playing = null;
         if (widget != AppWidgetManager.INVALID_APPWIDGET_ID) {
+            if (clearPausedState) PhotoWidgetProvider.clearPausedState(this, widget);
             PhotoWidgetProvider.stopPlayback(widget);
             PhotoWidgetProvider.refreshOne(this, widget);
             widget = AppWidgetManager.INVALID_APPWIDGET_ID;
@@ -100,14 +106,14 @@ public final class PhotoWidgetPlaybackService extends Service {
         return new Notification.Builder(this, CHANNEL).setSmallIcon(icon)
                 .setContentTitle("拾光 · 桌面足迹回放").setOnlyAlertOnce(true).setOngoing(true)
                 .setVisibility(Notification.VISIBILITY_SECRET)
-                .addAction(new Notification.Action.Builder(null, "停止回放", PhotoWidgetProvider.playbackIntent(this, id, true)).build())
+                .addAction(new Notification.Action.Builder(null, "暂停回放", PhotoWidgetProvider.playbackIntent(this, id, true)).build())
                 .build();
     }
 
-    @Override public void onTimeout(int startId) { clearPlayback(); stopSelf(lastStartId); }
+    @Override public void onTimeout(int startId) { clearPlayback(false); stopSelf(lastStartId); }
 
     @Override public void onDestroy() {
-        clearPlayback();
+        clearPlayback(false);
         worker.shutdownNow();
         stopForeground(STOP_FOREGROUND_REMOVE);
         super.onDestroy();

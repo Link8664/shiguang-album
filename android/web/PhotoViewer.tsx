@@ -1,5 +1,5 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { CalendarDays, ChevronRight, CloudSun, Layers3, LoaderCircle, MapPin, MapPinOff, Trash2, X } from 'lucide-react';
+import { ArrowUp, BarChart3, CalendarDays, ChevronRight, CloudSun, Layers3, LoaderCircle, MapPin, MapPinOff, Trash2, X } from 'lucide-react';
 import type { Photo } from '../../src/data';
 import { formatPhotoDate } from '../../src/lib/photos';
 import type { Celebration } from './photoContext';
@@ -13,6 +13,7 @@ import type { MemoryPoem } from './memoryPoetry';
 import { memoryVariation } from './randomMemories';
 import { animatePhotoFlight, capturePhotoFlight } from './photoViewerFlight';
 import usePhotoViewerGestures from './usePhotoViewerGestures';
+import type { CardHapticCue } from './haptics';
 import './photoViewer.css';
 
 type PhotoViewerProps = {
@@ -23,6 +24,12 @@ type PhotoViewerProps = {
   deleteUrl?: string;
   deletePending?: boolean;
   onDelete?: (photo: Photo) => void;
+  onSwipeUpTrash?: (photo: Photo) => void;
+  onHaptic?: (cue: CardHapticCue) => void;
+  pendingTidyCount?: number;
+  onOpenTidy?: () => void;
+  lastTidied?: Photo | null;
+  onUndoTidied?: (photo: Photo) => void;
   onRemoveFromGeoAlbum?: (photo: Photo) => void;
   address?: string;
   onResolveAddress?: () => void;
@@ -54,6 +61,12 @@ export default function PhotoViewer({
   deleteUrl,
   deletePending = false,
   onDelete,
+  onSwipeUpTrash,
+  onHaptic,
+  pendingTidyCount = 0,
+  onOpenTidy,
+  lastTidied,
+  onUndoTidied,
   onRemoveFromGeoAlbum,
   address,
   onResolveAddress,
@@ -81,8 +94,10 @@ export default function PhotoViewer({
   const dayBack = useRef<HTMLButtonElement>(null);
   const openDayButton = useRef<HTMLButtonElement>(null);
   const flight = useRef<ReturnType<typeof capturePhotoFlight> | null>(null);
+  const shredTimer = useRef(0);
   const showingDay = Boolean(day);
   const [failedSource, setFailedSource] = useState('');
+  const [shredding, setShredding] = useState<{ id: string; src: string } | null>(null);
   const [showLayers, setShowLayers] = useState(() => allowLayers && localStorage.getItem(layersKey) === 'true');
   const imageSource = failedSource === photo.src ? photo.thumbnail : photo.src;
   const companion = index < 0 ? undefined : photos[index + 1] ?? photos[index - 1];
@@ -90,6 +105,9 @@ export default function PhotoViewer({
   const layered = Boolean(canLayer && showLayers && !showingDay);
   const layout = layerLayouts[memoryVariation(photo.id) % layerLayouts.length];
   const poem = layered || showingDay ? poemFor?.(photo) : undefined;
+  const canSwipeUpTrash = Boolean(onSwipeUpTrash && photo.source !== 'demo' && !showingDay);
+
+  useEffect(() => () => window.clearTimeout(shredTimer.current), []);
 
   useEffect(() => {
     if (privacyCover || showingDay) return;
@@ -111,10 +129,21 @@ export default function PhotoViewer({
     flight.current = capturePhotoFlight(tile?.querySelector<HTMLElement>('.photo-memory-artwork'));
     day?.onBack();
   };
+  const triggerShredCurrent = () => {
+    if (!canSwipeUpTrash || !onSwipeUpTrash) return;
+    const src = photo.thumbnail || imageSource;
+    if (src) {
+      setShredding({ id: photo.id + ':' + Date.now(), src });
+      window.clearTimeout(shredTimer.current);
+      shredTimer.current = window.setTimeout(() => setShredding(null), 580);
+    }
+    onSwipeUpTrash(photo);
+  };
   const gestures = usePhotoViewerGestures({
     canGoBack: index > 0, canGoForward: index < photos.length - 1,
     onGoBack: () => onChange(photos[index - 1]), onGoForward: () => onChange(photos[index + 1]),
     onPinchClose: openDay, allowZoom: allowLayers,
+    canSwipeUpTrash, onSwipeUpTrash: triggerShredCurrent, onHaptic,
   });
   useLayoutEffect(() => {
     const previous = flight.current;
@@ -150,6 +179,11 @@ export default function PhotoViewer({
         if (showingDay) return;
         if (event.key === 'ArrowLeft' && index > 0) onChange(photos[index - 1]);
         if (event.key === 'ArrowRight' && index < photos.length - 1) onChange(photos[index + 1]);
+        if (event.key === 'ArrowUp' && canSwipeUpTrash) {
+          event.preventDefault();
+          onHaptic?.('card-shred');
+          triggerShredCurrent();
+        }
       }}>
       {onOpenDay && !privacyCover && <div className="photo-viewer__ambient" aria-hidden="true">
         <img src={photo.thumbnail} alt="" decoding="async"/>
@@ -165,8 +199,20 @@ export default function PhotoViewer({
             setShowLayers(!showLayers);
           }}><Layers3 size={16} strokeWidth={1.6}/>叠影</button>}
         </div>
-        {onRemoveFromGeoAlbum || (photo.source !== 'demo' && (deleteUrl || onDelete)) ? (
-          <span style={{ display: 'flex', justifySelf: 'end' }}>
+        {onOpenTidy || onRemoveFromGeoAlbum || (photo.source !== 'demo' && (deleteUrl || onDelete)) ? (
+          <span className="photo-viewer__top-actions">
+            {onOpenTidy && (
+              <button
+                className={`photo-viewer__icon photo-viewer__tidy-btn${pendingTidyCount > 0 ? ' has-pending' : ''}`}
+                type="button"
+                onClick={onOpenTidy}
+                aria-label={pendingTidyCount > 0 ? `待清理 ${pendingTidyCount} 张照片与统计` : '整理队列与清理统计'}
+                title="整理队列与清理统计"
+              >
+                <BarChart3 size={20} aria-hidden="true" />
+                {pendingTidyCount > 0 && <em className="photo-viewer__tidy-badge">{pendingTidyCount}</em>}
+              </button>
+            )}
             {onRemoveFromGeoAlbum && (
               <button
                 className="photo-viewer__icon"
@@ -220,6 +266,11 @@ export default function PhotoViewer({
         inert={showingDay}
         {...gestures.events}
       >
+        {canSwipeUpTrash && (
+          <span className="photo-viewer__trash-hint" aria-hidden="true">
+            <ArrowUp size={15}/><span>松手碎纸移入待清理</span>
+          </span>
+        )}
         {layered && companion && <PhotoViewerLayers key={photo.id} photo={photo} companion={companion} layout={layout}/>}
         {layered && poem && <DayPoetry poem={poem} layer/>}
         {privacyCover ? <PrivacyCoverArtwork cover={privacyCover} className="privacy-cover-art--viewer photo-viewer__transfer-art"/>
@@ -231,6 +282,23 @@ export default function PhotoViewer({
           draggable="false"
           onError={() => imageSource !== photo.thumbnail && setFailedSource(photo.src)}
         />}
+        {shredding && (
+          <div key={shredding.id} className="photo-viewer__shred-layer" aria-hidden="true">
+            <div className="photo-viewer__shred-slot"/>
+            {[0, 1, 2, 3, 4, 5, 6].map(slice => (
+              <div key={slice} className="photo-viewer__shred-strip" style={{ '--strip-index': slice } as React.CSSProperties}>
+                <img src={shredding.src} alt="" decoding="async"/>
+              </div>
+            ))}
+          </div>
+        )}
+        {lastTidied && onUndoTidied && (
+          <div className="photo-viewer__undo-bar" role="status">
+            <span>已粉碎移入待清理（{pendingTidyCount}）</span>
+            <button type="button" onClick={() => onUndoTidied(lastTidied)}>撤销</button>
+            {onOpenTidy && <button type="button" className="is-accent" onClick={onOpenTidy}>去清理</button>}
+          </div>
+        )}
       </div>
 
       <footer className="photo-viewer__details" inert={showingDay}>

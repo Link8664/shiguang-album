@@ -1,9 +1,12 @@
 import { useRef, type MouseEvent, type PointerEvent } from 'react';
+import type { CardHapticCue } from './haptics';
 
 type Point = { x: number; y: number };
 type View = Point & { scale: number };
 type Pinch = { origin: Point; focus: Point; distance: number; view: View };
+type DragAxis = 'none' | 'horizontal' | 'trash-up';
 const original: View = { x: 0, y: 0, scale: 1 };
+const TRASH_THRESHOLD = 92;
 
 function geometry(points: ReadonlyMap<number, Point>) {
   const [first, second] = points.values();
@@ -21,6 +24,13 @@ function paint(stage: HTMLElement, view: View) {
   else delete stage.dataset.zoomed;
 }
 
+function clearTrashVisual(stage: HTMLElement) {
+  delete stage.dataset.trashPull;
+  delete stage.dataset.trashReady;
+  stage.style.removeProperty('--viewer-rot');
+  stage.style.removeProperty('--viewer-fade');
+}
+
 function withinImage(stage: HTMLElement, view: View): View {
   const photo = stage.querySelector<HTMLElement>('.photo-viewer__transfer-art');
   if (!photo) return view;
@@ -31,6 +41,7 @@ function withinImage(stage: HTMLElement, view: View): View {
 
 export default function usePhotoViewerGestures({
   canGoBack, canGoForward, onGoBack, onGoForward, onPinchClose, allowZoom,
+  canSwipeUpTrash = false, onSwipeUpTrash, onHaptic,
 }: {
   canGoBack: boolean;
   canGoForward: boolean;
@@ -38,10 +49,15 @@ export default function usePhotoViewerGestures({
   onGoForward: () => void;
   onPinchClose?: () => void;
   allowZoom?: boolean;
+  canSwipeUpTrash?: boolean;
+  onSwipeUpTrash?: () => void;
+  onHaptic?: (cue: CardHapticCue) => void;
 }) {
   const points = useRef(new Map<number, Point>());
   const start = useRef<Point>(null);
   const pinch = useRef<Pinch>(null);
+  const axis = useRef<DragAxis>('none');
+  const thresholdHit = useRef(false);
   const settled = useRef<View>(original);
   const current = useRef<View>(original);
 
@@ -49,8 +65,11 @@ export default function usePhotoViewerGestures({
     points.current.clear();
     start.current = null;
     pinch.current = null;
+    axis.current = 'none';
+    thresholdHit.current = false;
     current.current = settled.current;
     delete stage.dataset.tracking;
+    clearTrashVisual(stage);
     paint(stage, settled.current);
   };
   const resetView = (stage: HTMLElement) => {
@@ -69,6 +88,7 @@ export default function usePhotoViewerGestures({
     stage.dataset.tracking = '';
     if (joiningPinch) {
       const initial = geometry(points.current);
+      clearTrashVisual(stage);
       paint(stage, settled.current);
       const bounds = stage.querySelector('.photo-viewer__transfer-art')?.getBoundingClientRect();
       const centerX = bounds ? bounds.left + bounds.width / 2 : initial.origin.x;
@@ -76,7 +96,12 @@ export default function usePhotoViewerGestures({
       pinch.current = { ...initial, distance: Math.max(1, initial.distance), view: settled.current,
         focus: { x: initial.origin.x - centerX, y: initial.origin.y - centerY } };
       start.current = null;
-    } else start.current = point;
+      axis.current = 'none';
+    } else {
+      start.current = point;
+      axis.current = 'none';
+      thresholdHit.current = false;
+    }
   };
 
   const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
@@ -105,8 +130,32 @@ export default function usePhotoViewerGestures({
       paint(stage, current.current);
       return;
     }
-    if (Math.abs(y) > 10 && Math.abs(y) > Math.abs(x)) {
-      reset(stage);
+    if (axis.current === 'none') {
+      if (Math.max(Math.abs(x), Math.abs(y)) < 10) return;
+      if (canSwipeUpTrash && onSwipeUpTrash && y < -10 && -y > Math.abs(x) * 1.15) {
+        axis.current = 'trash-up';
+      } else if (Math.abs(y) > 10 && Math.abs(y) > Math.abs(x)) {
+        reset(stage);
+        return;
+      } else {
+        axis.current = 'horizontal';
+      }
+    }
+    if (axis.current === 'trash-up') {
+      const lift = Math.max(-210, Math.min(0, y * .88));
+      const ready = -y >= TRASH_THRESHOLD;
+      stage.dataset.trashPull = '';
+      stage.dataset.trashReady = String(ready);
+      if (!thresholdHit.current && ready) {
+        thresholdHit.current = true;
+        onHaptic?.('pull-threshold');
+      } else if (thresholdHit.current && -y < TRASH_THRESHOLD - 14) {
+        thresholdHit.current = false;
+      }
+      const progress = Math.min(1, Math.abs(lift) / 170);
+      stage.style.setProperty('--viewer-rot', `${(x * .035).toFixed(2)}deg`);
+      stage.style.setProperty('--viewer-fade', String(Math.max(.34, 1 - progress * .52)));
+      paint(stage, { scale: Math.max(.86, 1 - progress * .1), x: x * .22, y: lift });
       return;
     }
     const atEdge = (x > 0 && !canGoBack) || (x < 0 && !canGoForward);
@@ -130,10 +179,18 @@ export default function usePhotoViewerGestures({
       return;
     }
     const first = start.current;
+    const dragAxis = axis.current;
     reset(stage);
     if (!first) return;
     const x = event.clientX - first.x;
     const y = event.clientY - first.y;
+    if (dragAxis === 'trash-up') {
+      if (canSwipeUpTrash && onSwipeUpTrash && -y >= TRASH_THRESHOLD) {
+        onHaptic?.('card-shred');
+        onSwipeUpTrash();
+      }
+      return;
+    }
     const threshold = Math.min(72, Math.max(48, stage.clientWidth * .14));
     if (Math.abs(x) < threshold || Math.abs(x) <= Math.abs(y) * 1.15) return;
     if (x < 0 && canGoForward) onGoForward();

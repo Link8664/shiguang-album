@@ -119,6 +119,7 @@ public final class MainActivity extends Activity {
     private long replaySequence;
     private boolean activityResumed;
     private int pendingWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID;
+    private String pendingWidgetPhotoId;
     private AppOpsManager widgetAppOps;
     private final AppOpsManager.OnOpChangedListener widgetPermissionListener = (op, packageName) -> {
         if (getPackageName().equals(packageName)) {
@@ -875,13 +876,20 @@ public final class MainActivity extends Activity {
     private void rememberWidgetOpen(Intent intent) {
         if (intent == null) return;
         int widgetId = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID);
-        if (!PhotoWidgetProvider.ownsWidget(this, widgetId)) return;
-        synchronized (this) { pendingWidgetId = widgetId; }
+        String photoId = intent.getStringExtra(PhotoWidgetProvider.EXTRA_PHOTO_ID);
+        boolean validPhoto = photoId != null && photoId.matches("[A-Za-z0-9_:-]{1,64}");
+        boolean ownsMap = PhotoWidgetProvider.ownsWidget(this, widgetId);
+        if (!ownsMap && !validPhoto) return;
+        synchronized (this) {
+            if (ownsMap) pendingWidgetId = widgetId;
+            if (validPhoto) pendingWidgetPhotoId = photoId;
+        }
         intent.removeExtra(PhotoWidgetProvider.EXTRA_PERIOD);
         intent.removeExtra(PhotoWidgetProvider.EXTRA_WIDGET_MODE);
         intent.removeExtra(PhotoWidgetProvider.EXTRA_ALBUM_ID);
         intent.removeExtra(PhotoWidgetProvider.EXTRA_PLACE_NAME);
         intent.removeExtra(PhotoWidgetProvider.EXTRA_PLACE_BOUNDS);
+        intent.removeExtra(PhotoWidgetProvider.EXTRA_PHOTO_ID);
         intent.removeExtra(AppWidgetManager.EXTRA_APPWIDGET_ID);
     }
 
@@ -890,7 +898,9 @@ public final class MainActivity extends Activity {
         setIntent(intent);
         rememberWidgetOpen(intent);
         synchronized (this) {
-            if (pendingWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID) nativeEvent("album-widget-available", "true");
+            if (pendingWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID || pendingWidgetPhotoId != null) {
+                nativeEvent("album-widget-available", "true");
+            }
         }
     }
 
@@ -1675,10 +1685,20 @@ public final class MainActivity extends Activity {
         if (route.equals("widget-open")) {
             synchronized (this) {
                 if (active != session || cacheResetting || active.permissions != permissionState() || active.permissions == 0) return failure(403);
-                if (pendingWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) return json("null");
-                JSONObject request = PhotoWidgetProvider.loadConfigPayload(this, pendingWidgetId);
+                if (pendingWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID && pendingWidgetPhotoId == null) return json("null");
+                JSONObject request = pendingWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID
+                        ? PhotoWidgetProvider.loadConfigPayload(this, pendingWidgetId)
+                        : null;
                 pendingWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID;
-                if (request != null) request.put("autoplay", false);
+                String photoId = pendingWidgetPhotoId;
+                pendingWidgetPhotoId = null;
+                if (request == null && photoId != null) {
+                    request = new JSONObject();
+                }
+                if (request != null) {
+                    request.put("autoplay", false);
+                    if (photoId != null) request.put("photoId", photoId);
+                }
                 return json(request == null ? "null" : request.toString());
             }
         }

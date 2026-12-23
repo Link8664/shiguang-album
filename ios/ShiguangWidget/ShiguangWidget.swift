@@ -793,8 +793,15 @@ private struct MemoryCardWidgetView: View {
         .rotationEffect(.degrees(angle))
     }
 
+    private var formattedPoem: String {
+        entry.poem
+            .replacingOccurrences(of: "，", with: "，\n")
+            .replacingOccurrences(of: "；", with: "；\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     var body: some View {
-        ZStack(alignment: .topTrailing) {
+        ZStack(alignment: .bottomTrailing) {
             if let message = entry.message {
                 VStack(spacing: 6) {
                     Text("拾光回忆卡片").font(.system(size: 14, weight: .bold))
@@ -823,19 +830,27 @@ private struct MemoryCardWidgetView: View {
                 }
             } else if family == .systemMedium {
                 HStack(spacing: 14) {
-                    polaroid(entry.image, width: 112, height: 130, angle: -2.6)
+                    polaroid(entry.image, width: 110, height: 128, angle: -2.2)
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(entry.sourceLabel).font(.system(size: 10, weight: .bold)).foregroundStyle(accentColor)
+                        Text("\(entry.sourceLabel) · \(entry.season)").font(.system(size: 10, weight: .bold)).foregroundStyle(accentColor)
                         if entry.showPoem {
-                            Text(entry.poem).font(.system(size: 13, design: .serif)).lineLimit(3)
-                            Text("—— \(entry.poet)").font(.system(size: 10)).opacity(0.62)
+                            HStack(alignment: .top, spacing: 7) {
+                                Capsule().fill(accentColor.opacity(0.45)).frame(width: 2)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(formattedPoem)
+                                        .font(.system(size: 13, design: .serif))
+                                        .lineSpacing(4)
+                                        .lineLimit(3)
+                                    Text("— \(entry.poet)").font(.system(size: 10)).opacity(0.62)
+                                }
+                            }
+                            .fixedSize(horizontal: false, vertical: true)
                         }
                         Spacer(minLength: 4)
                         if entry.showMeta {
-                            Text("\(dateText) · \(entry.season)").font(.system(size: 11, weight: .semibold)).opacity(0.85)
+                            Text(dateText).font(.system(size: 11, weight: .semibold)).opacity(0.85)
                         }
                     }
-                    .padding(.trailing, 24)
                     Spacer(minLength: 0)
                 }
                 .padding(13)
@@ -847,12 +862,15 @@ private struct MemoryCardWidgetView: View {
                             polaroid(secondary, width: 126, height: 148, angle: 6.0)
                                 .offset(x: 148, y: 24)
                         }
-                        polaroid(entry.image, width: 168, height: 196, angle: -2.2)
+                        polaroid(entry.image, width: 168, height: 196, angle: -2.0)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     if entry.showPoem {
-                        Text(entry.poem).font(.system(size: 14, design: .serif)).lineLimit(2)
-                        Text("—— \(entry.poet)").font(.system(size: 10)).opacity(0.62)
+                        Text(formattedPoem)
+                            .font(.system(size: 14, design: .serif))
+                            .lineSpacing(4)
+                            .lineLimit(2)
+                        Text("— \(entry.poet)").font(.system(size: 10)).opacity(0.62)
                     }
                     Spacer(minLength: 2)
                     if entry.showMeta {
@@ -865,11 +883,11 @@ private struct MemoryCardWidgetView: View {
             }
 
             Button(intent: ShuffleMemoryCardIntent()) {
-                Image(systemName: "shuffle")
-                    .font(.system(size: 12, weight: .semibold))
+                Image(systemName: "arrow.triangle.2.circlepath")
+                    .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(colorScheme == .dark ? .white : Color(red: 0.14, green: 0.27, blue: 0.22))
-                    .frame(width: 30, height: 30)
-                    .background((colorScheme == .dark ? Color.black.opacity(0.55) : Color.white.opacity(0.82)), in: Circle())
+                    .frame(width: 26, height: 26)
+                    .background((colorScheme == .dark ? Color.black.opacity(0.45) : Color.white.opacity(0.78)), in: Circle())
             }
             .buttonStyle(.plain)
             .padding(9)

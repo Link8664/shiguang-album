@@ -43,6 +43,18 @@ public final class MemoryCardWidgetConfigActivity extends Activity {
         @Override public String toString() { return label; }
     }
 
+    private static final class IntervalChoice {
+        final int minutes;
+        final String label;
+
+        IntervalChoice(int minutes, String label) {
+            this.minutes = minutes;
+            this.label = label;
+        }
+
+        @Override public String toString() { return label; }
+    }
+
     private int appWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID;
     private int currentSeed = 7;
     private final ExecutorService loader = Executors.newSingleThreadExecutor();
@@ -50,7 +62,9 @@ public final class MemoryCardWidgetConfigActivity extends Activity {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final AtomicInteger previewSeq = new AtomicInteger();
     private final List<AlbumChoice> albumChoices = new ArrayList<>();
+    private final List<IntervalChoice> intervalChoices = new ArrayList<>();
     private Spinner albumSpinner;
+    private Spinner intervalSpinner;
     private RadioGroup sourceGroup;
     private CheckBox showPoemBox;
     private CheckBox showMetaBox;
@@ -73,6 +87,7 @@ public final class MemoryCardWidgetConfigActivity extends Activity {
         MemoryCardWidgetProvider.CardConfig current = MemoryCardWidgetProvider.loadConfig(this, appWidgetId);
         currentSeed = current.seed;
         albumSpinner = findViewById(resource("id", "card_album_spinner"));
+        intervalSpinner = findViewById(resource("id", "card_interval_spinner"));
         sourceGroup = findViewById(resource("id", "card_source_group"));
         showPoemBox = findViewById(resource("id", "card_show_poem"));
         showMetaBox = findViewById(resource("id", "card_show_meta"));
@@ -81,6 +96,13 @@ public final class MemoryCardWidgetConfigActivity extends Activity {
 
         albumChoices.add(new AlbumChoice("all", "所有照片", "所有照片"));
         bindAlbumAdapter(current.albumId);
+
+        intervalChoices.add(new IntervalChoice(30, "每 30 分钟随机刷新"));
+        intervalChoices.add(new IntervalChoice(60, "每 1 小时随机刷新"));
+        intervalChoices.add(new IntervalChoice(180, "每 3 小时随机刷新"));
+        intervalChoices.add(new IntervalChoice(1440, "每天刷新一次"));
+        intervalChoices.add(new IntervalChoice(0, "仅手动翻抽（不定时刷新）"));
+        bindIntervalAdapter(current.refreshMinutes);
 
         if (MemoryCardWidgetProvider.SOURCE_RECENT.equals(current.sourceMode)) {
             sourceGroup.check(resource("id", "card_source_recent"));
@@ -123,13 +145,17 @@ public final class MemoryCardWidgetConfigActivity extends Activity {
         AlbumChoice album = albumSpinner.getSelectedItem() instanceof AlbumChoice
                 ? (AlbumChoice) albumSpinner.getSelectedItem()
                 : new AlbumChoice("all", "所有照片", "所有照片");
+        IntervalChoice interval = intervalSpinner.getSelectedItem() instanceof IntervalChoice
+                ? (IntervalChoice) intervalSpinner.getSelectedItem()
+                : new IntervalChoice(60, "每 1 小时随机刷新");
         int checked = sourceGroup.getCheckedRadioButtonId();
         String source = checked == resource("id", "card_source_recent") ? MemoryCardWidgetProvider.SOURCE_RECENT
                 : checked == resource("id", "card_source_onthisday") ? MemoryCardWidgetProvider.SOURCE_ON_THIS_DAY
                 : MemoryCardWidgetProvider.SOURCE_ALL;
         return new MemoryCardWidgetProvider.CardConfig(
                 album.id, album.name, source,
-                showPoemBox.isChecked(), showMetaBox.isChecked(), privacyBlurBox.isChecked(), currentSeed);
+                showPoemBox.isChecked(), showMetaBox.isChecked(), privacyBlurBox.isChecked(),
+                currentSeed, interval.minutes);
     }
 
     private void schedulePreview(long delayMs) {
@@ -201,6 +227,31 @@ public final class MemoryCardWidgetConfigActivity extends Activity {
         for (int i = 0; i < albumChoices.size(); i++) {
             if (albumChoices.get(i).id.equals(selectedId)) {
                 albumSpinner.setSelection(i);
+                break;
+            }
+        }
+    }
+
+    private void bindIntervalAdapter(int selectedMinutes) {
+        int textColor = getColor(resource("color", "widget_text_primary"));
+        ArrayAdapter<IntervalChoice> adapter = new ArrayAdapter<IntervalChoice>(
+                this, android.R.layout.simple_spinner_item, intervalChoices) {
+            @Override public View getView(int pos, View convertView, ViewGroup parent) {
+                View v = super.getView(pos, convertView, parent);
+                if (v instanceof TextView) ((TextView) v).setTextColor(textColor);
+                return v;
+            }
+            @Override public View getDropDownView(int pos, View convertView, ViewGroup parent) {
+                View v = super.getDropDownView(pos, convertView, parent);
+                if (v instanceof TextView) ((TextView) v).setTextColor(textColor);
+                return v;
+            }
+        };
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        intervalSpinner.setAdapter(adapter);
+        for (int i = 0; i < intervalChoices.size(); i++) {
+            if (intervalChoices.get(i).minutes == selectedMinutes) {
+                intervalSpinner.setSelection(i);
                 break;
             }
         }
