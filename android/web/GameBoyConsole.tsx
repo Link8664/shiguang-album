@@ -61,13 +61,15 @@ function buildSnakeGridPath(stops: readonly Photo[], cols: number, rows: number)
   const usableW = Math.max(2, cols - padX * 2 - 1);
   const usableH = Math.max(2, rows - padY * 2 - 1);
 
-  const nodes: GridPoint[] = stops.map((photo, idx) => {
+  const nodes: GridPoint[] = [];
+  for (let idx = 0; idx < stops.length; idx++) {
+    const photo = stops[idx];
     const normX = photo.lng !== undefined ? (photo.lng - minLng) / lngSpan : (idx / Math.max(1, stops.length - 1));
     const normY = photo.lat !== undefined ? 1 - (photo.lat - minLat) / latSpan : 0.5;
     let gx = padX + Math.round(normX * usableW);
     let gy = padY + Math.round(normY * usableH);
     // Avoid overlapping consecutive waypoints on the exact same grid cell when nearby
-    if (idx > 0 && nodes[idx - 1]) {
+    if (idx > 0) {
       const prev = nodes[idx - 1];
       if (prev.gx === gx && prev.gy === gy) {
         gx = Math.min(cols - padX - 1, Math.max(padX, gx + (idx % 2 === 0 ? 1 : -1)));
@@ -76,8 +78,8 @@ function buildSnakeGridPath(stops: readonly Photo[], cols: number, rows: number)
         }
       }
     }
-    return { gx, gy, photo };
-  });
+    nodes.push({ gx, gy, photo });
+  }
 
   const cells: { x: number; y: number; stopIndex: number }[] = [];
   if (nodes.length) {
@@ -360,41 +362,43 @@ export default function GameBoyConsole({
       const octx = off.getContext('2d', { willReadFrequently: true });
       if (!octx) return;
       octx.drawImage(img, sx, sy, sw, sh, 0, 0, pxW, pxH);
-      const imageData = octx.getImageData(0, 0, pxW, pxH);
-      const data = imageData.data;
+      try {
+        const imageData = octx.getImageData(0, 0, pxW, pxH);
+        const data = imageData.data;
 
-      if (mode === 'dmg') {
-        for (let y = 0; y < pxH; y++) {
-          const bayerRow = BAYER_4X4[y & 3];
-          for (let x = 0; x < pxW; x++) {
-            const offset = (y * pxW + x) * 4;
-            // Perceived luminance with mild contrast boost for crisp Game Boy Camera legibility
-            let luma = (0.299 * data[offset] + 0.587 * data[offset + 1] + 0.114 * data[offset + 2]) / 255;
-            luma = Math.max(0, Math.min(1, (luma - 0.5) * 1.18 + 0.52));
-            const threshold = (bayerRow[x & 3] + 0.5) / 16 - 0.5;
-            const shade = Math.max(0, Math.min(3, Math.floor((luma + threshold * 0.28) * 3.99)));
-            const rgb = DMG_PALETTE[shade];
-            data[offset] = rgb[0];
-            data[offset + 1] = rgb[1];
-            data[offset + 2] = rgb[2];
-            data[offset + 3] = 255;
+        if (mode === 'dmg') {
+          for (let y = 0; y < pxH; y++) {
+            const bayerRow = BAYER_4X4[y & 3];
+            for (let x = 0; x < pxW; x++) {
+              const offset = (y * pxW + x) * 4;
+              let luma = (0.299 * data[offset] + 0.587 * data[offset + 1] + 0.114 * data[offset + 2]) / 255;
+              luma = Math.max(0, Math.min(1, (luma - 0.5) * 1.18 + 0.52));
+              const threshold = (bayerRow[x & 3] + 0.5) / 16 - 0.5;
+              const shade = Math.max(0, Math.min(3, Math.floor((luma + threshold * 0.28) * 3.99)));
+              const rgb = DMG_PALETTE[shade];
+              data[offset] = rgb[0];
+              data[offset + 1] = rgb[1];
+              data[offset + 2] = rgb[2];
+              data[offset + 3] = 255;
+            }
+          }
+        } else {
+          for (let y = 0; y < pxH; y++) {
+            const bayerRow = BAYER_4X4[y & 3];
+            for (let x = 0; x < pxW; x++) {
+              const offset = (y * pxW + x) * 4;
+              const dither = ((bayerRow[x & 3] / 16) - 0.5) * 34;
+              data[offset] = Math.max(0, Math.min(255, Math.round((data[offset] + dither) / 48) * 48));
+              data[offset + 1] = Math.max(0, Math.min(255, Math.round((data[offset + 1] + dither) / 48) * 48));
+              data[offset + 2] = Math.max(0, Math.min(255, Math.round((data[offset + 2] + dither) / 48) * 48));
+              data[offset + 3] = 255;
+            }
           }
         }
-      } else {
-        // Game Boy Color 8-bit retro color quantization + Bayer ordered dithering
-        for (let y = 0; y < pxH; y++) {
-          const bayerRow = BAYER_4X4[y & 3];
-          for (let x = 0; x < pxW; x++) {
-            const offset = (y * pxW + x) * 4;
-            const dither = ((bayerRow[x & 3] / 16) - 0.5) * 34;
-            data[offset] = Math.max(0, Math.min(255, Math.round((data[offset] + dither) / 48) * 48));
-            data[offset + 1] = Math.max(0, Math.min(255, Math.round((data[offset + 1] + dither) / 48) * 48));
-            data[offset + 2] = Math.max(0, Math.min(255, Math.round((data[offset + 2] + dither) / 48) * 48));
-            data[offset + 3] = 255;
-          }
-        }
+        octx.putImageData(imageData, 0, 0);
+      } catch {
+        // Fallback to raw downscaled mosaic if pixel readback is blocked
       }
-      octx.putImageData(imageData, 0, 0);
 
       ctx.imageSmoothingEnabled = false;
       ctx.clearRect(0, 0, LCD_W, VIEW_H);

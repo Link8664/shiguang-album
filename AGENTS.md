@@ -33,3 +33,8 @@ Releases are automated via GitHub Actions (`.github/workflows/android-release.ym
 4. Push a matching tag `v<versionName>` (e.g. `git tag v1.0.44 && git push origin v1.0.44`), or trigger `.github/workflows/android-release.yml` via `workflow_dispatch`.
 5. GitHub Actions automatically runs tests, builds and signs `Shiguang-<version>-signed.apk` with the original release certificate (`SHA-1: 8B:8F:37:00:B6:36:79:F2:75:CB:70:92:97:26:80:DD:11:A4:30:B6`), exports `Shiguang-<version>-source.zip`, and publishes the GitHub Release.
 6. Release notifications are delivered via GitHub's native Release watch email (optional SMTP email step in `scripts/send-release-email.py` is skipped automatically when SMTP Secrets are unset). Do not manually send release emails unless explicitly requested.
+
+## Communication & Progress Reporting (User Preference)
+- **Do NOT silently code for long stretches.** Every few steps (e.g. after diagnosing a root cause, finishing a design/code milestone, or starting/finishing verification), proactively output a concise Chinese summary of **your current思路 (reasoning/plan)**, **what was just completed**, and **what comes next**.
+- Keep updates brief and structured so the user can steer early if needed.
+
