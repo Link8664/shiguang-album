@@ -1,0 +1,487 @@
+/* ============================================================================
+ * Tactile Skeuomorphic Themes — Nintendo Game Boy DMG-01, Vintage Leather
+ * Photo Album, and Sakura Washi Paper (Light & Dark variants)
+ * Pure offline procedural SVG textures + multi-layered CSS hardware craft.
+ * ============================================================================ */
+
+/* ---------- 1. NINTENDO GAME BOY DMG-01 ([data-skin='gameboy']) ---------- */
+
+/* Molded ABS plastic shell grain + subtle olive dot-matrix LCD ambience */
+:root[data-skin='gameboy'] body,
+:root[data-skin='gameboy'] .chooser,
+:root[data-skin='gameboy'] .random-photo-home {
+  background-color: #d6d4cc;
+  background-image:
+    radial-gradient(circle at 18% 12%, rgb(255 255 255 / .42), transparent 52%),
+    radial-gradient(circle at 86% 90%, rgb(35 46 32 / .18), transparent 48%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='80'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='80' height='80' filter='url(%23n)' opacity='.065'/%3E%3C/svg%3E");
+}
+:root[data-skin='gameboy'][data-color-scheme='dark'] body,
+:root[data-skin='gameboy'][data-color-scheme='dark'] .chooser,
+:root[data-skin='gameboy'][data-color-scheme='dark'] .random-photo-home {
+  background-color: #16181a;
+  background-image:
+    radial-gradient(circle at 22% 10%, rgb(155 188 15 / .09), transparent 48%),
+    radial-gradient(circle at 82% 88%, rgb(0 0 0 / .45), transparent 55%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='80'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='80' height='80' filter='url(%23n)' opacity='.08'/%3E%3C/svg%3E");
+}
+
+/* Iconic DMG-01 top twin magenta + navy bezel stripes + glowing red BATTERY LED */
+:root[data-skin='gameboy'] .chooser header,
+:root[data-skin='gameboy'] .random-photo-home__header {
+  position: relative;
+  border-bottom: 2px solid #2b316b;
+  box-shadow: 0 2px 0 #8f1d57, 0 5px 12px rgb(15 35 15 / .12);
+}
+:root[data-skin='gameboy'] .chooser header::after,
+:root[data-skin='gameboy'] .random-photo-home__header::after {
+  content: "";
+  position: absolute;
+  left: 16px;
+  bottom: -4px;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: radial-gradient(circle at 35% 35%, #ff9988, #e61e2a 55%, #7c0810);
+  box-shadow: 0 0 7px 2px rgb(255 46 56 / .72);
+  pointer-events: none;
+}
+
+/* Recessed Dot-Matrix Olive LCD stage inside RandomPhotoHome */
+:root[data-skin='gameboy'] .random-photo-home__body {
+  margin: 8px 12px 10px;
+  border-radius: 16px 16px 34px 16px;
+  border: 10px solid #585c68;
+  background:
+    repeating-linear-gradient(0deg, rgb(15 56 15 / .055) 0 1px, transparent 1px 3px),
+    repeating-linear-gradient(90deg, rgb(15 56 15 / .055) 0 1px, transparent 1px 3px),
+    linear-gradient(155deg, #b6c873 0%, #9ab352 55%, #849e3f 100%);
+  box-shadow:
+    inset 0 4px 12px rgb(15 56 15 / .38),
+    inset 0 0 0 2px rgb(15 56 15 / .28),
+    0 2px 0 rgb(255 255 255 / .65),
+    0 8px 20px rgb(20 28 20 / .22);
+}
+:root[data-skin='gameboy'][data-color-scheme='dark'] .random-photo-home__body {
+  border-color: #2b2f36;
+  background:
+    repeating-linear-gradient(0deg, rgb(155 188 15 / .07) 0 1px, transparent 1px 3px),
+    repeating-linear-gradient(90deg, rgb(155 188 15 / .07) 0 1px, transparent 1px 3px),
+    linear-gradient(155deg, #162a16 0%, #0f2010 55%, #0a160b 100%);
+  box-shadow:
+    inset 0 4px 16px rgb(0 0 0 / .72),
+    inset 0 0 0 2px rgb(155 188 15 / .28),
+    0 8px 22px rgb(0 0 0 / .48);
+}
+:root[data-skin='gameboy'] .random-photo-home__wash { opacity: .16; filter: sepia(.35) hue-rotate(42deg) contrast(1.1); }
+
+/* Molded DMG-01 cartridge cards with bevels & speaker-grille accent */
+:root[data-skin='gameboy'] .settings-group,
+:root[data-skin='gameboy'] .settings-options,
+:root[data-skin='gameboy'] .map-option {
+  border-radius: 14px;
+  border: 2px solid #8a8a80;
+  background:
+    linear-gradient(180deg, #e5e3da 0%, #d4d1c7 100%);
+  box-shadow:
+    inset 0 2px 0 rgb(255 255 255 / .78),
+    inset 0 -2px 0 rgb(40 50 38 / .18),
+    0 4px 0 rgb(42 46 42 / .24);
+}
+:root[data-skin='gameboy'][data-color-scheme='dark'] .settings-group,
+:root[data-skin='gameboy'][data-color-scheme='dark'] .settings-options,
+:root[data-skin='gameboy'][data-color-scheme='dark'] .map-option {
+  border-color: #364a32;
+  background: linear-gradient(180deg, #1d281e 0%, #151e16 100%);
+  box-shadow:
+    inset 0 1px 0 rgb(155 188 15 / .22),
+    inset 0 -2px 0 rgb(0 0 0 / .5),
+    0 4px 0 rgb(0 0 0 / .45);
+}
+:root[data-skin='gameboy'] .settings-group__summary {
+  background-image: repeating-linear-gradient(
+    -58deg,
+    transparent 0 6px,
+    rgb(15 56 15 / .055) 6px 8px
+  );
+  background-size: 56px 100%;
+  background-position: right 38px center;
+  background-repeat: no-repeat;
+}
+:root[data-skin='gameboy'] .settings-group__icon {
+  border-radius: 8px;
+  border: 1.5px solid #2b4a26;
+  background: linear-gradient(160deg, #c6d687, #97b048);
+  color: #0f380f;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .55), 0 2px 0 rgb(15 56 15 / .3);
+}
+:root[data-skin='gameboy'][data-color-scheme='dark'] .settings-group__icon {
+  border-color: #6b9630;
+  background: linear-gradient(160deg, #274423, #172b15);
+  color: #b4dc55;
+}
+
+/* Ridged plastic DMG-01 slide switches (OFF ◄► ON) */
+:root[data-skin='gameboy'] .map-option input[type=checkbox],
+:root[data-skin='gameboy'] .native-setting-row input[type=checkbox] {
+  border-radius: 8px;
+  border: 2px solid #4d5148;
+  background: linear-gradient(180deg, #8b8d83 0%, #aba99f 100%);
+  box-shadow: inset 0 2px 5px rgb(0 0 0 / .36);
+}
+:root[data-skin='gameboy'] .map-option input[type=checkbox]:checked,
+:root[data-skin='gameboy'] .native-setting-row input[type=checkbox]:checked {
+  border-color: #173f17;
+  background: linear-gradient(180deg, #5d8225 0%, #8bac0f 100%);
+  box-shadow: inset 0 2px 5px rgb(15 56 15 / .45);
+}
+:root[data-skin='gameboy'] .map-option input[type=checkbox]::after,
+:root[data-skin='gameboy'] .native-setting-row input[type=checkbox]::after {
+  border-radius: 5px;
+  width: 22px;
+  height: 22px;
+  top: 3px;
+  left: 3px;
+  background:
+    repeating-linear-gradient(90deg, transparent 0 3px, rgb(0 0 0 / .24) 3px 4.5px),
+    linear-gradient(180deg, #f3f1e9 0%, #c8c5b8 100%);
+  border: 1px solid #595b53;
+  box-shadow: 0 2px 3px rgb(0 0 0 / .35), inset 0 1px 0 rgb(255 255 255 / .8);
+}
+:root[data-skin='gameboy'] .map-option input[type=checkbox]:checked::after,
+:root[data-skin='gameboy'] .native-setting-row input[type=checkbox]:checked::after {
+  left: 23px;
+  top: 3px;
+  width: 22px;
+  height: 22px;
+  background:
+    repeating-linear-gradient(90deg, transparent 0 3px, rgb(255 255 255 / .34) 3px 4.5px),
+    linear-gradient(180deg, #b8255f 0%, #85123f 100%);
+  border-color: #520926;
+}
+
+/* Tactile Nintendo A/B Burgundy Dome + Charcoal D-pad Bottom Action Dock */
+:root[data-skin='gameboy'] .random-photo-home__actions {
+  padding: 7px 10px;
+  border-radius: 22px;
+  border: 2px solid #969389;
+  background: linear-gradient(180deg, #e1dfd6 0%, #c8c5ba 100%);
+  box-shadow:
+    inset 0 2px 0 rgb(255 255 255 / .72),
+    0 6px 16px rgb(15 30 15 / .25);
+}
+:root[data-skin='gameboy'][data-color-scheme='dark'] .random-photo-home__actions {
+  border-color: #3a463a;
+  background: linear-gradient(180deg, #242829 0%, #171a1b 100%);
+}
+:root[data-skin='gameboy'] .random-photo-home__actions button {
+  border: 1.5px solid #161819;
+  background: radial-gradient(circle at 32% 28%, #4b4f54 0%, #2a2d30 58%, #181a1c 100%);
+  color: #e9eee0;
+  box-shadow:
+    inset 0 2px 2px rgb(255 255 255 / .24),
+    inset 0 -3px 4px rgb(0 0 0 / .45),
+    0 3px 0 #111314,
+    0 5px 8px rgb(0 0 0 / .28);
+}
+:root[data-skin='gameboy'] .random-photo-home__actions button:nth-last-child(-n+2) {
+  border-color: #4f0a26;
+  background: radial-gradient(circle at 32% 26%, #d93b78 0%, #a51c52 55%, #6f0e34 100%);
+  color: #fff6fa;
+  box-shadow:
+    inset 0 2px 3px rgb(255 190 215 / .45),
+    inset 0 -3px 5px rgb(68 6 30 / .55),
+    0 3px 0 #4d0a24,
+    0 5px 10px rgb(110 14 52 / .36);
+}
+:root[data-skin='gameboy'] .random-photo-home__actions button:active {
+  transform: translateY(2px) scale(.96);
+  box-shadow: inset 0 2px 5px rgb(0 0 0 / .55), 0 1px 0 #111314;
+}
+
+/* Tactile LCD soft-keys for skin pills & segmented switches */
+:root[data-skin='gameboy'] .skin-picker__option {
+  border-radius: 9px;
+  border-width: 1.5px;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .6), 0 2px 0 rgb(15 56 15 / .26);
+}
+:root[data-skin='gameboy'] .skin-picker__option[aria-checked='true'] {
+  background: linear-gradient(180deg, #c4d581 0%, #9ab44c 100%);
+  border-color: #0f380f;
+  color: #0f380f;
+}
+:root[data-skin='gameboy'][data-color-scheme='dark'] .skin-picker__option[aria-checked='true'] {
+  background: linear-gradient(180deg, #2a4925 0%, #1d351a 100%);
+  border-color: #9bbc0f;
+  color: #dceea4;
+}
+
+
+/* ---------- 2. VINTAGE LEATHER PHOTO ALBUM ([data-skin='vintage']) ---------- */
+
+/* Warm archival woven linen paper + aged parchment vignette + left stitched leather spine */
+:root[data-skin='vintage'] body,
+:root[data-skin='vintage'] .chooser,
+:root[data-skin='vintage'] .random-photo-home {
+  background-color: #eee2c9;
+  background-image:
+    radial-gradient(ellipse at 50% 42%, rgb(255 251 240 / .62) 0%, transparent 66%),
+    radial-gradient(ellipse at 50% 50%, transparent 56%, rgb(114 76 42 / .20) 100%),
+    repeating-linear-gradient(0deg, rgb(130 96 62 / .035) 0 1px, transparent 1px 6px),
+    repeating-linear-gradient(90deg, rgb(130 96 62 / .03) 0 1px, transparent 1px 6px),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='96'%3E%3Cfilter id='p'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.72' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='96' height='96' filter='url(%23p)' opacity='.075'/%3E%3C/svg%3E");
+}
+:root[data-skin='vintage'][data-color-scheme='dark'] body,
+:root[data-skin='vintage'][data-color-scheme='dark'] .chooser,
+:root[data-skin='vintage'][data-color-scheme='dark'] .random-photo-home {
+  background-color: #1a130e;
+  background-image:
+    radial-gradient(ellipse at 50% 35%, rgb(184 128 66 / .12) 0%, transparent 64%),
+    radial-gradient(ellipse at 50% 50%, transparent 52%, rgb(0 0 0 / .48) 100%),
+    repeating-linear-gradient(0deg, rgb(225 190 140 / .03) 0 1px, transparent 1px 6px),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='96'%3E%3Cfilter id='p'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.72' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='96' height='96' filter='url(%23p)' opacity='.09'/%3E%3C/svg%3E");
+}
+
+/* Hand-stitched saddle-leather book spine accent on the left edge */
+:root[data-skin='vintage'] .chooser::before,
+:root[data-skin='vintage'] .random-photo-home::before {
+  content: "";
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 9px;
+  z-index: 4;
+  pointer-events: none;
+  background: linear-gradient(90deg, #4b2d19 0%, #7c4d2c 48%, #5e391f 80%, #3a2112 100%);
+  border-right: 1px dashed rgb(235 198 134 / .65);
+  box-shadow: 2px 0 10px rgb(54 30 14 / .28);
+}
+
+/* Gold-foil double hairline header divider */
+:root[data-skin='vintage'] .chooser header,
+:root[data-skin='vintage'] .random-photo-home__header {
+  border-bottom: 1px solid rgb(166 122 68 / .42);
+  box-shadow: 0 3px 0 -2px rgb(255 248 232 / .6), 0 4px 12px rgb(76 48 22 / .09);
+}
+
+/* Archival linen index cards with gold-thread saddle-stitching & brass icon medallions */
+:root[data-skin='vintage'] .settings-group,
+:root[data-skin='vintage'] .settings-options,
+:root[data-skin='vintage'] .map-option {
+  border-radius: 16px;
+  border: 1px solid #c9b08a;
+  background:
+    linear-gradient(180deg, #faf2e2 0%, #f1e4cb 100%);
+  box-shadow:
+    inset 0 0 0 3px #f6ebd6,
+    inset 0 0 0 4px rgb(166 124 72 / .28),
+    0 5px 14px rgb(80 48 22 / .12);
+}
+:root[data-skin='vintage'][data-color-scheme='dark'] .settings-group,
+:root[data-skin='vintage'][data-color-scheme='dark'] .settings-options,
+:root[data-skin='vintage'][data-color-scheme='dark'] .map-option {
+  border-color: #54402d;
+  background: linear-gradient(180deg, #271e16 0%, #1e1711 100%);
+  box-shadow:
+    inset 0 0 0 3px #231b14,
+    inset 0 0 0 4px rgb(212 164 102 / .22),
+    0 6px 18px rgb(0 0 0 / .42);
+}
+:root[data-skin='vintage'] .settings-group__icon {
+  border-radius: 999px;
+  border: 1.5px solid #9d6f36;
+  background: radial-gradient(circle at 30% 28%, #f3d79e 0%, #c69148 56%, #8c5c26 100%);
+  color: #301a0b;
+  box-shadow: inset 0 1px 1px rgb(255 250 232 / .72), 0 2px 5px rgb(74 44 16 / .28);
+}
+
+/* Turned Antique Brushed-Brass Knurled Toggle Knobs */
+:root[data-skin='vintage'] .map-option input[type=checkbox],
+:root[data-skin='vintage'] .native-setting-row input[type=checkbox] {
+  border: 1.5px solid #8c6239;
+  background: linear-gradient(180deg, #bfa684 0%, #d9c5a5 100%);
+  box-shadow: inset 0 2px 5px rgb(68 40 16 / .38), 0 1px 0 rgb(255 250 238 / .75);
+}
+:root[data-skin='vintage'] .map-option input[type=checkbox]:checked,
+:root[data-skin='vintage'] .native-setting-row input[type=checkbox]:checked {
+  border-color: #57331b;
+  background: linear-gradient(180deg, #5d361d 0%, #804d2c 100%);
+  box-shadow: inset 0 2px 6px rgb(34 16 6 / .62), 0 1px 0 rgb(255 245 225 / .5);
+}
+:root[data-skin='vintage'] .map-option input[type=checkbox]::after,
+:root[data-skin='vintage'] .native-setting-row input[type=checkbox]::after {
+  width: 24px;
+  height: 24px;
+  top: 2px;
+  left: 3px;
+  border: 1.5px solid #8a6436;
+  background:
+    radial-gradient(circle at 50% 50%, rgb(110 74 36 / .26) 0 26%, transparent 28%),
+    conic-gradient(from 40deg, #e7d2aa, #b88c52, #f5e5c2, #9b6f38, #e7d2aa);
+  box-shadow: 0 2px 5px rgb(54 30 12 / .42), inset 0 1px 1px rgb(255 250 235 / .78);
+}
+:root[data-skin='vintage'] .map-option input[type=checkbox]:checked::after,
+:root[data-skin='vintage'] .native-setting-row input[type=checkbox]:checked::after {
+  left: 23px;
+  top: 2px;
+  border-color: #6d461d;
+  background:
+    radial-gradient(circle at 50% 50%, rgb(92 48 16 / .32) 0 26%, transparent 28%),
+    conic-gradient(from 25deg, #f8e2b2, #c78b3b, #fff1cc, #9f6724, #f8e2b2);
+}
+
+/* Hand-stitched Saddle-Leather & Brass Clasp Bottom Dock */
+:root[data-skin='vintage'] .random-photo-home__actions {
+  padding: 7px 11px;
+  border-radius: 999px;
+  border: 1.5px solid #6e4426;
+  background: linear-gradient(180deg, #74492b 0%, #52311b 100%);
+  box-shadow:
+    inset 0 1px 0 rgb(246 212 158 / .34),
+    inset 0 0 0 3px rgb(230 189 124 / .18),
+    0 8px 22px rgb(46 24 10 / .36);
+}
+:root[data-skin='vintage'] .random-photo-home__actions button {
+  border: 1px solid rgb(235 194 128 / .48);
+  background: radial-gradient(circle at 32% 28%, #f2d59f 0%, #c68f46 58%, #8e5c26 100%);
+  color: #2c1709;
+  box-shadow:
+    inset 0 1px 2px rgb(255 248 228 / .72),
+    0 3px 7px rgb(28 14 5 / .42);
+}
+:root[data-skin='vintage'] .random-photo-home__actions button:active {
+  transform: translateY(1.5px) scale(.96);
+  filter: brightness(.92);
+}
+
+/* Classic Black & Gold-Foil Photo-Mounting Corners (三角相片角贴) on front card */
+:root[data-skin='vintage'] .random-photo-home__photo[data-slot='front'] {
+  position: relative;
+}
+:root[data-skin='vintage'] .random-photo-home__photo[data-slot='front']::before,
+:root[data-skin='vintage'] .random-photo-home__photo[data-slot='front']::after {
+  content: "";
+  position: absolute;
+  z-index: 6;
+  width: 26px;
+  height: 26px;
+  pointer-events: none;
+  filter: drop-shadow(0 2px 3px rgb(38 22 10 / .34));
+}
+:root[data-skin='vintage'] .random-photo-home__photo[data-slot='front']::before {
+  top: -3px;
+  left: -3px;
+  background: linear-gradient(135deg, #2d2016 0 47%, #c8964a 47% 52%, transparent 52%);
+  border-top-left-radius: 5px;
+}
+:root[data-skin='vintage'] .random-photo-home__photo[data-slot='front']::after {
+  right: -3px;
+  bottom: -3px;
+  background: linear-gradient(315deg, #2d2016 0 47%, #c8964a 47% 52%, transparent 52%);
+  border-bottom-right-radius: 5px;
+}
+
+/* Embossed archival linen look for vintage skin pills */
+:root[data-skin='vintage'] .skin-picker__option[aria-checked='true'] {
+  border-color: #8b592c;
+  background: linear-gradient(180deg, #f3e4c7 0%, #e4cfa9 100%);
+  box-shadow: inset 0 1px 0 rgb(255 250 238 / .8), 0 2px 5px rgb(80 46 18 / .18);
+}
+:root[data-skin='vintage'][data-color-scheme='dark'] .skin-picker__option[aria-checked='true'] {
+  border-color: #d7a66a;
+  background: linear-gradient(180deg, #433121 0%, #322417 100%);
+}
+
+
+/* ---------- 3. SAKURA WASHI PAPER ([data-skin='sakura']) ---------- */
+
+:root[data-skin='sakura'] body,
+:root[data-skin='sakura'] .chooser,
+:root[data-skin='sakura'] .random-photo-home {
+  background-image:
+    radial-gradient(circle at 86% 12%, rgb(244 176 202 / .26), transparent 46%),
+    radial-gradient(circle at 12% 84%, rgb(232 160 188 / .18), transparent 48%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='90' height='90'%3E%3Cfilter id='w'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.65' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='90' height='90' filter='url(%23w)' opacity='.045'/%3E%3C/svg%3E");
+}
+:root[data-skin='sakura'] .settings-group {
+  border: 1px solid rgb(216 144 170 / .36);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .7), 0 4px 14px rgb(125 51 80 / .07);
+}
+:root[data-skin='sakura'][data-color-scheme='dark'] .settings-group {
+  border-color: rgb(234 162 188 / .24);
+  box-shadow: inset 0 1px 0 rgb(255 220 235 / .08), 0 6px 18px rgb(0 0 0 / .35);
+}
+
+/* ---------- 4. MAP PHOTO SHEET & HARDWARE DETAILS ---------- */
+:root[data-skin='gameboy'] .photo-sheet,
+:root[data-skin='gameboy'] .photo-sheet .gallery-section {
+  background-color: #d7d5cd;
+  background-image:
+    repeating-linear-gradient(0deg, rgb(15 56 15 / .035) 0 1px, transparent 1px 4px);
+}
+:root[data-skin='gameboy'][data-color-scheme='dark'] .photo-sheet,
+:root[data-skin='gameboy'][data-color-scheme='dark'] .photo-sheet .gallery-section {
+  background-color: #151d16;
+  background-image:
+    repeating-linear-gradient(0deg, rgb(155 188 15 / .045) 0 1px, transparent 1px 4px);
+}
+:root[data-skin='gameboy'] .sheet-handle {
+  border-top: 2px solid #8a8a80;
+  background: linear-gradient(180deg, #e5e3da 0%, #d2cfc5 100%);
+}
+:root[data-skin='gameboy'][data-color-scheme='dark'] .sheet-handle {
+  border-top-color: #364a32;
+  background: linear-gradient(180deg, #1d281e 0%, #141c15 100%);
+}
+:root[data-skin='gameboy'] .random-photo-home__date {
+  font-family: var(--app-display-font);
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  padding: 4px 12px;
+  border-radius: 6px;
+  border: 1.5px solid rgb(15 56 15 / .36);
+  background: rgb(214 228 156 / .55);
+  box-shadow: inset 0 1px 3px rgb(15 56 15 / .18);
+}
+:root[data-skin='gameboy'][data-color-scheme='dark'] .random-photo-home__date {
+  border-color: rgb(155 188 15 / .36);
+  background: rgb(16 34 18 / .72);
+}
+
+:root[data-skin='vintage'] .photo-sheet,
+:root[data-skin='vintage'] .photo-sheet .gallery-section {
+  background-color: #f3e8d2;
+  background-image:
+    repeating-linear-gradient(0deg, rgb(130 96 62 / .035) 0 1px, transparent 1px 6px),
+    repeating-linear-gradient(90deg, rgb(130 96 62 / .03) 0 1px, transparent 1px 6px);
+}
+:root[data-skin='vintage'][data-color-scheme='dark'] .photo-sheet,
+:root[data-skin='vintage'][data-color-scheme='dark'] .photo-sheet .gallery-section {
+  background-color: #1f1711;
+}
+:root[data-skin='vintage'] .sheet-handle {
+  border-top: 1.5px solid #c9ab80;
+  background: linear-gradient(180deg, #faf1de 0%, #efe1c6 100%);
+}
+:root[data-skin='vintage'][data-color-scheme='dark'] .sheet-handle {
+  border-top-color: #54402d;
+  background: linear-gradient(180deg, #281f17 0%, #1d1610 100%);
+}
+:root[data-skin='vintage'] .sheet-handle::before {
+  background: linear-gradient(90deg, #9b6c33, #e8c787, #9b6c33);
+}
+:root[data-skin='vintage'] .random-photo-home__date {
+  font-family: var(--app-display-font);
+  padding: 5px 14px;
+  border-radius: 6px;
+  border: 1px solid rgb(156 112 62 / .45);
+  background: linear-gradient(180deg, #fbf4e4 0%, #efe2c8 100%);
+  box-shadow: inset 0 0 0 2px rgb(255 250 238 / .75), 0 3px 10px rgb(74 44 18 / .14);
+}
+:root[data-skin='vintage'][data-color-scheme='dark'] .random-photo-home__date {
+  border-color: rgb(212 164 102 / .36);
+  background: linear-gradient(180deg, #2a2018 0%, #1e1711 100%);
+  box-shadow: inset 0 0 0 1px rgb(235 196 134 / .16), 0 4px 12px rgb(0 0 0 / .42);
+}
+

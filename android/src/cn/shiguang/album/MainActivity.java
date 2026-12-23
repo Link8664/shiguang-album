@@ -221,13 +221,8 @@ public final class MainActivity extends Activity {
             @Override public void removedBatch(java.util.List<DeviceLibrary.TrashTarget> targets, long totalBytes) {
                 Session active = session;
                 java.util.List<String> ids = new java.util.ArrayList<>(targets.size());
-                for (DeviceLibrary.TrashTarget target : targets) {
-                    ids.add(target.id);
-                    if (active != null) {
-                        try { active.library.removed(target); }
-                        catch (SecurityException staleSession) { active.library.clear(); }
-                    }
-                }
+                for (DeviceLibrary.TrashTarget target : targets) ids.add(target.id);
+                if (active != null) active.library.removedBatch(targets);
                 libraryChanged = false;
                 nativeEvent("album-photo-trash-batch", trashBatchResult(ids, "removed", totalBytes, null));
                 PhotoWidgetProvider.refreshAll(MainActivity.this);
@@ -1054,26 +1049,41 @@ public final class MainActivity extends Activity {
                 }
                 String trashPrefix = LOCAL + current.path + "trash-photo/";
                 if (url.startsWith(trashPrefix)) {
-                    String id = url.substring(trashPrefix.length());
-                    try {
-                        trashPhoto(current, current.library.trashTarget(id));
-                    } catch (Exception failure) {
-                        nativeEvent("album-photo-trash", trashResult(id, "error", "照片不可删除，请刷新后重试"));
-                    }
+                    String id = Uri.decode(url.substring(trashPrefix.length())).trim();
+                    ADDRESS_WORKER.execute(() -> {
+                        try {
+                            java.util.List<DeviceLibrary.TrashTarget> resolved =
+                                    current.library.resolveTrashTargets(java.util.Collections.singletonList(id));
+                            runOnUiThread(() -> {
+                                if (resolved.isEmpty()) {
+                                    nativeEvent("album-photo-trash", trashResult(id, "error", "照片已不存在或权限变化，请刷新后重试"));
+                                } else {
+                                    trashPhoto(current, resolved.get(0));
+                                }
+                            });
+                        } catch (Exception failure) {
+                            runOnUiThread(() -> nativeEvent("album-photo-trash", trashResult(id, "error", "照片不可删除，请刷新后重试")));
+                        }
+                    });
                 }
                 String trashBatchPrefix = LOCAL + current.path + "trash-photos/";
                 if (url.startsWith(trashBatchPrefix)) {
                     String raw = Uri.decode(url.substring(trashBatchPrefix.length()));
                     java.util.List<String> ids = new java.util.ArrayList<>();
-                    java.util.List<DeviceLibrary.TrashTarget> targets = new java.util.ArrayList<>();
                     for (String part : raw.split(",")) {
                         String id = part.trim();
                         if (id.isEmpty() || ids.size() >= 50) continue;
                         ids.add(id);
-                        try { targets.add(current.library.trashTarget(id)); }
-                        catch (Exception ignored) { }
                     }
-                    trashPhotos(current, targets, ids);
+                    ADDRESS_WORKER.execute(() -> {
+                        try {
+                            java.util.List<DeviceLibrary.TrashTarget> targets = current.library.resolveTrashTargets(ids);
+                            runOnUiThread(() -> trashPhotos(current, targets, ids));
+                        } catch (Exception failure) {
+                            runOnUiThread(() -> nativeEvent("album-photo-trash-batch",
+                                    trashBatchResult(ids, "error", 0L, "无法读取待清理照片，请检查相册权限后重试")));
+                        }
+                    });
                 }
                 if (url.equals(LOCAL + current.path + "map-settings")) nativeMap.configure();
                 if (url.equals(LOCAL + current.path + "google-map-settings")) googleMap.configure();

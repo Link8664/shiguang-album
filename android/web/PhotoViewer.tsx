@@ -13,6 +13,7 @@ import type { MemoryPoem } from './memoryPoetry';
 import { memoryVariation } from './randomMemories';
 import { animatePhotoFlight, capturePhotoFlight } from './photoViewerFlight';
 import usePhotoViewerGestures from './usePhotoViewerGestures';
+import PaperShredderOverlay, { type ShredderPayload } from './PaperShredderOverlay';
 import type { CardHapticCue } from './haptics';
 import './photoViewer.css';
 
@@ -94,10 +95,9 @@ export default function PhotoViewer({
   const dayBack = useRef<HTMLButtonElement>(null);
   const openDayButton = useRef<HTMLButtonElement>(null);
   const flight = useRef<ReturnType<typeof capturePhotoFlight> | null>(null);
-  const shredTimer = useRef(0);
   const showingDay = Boolean(day);
   const [failedSource, setFailedSource] = useState('');
-  const [shredding, setShredding] = useState<{ id: string; src: string } | null>(null);
+  const [shredding, setShredding] = useState<(ShredderPayload & { photoId: string }) | null>(null);
   const [showLayers, setShowLayers] = useState(() => allowLayers && localStorage.getItem(layersKey) === 'true');
   const imageSource = failedSource === photo.src ? photo.thumbnail : photo.src;
   const companion = index < 0 ? undefined : photos[index + 1] ?? photos[index - 1];
@@ -106,8 +106,6 @@ export default function PhotoViewer({
   const layout = layerLayouts[memoryVariation(photo.id) % layerLayouts.length];
   const poem = layered || showingDay ? poemFor?.(photo) : undefined;
   const canSwipeUpTrash = Boolean(onSwipeUpTrash && photo.source !== 'demo' && !showingDay);
-
-  useEffect(() => () => window.clearTimeout(shredTimer.current), []);
 
   useEffect(() => {
     if (privacyCover || showingDay) return;
@@ -131,11 +129,22 @@ export default function PhotoViewer({
   };
   const triggerShredCurrent = () => {
     if (!canSwipeUpTrash || !onSwipeUpTrash) return;
-    const src = photo.thumbnail || imageSource;
-    if (src) {
-      setShredding({ id: photo.id + ':' + Date.now(), src });
-      window.clearTimeout(shredTimer.current);
-      shredTimer.current = window.setTimeout(() => setShredding(null), 580);
+    const src = imageSource || photo.thumbnail;
+    const stageEl = stage.current;
+    const imgEl = viewerPhoto();
+    if (src && stageEl) {
+      const stageRect = stageEl.getBoundingClientRect();
+      const imgRect = imgEl?.getBoundingClientRect();
+      const w = imgRect && imgRect.width > 40 ? imgRect.width : stageRect.width * 0.78;
+      const h = imgRect && imgRect.height > 40 ? imgRect.height : stageRect.height * 0.68;
+      const left = imgRect && imgRect.width > 40 ? imgRect.left - stageRect.left : (stageRect.width - w) / 2;
+      const top = imgRect && imgRect.height > 40 ? imgRect.top - stageRect.top : (stageRect.height - h) / 2;
+      setShredding({
+        id: photo.id + ':' + Date.now(),
+        photoId: photo.id,
+        src,
+        rect: { left, top, width: w, height: h },
+      });
     }
     onSwipeUpTrash(photo);
   };
@@ -276,21 +285,18 @@ export default function PhotoViewer({
         {privacyCover ? <PrivacyCoverArtwork cover={privacyCover} className="privacy-cover-art--viewer photo-viewer__transfer-art"/>
           : <img
           key={photo.id}
-          className="photo-viewer__image photo-viewer__transfer-art"
+          className={`photo-viewer__image photo-viewer__transfer-art${shredding?.photoId === photo.id ? ' is-shredding' : ''}`}
           src={imageSource}
           alt={photo.title}
           draggable="false"
           onError={() => imageSource !== photo.thumbnail && setFailedSource(photo.src)}
         />}
         {shredding && (
-          <div key={shredding.id} className="photo-viewer__shred-layer" aria-hidden="true">
-            <div className="photo-viewer__shred-slot"/>
-            {[0, 1, 2, 3, 4, 5, 6].map(slice => (
-              <div key={slice} className="photo-viewer__shred-strip" style={{ '--strip-index': slice } as React.CSSProperties}>
-                <img src={shredding.src} alt="" decoding="async"/>
-              </div>
-            ))}
-          </div>
+          <PaperShredderOverlay
+            key={shredding.id}
+            payload={shredding}
+            onDone={() => setShredding(current => current?.id === shredding.id ? null : current)}
+          />
         )}
         {lastTidied && onUndoTidied && (
           <div className="photo-viewer__undo-bar" role="status">

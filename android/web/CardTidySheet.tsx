@@ -70,8 +70,8 @@ export default function CardTidySheet({
     onClick={event => { if (event.target === event.currentTarget && !busy) onClose(); }}>
     <header className="card-tidy-header">
       <div className="card-tidy-title">
-        <h2 id="card-tidy-title">卡片整理与统计</h2>
-        <p>浏览推荐卡片时上滑即可快速归类无关照片</p>
+        <h2 id="card-tidy-title">照片整理与统计</h2>
+        <p>查看大图时向上滑动即可碎纸归类无关照片</p>
       </div>
       <button type="button" className="icon-button" data-close-card-tidy disabled={busy} onClick={onClose} aria-label="关闭整理面板">
         <X size={20}/>
@@ -119,7 +119,7 @@ export default function CardTidySheet({
                 <span>{formatPhotoDate(photo)}</span>
               </button>
               <div className="card-tidy-item-actions">
-                <button type="button" disabled={busy} onClick={() => onRestoreOne(photo)} title="放回卡片">放回</button>
+                <button type="button" disabled={busy} onClick={() => onRestoreOne(photo)} title="放回">放回</button>
                 <button type="button" disabled={busy} onClick={() => onHideOne(photo)} title="不删原图，仅从推荐隐藏">隐藏</button>
               </div>
             </li>)}
@@ -128,7 +128,7 @@ export default function CardTidySheet({
         </> : <div className="card-tidy-empty">
           <Trash2 size={28} strokeWidth={1.5} aria-hidden="true"/>
           <strong>待清理队列为空</strong>
-          <p>在随机卡片界面<strong>向上滑动</strong>任意不想保留的截图、杂图或模糊照，即可无打断加入这里集中清理。</p>
+          <p>在照片大图预览中<strong>向上滑动</strong>任意不想保留的截图、杂图或模糊照，即可触发碎纸特效并集中加入这里清理。</p>
         </div>}
       </> : <>
         <div className="card-tidy-kpis">

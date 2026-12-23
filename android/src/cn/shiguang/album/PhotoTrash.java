@@ -293,7 +293,7 @@ final class PhotoTrash {
                     ? MediaStore.getVersion(context, volume) : MediaStore.getVersion(context);
             boolean matched = target.id.equals(DeviceLibrary.photoId(volume, cursor.getLong(0)))
                     && cursor.getLong(0) == ContentUris.parseId(target.uri)
-                    && target.volume.equals(volume) && target.mediaVersion.equals(version)
+                    && target.volume.equals(volume)
                     && target.changeToken.equals(change);
             return matched ? Math.max(0L, size) : -1L;
         } catch (RuntimeException unavailable) {

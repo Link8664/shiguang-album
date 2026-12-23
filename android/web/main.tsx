@@ -100,6 +100,7 @@ import ChoiceSelect, { closeChoiceSelect } from './ChoiceSelect';
 import '../../src/styles.css';
 import './mobile.css';
 import './theme.css';
+import './skeuomorphicThemes.css';
 import './photoContext.css';
 
 declare global { interface Window { albumBack?: () => boolean } }
@@ -2913,7 +2914,7 @@ function App() {
           ?? activeList[Math.max(0, Math.min(oldIdx - 1, activeList.length - 1))];
         window.setTimeout(() => {
           setOpened(current => current === target.id ? nextPhoto?.id : current);
-        }, 260);
+        }, 540);
       })}
       onOpenDay={previewDay && !dayOnMap ? () => {
         triggerCardHaptic(path, hapticCards, 'pinch-open');

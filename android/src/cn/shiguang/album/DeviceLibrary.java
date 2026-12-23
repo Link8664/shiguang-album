@@ -618,6 +618,31 @@ final class DeviceLibrary {
                 photo.identity.mediaVersion, photo.identity.changeToken);
     }
 
+    /**
+     * Resolves authorized TrashTargets for batch cleanup, transparently reloading the live MediaStore
+     * catalog if a recent screenshot, background refresh, or previous deletion cleared deliveredIds.
+     */
+    List<TrashTarget> resolveTrashTargets(List<String> ids) throws Exception {
+        if (ids == null || ids.isEmpty()) return Collections.emptyList();
+        boolean hasImages = Build.VERSION.SDK_INT < 33
+                ? hasPermission(Manifest.permission.READ_EXTERNAL_STORAGE)
+                : hasPermission(Manifest.permission.READ_MEDIA_IMAGES) || hasPartialImageAccess();
+        if (!hasImages) throw new SecurityException("Photo permission is required");
+        long requestGeneration = currentGeneration();
+        Catalog current = catalogFor(requestGeneration);
+        List<TrashTarget> targets = new ArrayList<TrashTarget>(ids.size());
+        Set<String> seen = new HashSet<String>();
+        for (String id : ids) {
+            if (!isPhotoId(id) || !seen.add(id)) continue;
+            Photo photo = current.photosById.get(id);
+            if (photo == null || photo.identity == null) continue;
+            targets.add(new TrashTarget(photo.id, photo.uri, photo.identity.volume,
+                    photo.identity.mediaVersion, photo.identity.changeToken));
+        }
+        ensureActive(requestGeneration);
+        return targets;
+    }
+
     void removed(TrashTarget target) {
         synchronized (stateLock) {
             if (catalog == null || !deliveredIds.contains(target.id)) {
@@ -632,6 +657,16 @@ final class DeviceLibrary {
             }
             // Force the next catalogue request to re-query MediaStore. This also schedules
             // removal of the deleted photo's private GPS cache row without resetting the UI.
+            generation++;
+            catalog = null;
+            deliveredIds.clear();
+            stateLock.notifyAll();
+        }
+    }
+
+    void removedBatch(List<TrashTarget> targets) {
+        if (targets == null || targets.isEmpty()) return;
+        synchronized (stateLock) {
             generation++;
             catalog = null;
             deliveredIds.clear();
