@@ -194,17 +194,17 @@ final class DeviceLibrary {
                 // Home-screen summaries intentionally use neighborhood-level coordinates.
                 double widgetLatitude = Math.round(location.latitude / .005d) * .005d;
                 double widgetLongitude = Math.round(location.longitude / .005d) * .005d;
-                located.add(new WidgetPoint(widgetLatitude, widgetLongitude, photo.takenAt, 1));
+                located.add(new WidgetPoint(widgetLatitude, widgetLongitude, photo.takenAt, 1, photo.uri, photo.id));
                 long latCell = Math.round(widgetLatitude * 200d);
                 long lngCell = Math.round(widgetLongitude * 200d);
                 String key = latCell + ":" + lngCell;
                 WidgetPoint bucket = heatBuckets.get(key);
                 if (bucket == null) {
                     heatBuckets.put(key, new WidgetPoint(latCell / 200d, lngCell / 200d,
-                            photo.takenAt, 1));
+                            photo.takenAt, 1, photo.uri, photo.id));
                 } else {
                     heatBuckets.put(key, new WidgetPoint(bucket.latitude, bucket.longitude,
-                            photo.takenAt, bucket.weight + 1));
+                            photo.takenAt, bucket.weight + 1, photo.uri, photo.id));
                 }
             }
         }
@@ -235,6 +235,59 @@ final class DeviceLibrary {
         }
         int totalCount = areaBounds != null ? areaPhotoCount : photoCount;
         return new WidgetSnapshot(totalCount, located.size(), routePoints, heatPoints);
+    }
+
+    List<WidgetCardPhoto> widgetCardPhotos(String albumId, String sourceMode, int limit) throws Exception {
+        long requestGeneration = currentGeneration();
+        Catalog current = catalogFor(requestGeneration);
+        String requestedAlbumId = albumId == null || albumId.isEmpty() ? "all" : albumId;
+        Album selected = current.albumsById.get(requestedAlbumId);
+        if (selected == null) selected = current.albumsById.get("all");
+        if (selected == null || selected.photos.isEmpty()) return Collections.emptyList();
+
+        long now = System.currentTimeMillis();
+        long recentCutoff = now - 30L * 24L * 60L * 60L * 1000L;
+        Calendar today = Calendar.getInstance();
+        int todayMonth = today.get(Calendar.MONTH);
+        int todayDay = today.get(Calendar.DAY_OF_MONTH);
+        Calendar photoCal = Calendar.getInstance();
+
+        List<Photo> filtered = new ArrayList<Photo>();
+        for (Photo photo : selected.photos) {
+            if ("recent30".equals(sourceMode) && photo.takenAt < recentCutoff) continue;
+            if ("onthisday".equals(sourceMode)) {
+                if (photo.takenAt <= 0L) continue;
+                photoCal.setTimeInMillis(photo.takenAt);
+                if (photoCal.get(Calendar.MONTH) != todayMonth || photoCal.get(Calendar.DAY_OF_MONTH) != todayDay) continue;
+            }
+            filtered.add(photo);
+        }
+        if (filtered.isEmpty() && "onthisday".equals(sourceMode)) {
+            filtered.addAll(selected.photos);
+        }
+        if (filtered.isEmpty()) return Collections.emptyList();
+
+        int maxCount = Math.max(1, Math.min(limit, filtered.size()));
+        List<Photo> sampled = new ArrayList<Photo>(maxCount);
+        if (filtered.size() <= maxCount) {
+            sampled.addAll(filtered);
+        } else {
+            double step = (double) filtered.size() / maxCount;
+            for (int i = 0; i < maxCount; i++) {
+                sampled.add(filtered.get(Math.min(filtered.size() - 1, (int) Math.floor(i * step))));
+            }
+        }
+        Map<String, PhotoLocationCache.Location> cached = hasPermission(Manifest.permission.ACCESS_MEDIA_LOCATION)
+                ? cachedLocations(sampled)
+                : Collections.<String, PhotoLocationCache.Location>emptyMap();
+        List<WidgetCardPhoto> out = new ArrayList<WidgetCardPhoto>(sampled.size());
+        for (Photo photo : sampled) {
+            PhotoLocationCache.Location loc = photo.identity == null ? null : cached.get(photo.identity.key());
+            boolean hasGps = loc != null && loc.hasGps;
+            out.add(new WidgetCardPhoto(photo.id, photo.uri, photo.takenAt,
+                    hasGps ? loc.latitude : 0d, hasGps ? loc.longitude : 0d, hasGps));
+        }
+        return out;
     }
 
     WidgetMeta widgetMeta() throws Exception {
@@ -1094,12 +1147,38 @@ final class DeviceLibrary {
         final double longitude;
         final long takenAt;
         final int weight;
+        final Uri uri;
+        final String photoId;
 
         WidgetPoint(double latitude, double longitude, long takenAt, int weight) {
+            this(latitude, longitude, takenAt, weight, null, null);
+        }
+
+        WidgetPoint(double latitude, double longitude, long takenAt, int weight, Uri uri, String photoId) {
             this.latitude = latitude;
             this.longitude = longitude;
             this.takenAt = takenAt;
             this.weight = weight;
+            this.uri = uri;
+            this.photoId = photoId;
+        }
+    }
+
+    static final class WidgetCardPhoto {
+        final String id;
+        final Uri uri;
+        final long takenAt;
+        final double latitude;
+        final double longitude;
+        final boolean hasGps;
+
+        WidgetCardPhoto(String id, Uri uri, long takenAt, double latitude, double longitude, boolean hasGps) {
+            this.id = id;
+            this.uri = uri;
+            this.takenAt = takenAt;
+            this.latitude = latitude;
+            this.longitude = longitude;
+            this.hasGps = hasGps;
         }
     }
 

@@ -3,7 +3,8 @@ export type CardHapticCue =
   | 'pull-threshold'
   | 'card-refresh'
   | 'pinch-threshold'
-  | 'pinch-open';
+  | 'pinch-open'
+  | 'card-shred';
 
 export const HAPTIC_CARDS_STORAGE_KEY = 'shiguang-haptic-cards';
 export const HAPTIC_TRAIL_STORAGE_KEY = 'shiguang-haptic-trail';
@@ -31,6 +32,7 @@ export function triggerCardHaptic(path: string, enabled: boolean, cue: CardHapti
       'card-refresh': [9, 34, 11, 34, 15],
       'pinch-threshold': 12,
       'pinch-open': [12, 22, 16],
+      'card-shred': [14, 18, 12, 18, 16, 18, 12, 20, 15, 22, 10, 26, 8],
     };
     try { navigator.vibrate(patterns[cue]); } catch { /* ignore */ }
   }

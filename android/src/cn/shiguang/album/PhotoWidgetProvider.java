@@ -792,7 +792,8 @@ public final class PhotoWidgetProvider extends AppWidgetProvider {
                         WidgetSize size = widgetSize(context, AppWidgetManager.getInstance(context).getAppWidgetOptions(id));
                         DeviceLibrary.WidgetSnapshot snapshot = readSnapshot(library, config);
                         if (snapshot.routePoints.isEmpty() && snapshot.heatPoints.isEmpty()) continue;
-                        WidgetProjection view = new WidgetProjection(projector(size, snapshot, config), size, snapshot, isNightMode(context));
+                        WidgetProjection view = new WidgetProjection(projector(size, snapshot, config), size, snapshot,
+                                isNightMode(context), WidgetMapImage.activeProvider(context));
                         if (WidgetMapImage.fresh(context, id, view.key)) continue;
                         capture.capture(id, view, () -> active.getAsBoolean() && ownsWidget(context, id)
                                 && access != 0 && widgetPhotoAccess(context) == access);
@@ -808,6 +809,61 @@ public final class PhotoWidgetProvider extends AppWidgetProvider {
             }
         });
         return true;
+    }
+
+    static final class PreviewResult {
+        final Bitmap bitmap;
+        final String title;
+        final String detail;
+        final String subtitle;
+
+        PreviewResult(Bitmap bitmap, String title, String detail, String subtitle) {
+            this.bitmap = bitmap;
+            this.title = title;
+            this.detail = detail;
+            this.subtitle = subtitle;
+        }
+    }
+
+    static PreviewResult renderPreview(Context context, int id, WidgetConfig config, int widthDp, int heightDp) {
+        WidgetSize size = new WidgetSize(clamp(widthDp, 180, 420), clamp(heightDp, 100, 260));
+        String detail = periodLabel(config.period) + " · " + modeLabel(config.mode);
+        if (!hasRequiredPermissions(context)) {
+            return new PreviewResult(renderPlaceholder(context, size.width, size.height),
+                    widgetTitle(config, false), detail, "需要照片位置权限");
+        }
+        PlaceOption selectedPlace = selectedPlaceOption(context, config);
+        if (selectedPlace == null) {
+            return new PreviewResult(renderPlaceholder(context, size.width, size.height),
+                    widgetTitle(config, false), detail, "已选地点不可用");
+        }
+        WidgetConfig effective = configuredPlace(config, selectedPlace);
+        String title = widgetTitle(effective, hasFullPhotoLocationPermissions(context));
+        PhotoLocationCache cache = new PhotoLocationCache(context.getApplicationContext());
+        DeviceLibrary library = new DeviceLibrary(context.getApplicationContext(), cache);
+        try {
+            DeviceLibrary.WidgetSnapshot snapshot = readSnapshot(library, effective);
+            boolean empty = MODE_ROUTE.equals(effective.mode)
+                    ? snapshot.routePoints.isEmpty()
+                    : MODE_BOTH.equals(effective.mode)
+                            ? snapshot.routePoints.isEmpty() && snapshot.heatPoints.isEmpty()
+                            : snapshot.heatPoints.isEmpty();
+            if (empty) {
+                return new PreviewResult(renderPlaceholder(context, size.width, size.height), title, detail,
+                        snapshot.photoCount == 0 ? "当前范围还没有照片" : "暂无已缓存位置");
+            }
+            try (MapLayer layer = prepareMap(context, id, size, snapshot, effective)) {
+                String subtitle = snapshot.locatedCount == snapshot.photoCount
+                        ? String.format(Locale.CHINA, "%,d 张照片", snapshot.photoCount)
+                        : String.format(Locale.CHINA, "%,d / %,d 张有位置", snapshot.locatedCount, snapshot.photoCount);
+                return new PreviewResult(layer.frame(1d, false), title, detail, subtitle);
+            }
+        } catch (Exception unavailable) {
+            return new PreviewResult(renderPlaceholder(context, size.width, size.height), title, detail, "预览生成中…");
+        } finally {
+            library.retire();
+            cache.shutdown();
+        }
     }
 
     private static DeviceLibrary.WidgetSnapshot readSnapshot(DeviceLibrary library, WidgetConfig config) throws Exception {
@@ -910,7 +966,8 @@ public final class PhotoWidgetProvider extends AppWidgetProvider {
         final JSONObject request;
         final String key;
 
-        WidgetProjection(Projector projector, WidgetSize size, DeviceLibrary.WidgetSnapshot snapshot, boolean dark) throws Exception {
+        WidgetProjection(Projector projector, WidgetSize size, DeviceLibrary.WidgetSnapshot snapshot,
+                boolean dark, String provider) throws Exception {
             for (DeviceLibrary.WidgetPoint point : snapshot.routePoints) coordinates.put(widgetCoordinateKey(point), point);
             for (DeviceLibrary.WidgetPoint point : snapshot.heatPoints) coordinates.put(widgetCoordinateKey(point), point);
             JSONArray points = new JSONArray();
@@ -921,7 +978,7 @@ public final class PhotoWidgetProvider extends AppWidgetProvider {
             request = new JSONObject().put("width", size.width).put("height", size.height)
                     .put("lat", Math.max(-85d, Math.min(85d, lat))).put("lng", wrapLongitude(projector.centerLongitude))
                     .put("pixelsPerDegree", projector.scale * projector.longitudeScale).put("points", points);
-            key = WidgetMapImage.key(request.toString() + "|" + dark + "|" + Locale.getDefault().toLanguageTag());
+            key = WidgetMapImage.key(request.toString() + "|" + provider + "|" + dark + "|" + Locale.getDefault().toLanguageTag());
             long serial = CAPTURE_REQUEST.incrementAndGet();
             request.put("id", serial).put("generation", serial);
         }
@@ -973,7 +1030,9 @@ public final class PhotoWidgetProvider extends AppWidgetProvider {
         Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         Projector projector = projector(size, snapshot, config);
         Function<DeviceLibrary.WidgetPoint, float[]> project = point -> projector.point(point.latitude, point.longitude);
-        WidgetProjection nativeView = WidgetMapImage.enabled(context) ? new WidgetProjection(projector, size, snapshot, dark) : null;
+        String activeProvider = WidgetMapImage.activeProvider(context);
+        WidgetProjection nativeView = !activeProvider.isEmpty()
+                ? new WidgetProjection(projector, size, snapshot, dark, activeProvider) : null;
         WidgetMapImage image = nativeView == null ? null : WidgetMapImage.load(context, id, nativeView.key);
         boolean hasNativeMap = image != null && image.points.length() == nativeView.coordinates.size();
         if (hasNativeMap) {
@@ -989,6 +1048,7 @@ public final class PhotoWidgetProvider extends AppWidgetProvider {
             drawGeography(canvas, projector, loadGeoRings(context, true), dark ? 0xff1c394b : 0xffc5e0e7,
                     dark ? 0xff456f86 : 0xff91c1d3, 1.25f * density);
             drawGrid(canvas, paint, projector, size, dark);
+            drawOfflineCities(canvas, paint, projector, size, dark);
         }
         if (image != null) image.bitmap.recycle();
         boolean drawHeat = MODE_HEAT.equals(config.mode) || MODE_BOTH.equals(config.mode);
@@ -1021,6 +1081,7 @@ public final class PhotoWidgetProvider extends AppWidgetProvider {
             paint.setAlpha(255);
             heat.recycle();
         }
+        drawPhotoBubbles(context, canvas, project, snapshot.routePoints, size, dark);
         drawChromeShade(canvas, size, dark, hasNativeMap);
         if (!size.compact && !hasNativeMap) drawScale(canvas, paint, projector, size, dark);
         return new MapLayer(bitmap, size, snapshot.routePoints, project, drawRoute, dark,
@@ -1134,23 +1195,138 @@ public final class PhotoWidgetProvider extends AppWidgetProvider {
         return unit * (ratio >= 5d ? 5d : ratio >= 2d ? 2d : 1d);
     }
 
+    private static final Object[][] OFFLINE_CITIES = new Object[][] {
+            { "北京", 39.9042, 116.4074 }, { "上海", 31.2304, 121.4737 }, { "杭州", 30.2741, 120.1551 },
+            { "苏州", 31.2990, 120.5853 }, { "南京", 32.0603, 118.7969 }, { "无锡", 31.4912, 120.3119 },
+            { "广州", 23.1291, 113.2644 }, { "深圳", 22.5431, 114.0579 }, { "成都", 30.5728, 104.0668 },
+            { "重庆", 29.5630, 106.5516 }, { "武汉", 30.5928, 114.3055 }, { "西安", 34.3416, 108.9398 },
+            { "厦门", 24.4798, 118.0894 }, { "青岛", 36.0671, 120.3826 }, { "长沙", 28.2282, 112.9388 },
+            { "昆明", 25.0389, 102.7183 }, { "大理", 25.6065, 100.2676 }, { "拉萨", 29.6500, 91.1000 },
+            { "三亚", 18.2528, 109.5119 }, { "哈尔滨", 45.8038, 126.5350 }, { "乌鲁木齐", 43.8256, 87.6168 },
+            { "香港", 22.3193, 114.1694 }, { "台北", 25.0330, 121.5654 }, { "东京", 35.6762, 139.6503 },
+            { "京都", 35.0116, 135.7681 }, { "大阪", 34.6937, 135.5023 }, { "首尔", 37.5665, 126.9780 },
+            { "新加坡", 1.3521, 103.8198 }, { "曼谷", 13.7563, 100.5018 }, { "伦敦", 51.5074, -0.1278 },
+            { "巴黎", 48.8566, 2.3522 }, { "纽约", 40.7128, -74.0060 }, { "旧金山", 37.7749, -122.4194 },
+            { "悉尼", -33.8688, 151.2093 },
+    };
+
+    private static void drawOfflineCities(Canvas canvas, Paint paint, Projector projector, WidgetSize size, boolean dark) {
+        float density = size.density;
+        float topSafe = (size.compact ? 26f : 44f) * density;
+        float bottomSafe = size.height - 44f * density;
+        float minGap = 44f * density;
+        List<float[]> drawn = new ArrayList<float[]>();
+        paint.setTextAlign(Paint.Align.CENTER);
+        paint.setTextSize(8.5f * density);
+        for (Object[] entry : OFFLINE_CITIES) {
+            String name = (String) entry[0];
+            double lat = (Double) entry[1];
+            double lng = (Double) entry[2];
+            if (lat < projector.minLatitude || lat > projector.maxLatitude) continue;
+            float[] pt = projector.point(lat, lng);
+            if (pt[0] < 24f * density || pt[0] > size.width - 24f * density
+                    || pt[1] < topSafe || pt[1] > bottomSafe) continue;
+            boolean crowded = false;
+            for (float[] prev : drawn) {
+                if (Math.hypot(prev[0] - pt[0], prev[1] - pt[1]) < minGap) { crowded = true; break; }
+            }
+            if (crowded) continue;
+            drawn.add(pt);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(dark ? 0xff7da6a6 : 0xff5a7d76);
+            canvas.drawCircle(pt[0], pt[1], 1.7f * density, paint);
+            paint.setColor(dark ? 0xdde5f0ee : 0xcc2c4c45);
+            paint.setShadowLayer(2f * density, 0, 0, dark ? 0xff162933 : 0xfff2f6ee);
+            canvas.drawText(name, pt[0], pt[1] - 4f * density, paint);
+            paint.clearShadowLayer();
+            if (drawn.size() >= 6) break;
+        }
+    }
+
+    private static void drawPhotoBubbles(Context context, Canvas canvas,
+            Function<DeviceLibrary.WidgetPoint, float[]> project,
+            List<DeviceLibrary.WidgetPoint> routePoints, WidgetSize size, boolean dark) {
+        if (size.compact || routePoints == null || routePoints.isEmpty()) return;
+        float density = size.density;
+        float radius = 12.5f * density;
+        float minGap = 36f * density;
+        float topSafe = 44f * density + radius;
+        float bottomSafe = size.height - 46f * density - radius;
+        if (bottomSafe <= topSafe) return;
+
+        // Pick up to 3 well-spaced representative photos (newest, middle, oldest).
+        int[] indices = routePoints.size() == 1 ? new int[] { 0 }
+                : routePoints.size() == 2 ? new int[] { 1, 0 }
+                : new int[] { routePoints.size() - 1, routePoints.size() / 2, 0 };
+        List<float[]> placed = new ArrayList<float[]>();
+        Paint borderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        Paint shadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        Paint imgPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        android.content.ContentResolver resolver = context.getContentResolver();
+        int thumbPx = Math.max(48, Math.round(radius * 2.5f));
+
+        for (int idx : indices) {
+            DeviceLibrary.WidgetPoint pt = routePoints.get(idx);
+            if (pt.uri == null) continue;
+            float[] xy = project.apply(pt);
+            if (xy == null || xy[0] < radius + 8 * density || xy[0] > size.width - radius - 8 * density
+                    || xy[1] < topSafe || xy[1] > bottomSafe) continue;
+            boolean overlaps = false;
+            for (float[] prev : placed) {
+                if (Math.hypot(prev[0] - xy[0], prev[1] - xy[1]) < minGap) { overlaps = true; break; }
+            }
+            if (overlaps) continue;
+            Bitmap thumb = null;
+            try {
+                thumb = resolver.loadThumbnail(pt.uri, new android.util.Size(thumbPx, thumbPx), null);
+            } catch (Exception ignored) { }
+            if (thumb == null) continue;
+            try {
+                placed.add(xy);
+                shadowPaint.setStyle(Paint.Style.FILL);
+                shadowPaint.setColor(dark ? 0x80000000 : 0x44162d24);
+                canvas.drawCircle(xy[0], xy[1] + 2f * density, radius + 1.8f * density, shadowPaint);
+
+                int save = canvas.save();
+                Path clip = new Path();
+                clip.addCircle(xy[0], xy[1], radius, Path.Direction.CW);
+                canvas.clipPath(clip);
+                int tw = thumb.getWidth(), th = thumb.getHeight();
+                int side = Math.min(tw, th);
+                Rect src = new Rect((tw - side) / 2, (th - side) / 2, (tw + side) / 2, (th + side) / 2);
+                Rect dst = new Rect(Math.round(xy[0] - radius), Math.round(xy[1] - radius),
+                        Math.round(xy[0] + radius), Math.round(xy[1] + radius));
+                canvas.drawBitmap(thumb, src, dst, imgPaint);
+                canvas.restoreToCount(save);
+
+                borderPaint.setStyle(Paint.Style.STROKE);
+                borderPaint.setStrokeWidth(2.1f * density);
+                borderPaint.setColor(dark ? 0xffeef6f2 : 0xffffffff);
+                canvas.drawCircle(xy[0], xy[1], radius, borderPaint);
+            } finally {
+                thumb.recycle();
+            }
+        }
+    }
+
     private static void drawScale(Canvas canvas, Paint paint, Projector projector, WidgetSize size, boolean dark) {
         float density = size.density;
         double distance = niceStep(62 * density / projector.scale * 111_200d);
         float span = (float) (distance / 111_200d * projector.scale);
-        float right = size.width - 13 * density, y = size.height - 44 * density;
+        // Bottom-left above the subtitle pill so it never collides with the bottom-right Play/Stop button.
+        float left = 13 * density, y = size.height - 47 * density;
         paint.setColor(dark ? 0xffbfd2d2 : 0xff486862);
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeWidth(density);
-        canvas.drawLine(right - span, y, right, y, paint);
-        canvas.drawLine(right - span, y - 3 * density, right - span, y, paint);
-        canvas.drawLine(right, y - 3 * density, right, y, paint);
+        canvas.drawLine(left, y, left + span, y, paint);
+        canvas.drawLine(left, y - 3 * density, left, y, paint);
+        canvas.drawLine(left + span, y - 3 * density, left + span, y, paint);
         paint.setStyle(Paint.Style.FILL);
-        paint.setTextAlign(Paint.Align.RIGHT);
-        paint.setTextSize(9 * density);
+        paint.setTextAlign(Paint.Align.LEFT);
+        paint.setTextSize(8.5f * density);
         String label = distance >= 1000d ? String.format(Locale.CHINA, "%.0f 公里", distance / 1000d)
                 : String.format(Locale.CHINA, "%.0f 米", distance);
-        canvas.drawText(label, right, y - 5 * density, paint);
+        canvas.drawText(label, left, y - 5 * density, paint);
     }
 
     private static void drawChromeShade(Canvas canvas, WidgetSize size, boolean dark, boolean online) {
@@ -1357,10 +1533,26 @@ public final class PhotoWidgetProvider extends AppWidgetProvider {
                     east = Math.max(east, unwrapped);
                 }
             }
-            centerLatitude = (south + north) / 2d;
-            centerLongitude = (west + east) / 2d;
-            longitudeScale = Math.max(.2d, Math.cos(Math.toRadians(centerLatitude)));
             double zoom = Math.max(0.5d, Math.min(3.0d, zoomScale));
+            double cLat = (south + north) / 2d;
+            double cLng = (west + east) / 2d;
+            if (fixedBounds == null && points != null && !points.isEmpty() && zoom > 1.05d) {
+                DeviceLibrary.WidgetPoint anchor = points.get(0);
+                for (DeviceLibrary.WidgetPoint pt : points) {
+                    if (pt.weight > anchor.weight
+                            || (pt.weight == anchor.weight && pt.takenAt > anchor.takenAt)) {
+                        anchor = pt;
+                    }
+                }
+                double anchorLng = normalize360(anchor.longitude);
+                anchorLng += 360d * Math.round((cLng - anchorLng) / 360d);
+                double blend = Math.min(1d, (zoom - 1d) / 0.85d);
+                cLat = cLat + (anchor.latitude - cLat) * blend;
+                cLng = cLng + (anchorLng - cLng) * blend;
+            }
+            centerLatitude = cLat;
+            centerLongitude = cLng;
+            longitudeScale = Math.max(.2d, Math.cos(Math.toRadians(centerLatitude)));
             double latitudeSpan = Math.max(.016d, (north - south) * 1.18d) / zoom;
             double longitudeSpan = Math.max(.016d, (east - west) * 1.18d) / zoom;
             double top = Math.min(height * .36d, (size.compact ? 35d : 49d) * size.density);

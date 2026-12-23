@@ -121,6 +121,71 @@
   --map-bg:#1b2221; --map-control-bg:#292e2ced; --map-attribution:#202523eb; --map-attribution-text:#c7cac7;
   --map-water:#1c2a2d; --map-land:#303432; --map-border:#535957; --map-selection:#d5d9d6; --map-selection-fill:#939b97; --map-trail:#d29178;
 }
+:root[data-skin='vintage'] {
+  --app-canvas:#f0e6d2; --app-surface:#fbf5e8; --app-surface-raised:#fffaf0; --app-soft-surface:#e9dcc3;
+  --app-display-font:"Noto Serif SC","Songti SC",Georgia,serif;
+  --app-text:#2f2218; --app-muted:#735c47; --app-control:#5b3d26; --app-control-fill:#e4d5ba; --app-line:#d3bfa0;
+  --app-link:#9b4d27; --app-accent:#6c4328; --app-accent-alt:#c0863f; --app-selected:#e5d6bc;
+  --app-warning:#f4e3be; --app-warning-text:#6c4918; --app-playback:#e9dec9; --app-playback-text:#553821;
+  --app-photo:#e3d6bf; --app-handle:#6c4b32; --app-button-fg:#fffaf2; --app-settings-card:#e7dac1; --app-focus:#c0863f;
+  --app-snackbar:#462c1b; --app-snackbar-text:#fbf3e6; --app-snackbar-action:#f0c27b;
+  --map-bg:#e4d9c4; --map-control-bg:#fbf5e8ed; --map-attribution:#fbf5e8d9; --map-attribution-text:#624c38;
+  --map-water:#ccd3c7; --map-land:#efe4ce; --map-border:#bba88a; --map-selection:#6c4328; --map-selection-fill:#ab7b52; --map-trail:#a6522b;
+}
+:root[data-skin='vintage'][data-color-scheme='dark'] {
+  --app-canvas:#17120e; --app-surface:#211a14; --app-surface-raised:#292119; --app-soft-surface:#2f261d;
+  --app-display-font:"Noto Serif SC","Songti SC",Georgia,serif;
+  --app-text:#f2e8d8; --app-muted:#bda891; --app-control:#dfc9ad; --app-control-fill:#362c22; --app-line:#4c3e30;
+  --app-link:#eab47b; --app-accent:#dfb583; --app-accent-alt:#d8925b; --app-selected:#443425;
+  --app-warning:#3f301e; --app-warning-text:#f2d29a; --app-playback:#34281d; --app-playback-text:#ebd5b6;
+  --app-photo:#31271e; --app-handle:#bfa88e; --app-button-fg:#24160c; --app-settings-card:#2e251c; --app-focus:#eab47b;
+  --app-snackbar:#efe3d0; --app-snackbar-text:#2d1c10; --app-snackbar-action:#9b4d27;
+  --map-bg:#1c1610; --map-control-bg:#2c231bed; --map-attribution:#221b14eb; --map-attribution-text:#cbb8a1;
+  --map-water:#202725; --map-land:#30261d; --map-border:#594939; --map-selection:#dfb583; --map-selection-fill:#a67b4d; --map-trail:#e49c64;
+}
+:root[data-skin='gameboy'] {
+  --app-canvas:#cbd89a; --app-surface:#dce6b5; --app-surface-raised:#e7efc7; --app-soft-surface:#becf88;
+  --app-display-font:"JetBrains Mono","SFMono-Regular",ui-monospace,"Noto Sans SC",monospace;
+  --app-text:#0f380f; --app-muted:#306230; --app-control:#1b4d1b; --app-control-fill:#b4c77b; --app-line:#84a348;
+  --app-link:#0f380f; --app-accent:#1a4b1a; --app-accent-alt:#4d7d20; --app-selected:#a9be6b;
+  --app-warning:#d9de92; --app-warning-text:#234614; --app-playback:#b7cb7f; --app-playback-text:#0f380f;
+  --app-photo:#b5c87e; --app-handle:#1f521f; --app-button-fg:#e6f0c4; --app-settings-card:#c0d18b; --app-focus:#0f380f;
+  --app-snackbar:#0f380f; --app-snackbar-text:#dce8b2; --app-snackbar-action:#9bbc0f;
+  --map-bg:#c3d38f; --map-control-bg:#dce6b5f0; --map-attribution:#dce6b5de; --map-attribution-text:#234f23;
+  --map-water:#9cb962; --map-land:#d4e0a5; --map-border:#628534; --map-selection:#0f380f; --map-selection-fill:#5c8a2c; --map-trail:#0f380f;
+}
+:root[data-skin='gameboy'][data-color-scheme='dark'] {
+  --app-canvas:#0c170d; --app-surface:#132314; --app-surface-raised:#1a2e1b; --app-soft-surface:#1f3520;
+  --app-display-font:"JetBrains Mono","SFMono-Regular",ui-monospace,"Noto Sans SC",monospace;
+  --app-text:#d6e89a; --app-muted:#8eb45e; --app-control:#b8d677; --app-control-fill:#243d25; --app-line:#375a33;
+  --app-link:#b4dc55; --app-accent:#9bbc0f; --app-accent-alt:#74a428; --app-selected:#284626;
+  --app-warning:#2d3918; --app-warning-text:#d7e58c; --app-playback:#1e361e; --app-playback-text:#c7e282;
+  --app-photo:#203521; --app-handle:#8eb45e; --app-button-fg:#0d1c0d; --app-settings-card:#1d321e; --app-focus:#b4dc55;
+  --app-snackbar:#c9df86; --app-snackbar-text:#0f240f; --app-snackbar-action:#2d5a1c;
+  --map-bg:#101f11; --map-control-bg:#1c311ded; --map-attribution:#122413eb; --map-attribution-text:#9fc26c;
+  --map-water:#132a17; --map-land:#213722; --map-border:#40663b; --map-selection:#9bbc0f; --map-selection-fill:#5e8b24; --map-trail:#b9e14c;
+}
+:root[data-skin='sakura'] {
+  --app-canvas:#f6ecf0; --app-surface:#fff9fb; --app-surface-raised:#fff; --app-soft-surface:#f0e1e7;
+  --app-text:#301d26; --app-muted:#7a5b68; --app-control:#6c374c; --app-control-fill:#eedde4; --app-line:#e0c9d3;
+  --app-link:#a84166; --app-accent:#7d3350; --app-accent-alt:#d87898; --app-selected:#edd9e2;
+  --app-warning:#f8e6d5; --app-warning-text:#714526; --app-playback:#f2e2e8; --app-playback-text:#6c2e47;
+  --app-photo:#ecdee4; --app-handle:#7c435a; --app-button-fg:#fff8fa; --app-settings-card:#efe0e6; --app-focus:#c95c82;
+  --app-snackbar:#4a2031; --app-snackbar-text:#fdf2f6; --app-snackbar-action:#f6b3c9;
+  --map-bg:#f0e3e8; --map-control-bg:#fff9fbed; --map-attribution:#fff9fbd9; --map-attribution-text:#6d4e5b;
+  --map-water:#d6e3ea; --map-land:#f5eaee; --map-border:#cbb4be; --map-selection:#7d3350; --map-selection-fill:#c97896; --map-trail:#bf4c75;
+}
+:root[data-skin='sakura'][data-color-scheme='dark'] {
+  --app-canvas:#161014; --app-surface:#20171d; --app-surface-raised:#281d24; --app-soft-surface:#30222b;
+  --app-text:#f4e9ee; --app-muted:#c1a7b3; --app-control:#e2c4d1; --app-control-fill:#382832; --app-line:#4e3a46;
+  --app-link:#f1a9c2; --app-accent:#eaa2bc; --app-accent-alt:#d97f9f; --app-selected:#472c3a;
+  --app-warning:#3c2d24; --app-warning-text:#f1d0b2; --app-playback:#36222d; --app-playback-text:#f0cedc;
+  --app-photo:#31232c; --app-handle:#c2a4b2; --app-button-fg:#2c121e; --app-settings-card:#2e2129; --app-focus:#f1a9c2;
+  --app-snackbar:#f2e1e8; --app-snackbar-text:#341724; --app-snackbar-action:#9c385c;
+  --map-bg:#1c1419; --map-control-bg:#2d2028ed; --map-attribution:#22181eeb; --map-attribution-text:#cfb8c2;
+  --map-water:#202730; --map-land:#2f222a; --map-border:#58424f; --map-selection:#eaa2bc; --map-selection-fill:#aa647e; --map-trail:#ee8eb0;
+}
+
 
 :root, body, .chooser, .chooser header, .photo-sheet, .photo-sheet .gallery-section, .native-map-tools {
   color: var(--app-text);

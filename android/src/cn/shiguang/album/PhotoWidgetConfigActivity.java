@@ -5,12 +5,18 @@ import android.app.Activity;
 import android.appwidget.AppWidgetManager;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
+import android.widget.ImageView;
+import android.widget.RadioButton;
 import android.widget.RadioGroup;
 import android.widget.SeekBar;
 import android.widget.Spinner;
@@ -22,8 +28,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 
-/** Per-instance native widget configuration, also opened by the widget gear. */
+/** Per-instance native widget configuration with live preview, also opened by the widget gear. */
 public final class PhotoWidgetConfigActivity extends Activity {
     private static final class AlbumChoice {
         final String id;
@@ -41,12 +48,24 @@ public final class PhotoWidgetConfigActivity extends Activity {
 
     private int appWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID;
     private final ExecutorService loader = Executors.newSingleThreadExecutor();
+    private final ExecutorService previewExecutor = Executors.newSingleThreadExecutor();
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private final AtomicInteger previewSeq = new AtomicInteger();
     private final List<AlbumChoice> albumChoices = new ArrayList<AlbumChoice>();
     private final List<Integer> yearChoices = new ArrayList<Integer>();
     private List<PhotoWidgetProvider.PlaceOption> placeChoices = new ArrayList<PhotoWidgetProvider.PlaceOption>();
     private Spinner albumSpinner;
     private Spinner yearSpinner;
     private Spinner placeSpinner;
+    private SeekBar zoomSeek;
+    private RadioButton viewportAreaButton;
+    private RadioGroup viewportGroup;
+    private ImageView previewImage;
+    private TextView previewTitle;
+    private TextView previewDetail;
+    private TextView previewSubtitle;
+    private Bitmap lastPreviewBitmap;
+    private final Runnable previewTask = this::renderLivePreview;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -63,6 +82,12 @@ public final class PhotoWidgetConfigActivity extends Activity {
         albumSpinner = findViewById(resource("id", "widget_album_spinner"));
         yearSpinner = findViewById(resource("id", "widget_year_spinner"));
         placeSpinner = findViewById(resource("id", "widget_place_spinner"));
+        previewImage = findViewById(resource("id", "widget_preview_image"));
+        previewTitle = findViewById(resource("id", "widget_preview_title"));
+        previewDetail = findViewById(resource("id", "widget_preview_detail"));
+        previewSubtitle = findViewById(resource("id", "widget_preview_subtitle"));
+        viewportGroup = findViewById(resource("id", "widget_viewport_group"));
+        viewportAreaButton = findViewById(resource("id", "widget_viewport_area"));
 
         albumChoices.add(new AlbumChoice("all", "所有照片", "所有照片"));
         if (!"all".equals(current.albumId) && !current.albumId.isEmpty()) {
@@ -99,10 +124,11 @@ public final class PhotoWidgetConfigActivity extends Activity {
         periodGroup.check(periodCheckId);
         final int specificYearId = resource("id", "widget_period_specific_year");
         yearSpinner.setVisibility(periodCheckId == specificYearId ? View.VISIBLE : View.GONE);
-        periodGroup.setOnCheckedChangeListener((group, checkedId) ->
-                yearSpinner.setVisibility(checkedId == specificYearId ? View.VISIBLE : View.GONE));
+        periodGroup.setOnCheckedChangeListener((group, checkedId) -> {
+            yearSpinner.setVisibility(checkedId == specificYearId ? View.VISIBLE : View.GONE);
+            schedulePreview(80L);
+        });
 
-        RadioGroup viewportGroup = findViewById(resource("id", "widget_viewport_group"));
         int viewportCheckId;
         if (PhotoWidgetProvider.VIEWPORT_AREA.equals(current.viewportMode)) {
             viewportCheckId = resource("id", "widget_viewport_area");
@@ -114,15 +140,17 @@ public final class PhotoWidgetConfigActivity extends Activity {
             viewportCheckId = resource("id", "widget_viewport_auto");
         }
         viewportGroup.check(viewportCheckId);
+        viewportGroup.setOnCheckedChangeListener((group, checkedId) -> schedulePreview(80L));
 
         final TextView zoomLabel = findViewById(resource("id", "widget_zoom_value"));
-        final SeekBar zoomSeek = findViewById(resource("id", "widget_zoom_seek"));
+        zoomSeek = findViewById(resource("id", "widget_zoom_seek"));
         int initialProgress = Math.max(0, Math.min(12, Math.round((current.zoomScale - 0.6f) / 0.2f)));
         zoomSeek.setProgress(initialProgress);
         updateZoomLabel(zoomLabel, 0.6f + initialProgress * 0.2f);
         zoomSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
                 updateZoomLabel(zoomLabel, 0.6f + progress * 0.2f);
+                schedulePreview(140L);
             }
             @Override public void onStartTrackingTouch(SeekBar seekBar) { }
             @Override public void onStopTrackingTouch(SeekBar seekBar) { }
@@ -138,8 +166,22 @@ public final class PhotoWidgetConfigActivity extends Activity {
             modeCheckId = resource("id", "widget_mode_heat");
         }
         modeGroup.check(modeCheckId);
+        modeGroup.setOnCheckedChangeListener((group, checkedId) -> schedulePreview(80L));
+
+        AdapterView.OnItemSelectedListener spinnerWatcher = new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                syncViewportAreaAvailability();
+                schedulePreview(100L);
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent) { }
+        };
+        albumSpinner.setOnItemSelectedListener(spinnerWatcher);
+        yearSpinner.setOnItemSelectedListener(spinnerWatcher);
+        placeSpinner.setOnItemSelectedListener(spinnerWatcher);
+        syncViewportAreaAvailability();
 
         loadDeviceChoicesAsync(current.albumId, savedYear);
+        schedulePreview(60L);
 
         Button apply = findViewById(resource("id", "widget_apply"));
         apply.setOnClickListener(new View.OnClickListener() {
@@ -149,34 +191,7 @@ public final class PhotoWidgetConfigActivity extends Activity {
                     finish();
                     return;
                 }
-                String period = selectedPeriod();
-                String mode = selectedMode();
-                String viewportMode = selectedViewport();
-                float zoomScale = 0.6f + zoomSeek.getProgress() * 0.2f;
-                AlbumChoice chosenAlbum = albumSpinner.getSelectedItem() instanceof AlbumChoice
-                        ? (AlbumChoice) albumSpinner.getSelectedItem()
-                        : new AlbumChoice("all", "所有照片", "所有照片");
-                PhotoWidgetProvider.PlaceOption chosenPlace = placeSpinner.getSelectedItem() instanceof PhotoWidgetProvider.PlaceOption
-                        ? (PhotoWidgetProvider.PlaceOption) placeSpinner.getSelectedItem()
-                        : new PhotoWidgetProvider.PlaceOption("", "", "all", 0, null, "");
-                boolean fullImages = hasFullImagePermission();
-                boolean fullPlaceAccess = PhotoWidgetProvider.hasFullPhotoLocationPermissions(
-                        PhotoWidgetConfigActivity.this);
-                String albumName = fullImages || "all".equals(chosenAlbum.id)
-                        ? chosenAlbum.name : "";
-                String placeName = fullPlaceAccess ? chosenPlace.shortName : "";
-                double[] placeBounds = fullPlaceAccess ? chosenPlace.bounds : null;
-
-                PhotoWidgetProvider.WidgetConfig updated = new PhotoWidgetProvider.WidgetConfig(
-                        period,
-                        chosenAlbum.id,
-                        albumName,
-                        chosenPlace.id,
-                        placeName,
-                        placeBounds,
-                        viewportMode,
-                        zoomScale,
-                        mode);
+                PhotoWidgetProvider.WidgetConfig updated = currentFormConfig();
                 PhotoWidgetProvider.saveConfig(PhotoWidgetConfigActivity.this, appWidgetId, updated);
                 PhotoWidgetProvider.refreshOne(PhotoWidgetConfigActivity.this, appWidgetId);
                 Intent result = new Intent().putExtra(
@@ -187,8 +202,78 @@ public final class PhotoWidgetConfigActivity extends Activity {
         });
     }
 
+    private PhotoWidgetProvider.WidgetConfig currentFormConfig() {
+        String period = selectedPeriod();
+        String mode = selectedMode();
+        String viewportMode = selectedViewport();
+        float zoomScale = zoomSeek == null ? 1.0f : 0.6f + zoomSeek.getProgress() * 0.2f;
+        AlbumChoice chosenAlbum = albumSpinner.getSelectedItem() instanceof AlbumChoice
+                ? (AlbumChoice) albumSpinner.getSelectedItem()
+                : new AlbumChoice("all", "所有照片", "所有照片");
+        PhotoWidgetProvider.PlaceOption chosenPlace = placeSpinner.getSelectedItem() instanceof PhotoWidgetProvider.PlaceOption
+                ? (PhotoWidgetProvider.PlaceOption) placeSpinner.getSelectedItem()
+                : new PhotoWidgetProvider.PlaceOption("", "", "all", 0, null, "");
+        boolean fullImages = hasFullImagePermission();
+        boolean fullPlaceAccess = PhotoWidgetProvider.hasFullPhotoLocationPermissions(this);
+        String albumName = fullImages || "all".equals(chosenAlbum.id) ? chosenAlbum.name : "";
+        String placeName = fullPlaceAccess ? chosenPlace.shortName : "";
+        double[] placeBounds = fullPlaceAccess ? chosenPlace.bounds : null;
+        return new PhotoWidgetProvider.WidgetConfig(
+                period, chosenAlbum.id, albumName, chosenPlace.id, placeName, placeBounds,
+                viewportMode, zoomScale, mode);
+    }
+
+    private void syncViewportAreaAvailability() {
+        if (viewportAreaButton == null || placeSpinner == null) return;
+        Object item = placeSpinner.getSelectedItem();
+        boolean hasPlace = item instanceof PhotoWidgetProvider.PlaceOption
+                && !((PhotoWidgetProvider.PlaceOption) item).id.isEmpty();
+        viewportAreaButton.setEnabled(hasPlace);
+        viewportAreaButton.setAlpha(hasPlace ? 1f : 0.45f);
+        viewportAreaButton.setText(hasPlace ? "聚焦所选区域" : "聚焦所选区域（需先在上方选择具体城市/地区）");
+        if (!hasPlace && viewportGroup.getCheckedRadioButtonId() == viewportAreaButton.getId()) {
+            viewportGroup.check(resource("id", "widget_viewport_auto"));
+        }
+    }
+
+    private void schedulePreview(long delayMs) {
+        ui.removeCallbacks(previewTask);
+        ui.postDelayed(previewTask, delayMs);
+    }
+
+    private void renderLivePreview() {
+        if (isFinishing() || isDestroyed() || previewImage == null) return;
+        final int seq = previewSeq.incrementAndGet();
+        final PhotoWidgetProvider.WidgetConfig cfg = currentFormConfig();
+        previewExecutor.execute(() -> {
+            final PhotoWidgetProvider.PreviewResult result =
+                    PhotoWidgetProvider.renderPreview(getApplicationContext(), appWidgetId, cfg, 320, 168);
+            ui.post(() -> {
+                if (isFinishing() || isDestroyed() || seq != previewSeq.get()) {
+                    if (result.bitmap != null) result.bitmap.recycle();
+                    return;
+                }
+                previewImage.setImageBitmap(result.bitmap);
+                if (lastPreviewBitmap != null && lastPreviewBitmap != result.bitmap) {
+                    lastPreviewBitmap.recycle();
+                }
+                lastPreviewBitmap = result.bitmap;
+                previewTitle.setText(result.title);
+                previewDetail.setText(result.detail);
+                previewSubtitle.setText(result.subtitle);
+            });
+        });
+    }
+
     @Override protected void onDestroy() {
+        ui.removeCallbacks(previewTask);
         loader.shutdownNow();
+        previewExecutor.shutdownNow();
+        if (previewImage != null) previewImage.setImageDrawable(null);
+        if (lastPreviewBitmap != null) {
+            lastPreviewBitmap.recycle();
+            lastPreviewBitmap = null;
+        }
         super.onDestroy();
     }
 

@@ -1,0 +1,149 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/widget_config_bg">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="20dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="sans-serif-medium"
+            android:text="@string/card_widget_config_title"
+            android:textColor="@color/widget_text_primary"
+            android:textSize="24sp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="@string/card_widget_config_tip"
+            android:textColor="@color/widget_text_muted"
+            android:textSize="13sp" />
+
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="172dp"
+            android:layout_marginTop="16dp"
+            android:background="@drawable/photo_widget_background"
+            android:clipToOutline="true"
+            android:elevation="3dp">
+
+            <ImageView
+                android:id="@+id/card_preview_image"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:contentDescription="@string/card_widget_name"
+                android:scaleType="centerCrop" />
+        </FrameLayout>
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="实时预览 · 桌面点击右上角刷新按钮可原地「换一张」"
+            android:textColor="@color/widget_text_muted"
+            android:textSize="12sp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:text="@string/widget_album_label"
+            android:textColor="@color/widget_text_primary"
+            android:textStyle="bold" />
+
+        <cn.shiguang.album.ModernPickerSpinner
+            android:id="@+id/card_album_spinner"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginTop="6dp"
+            android:background="@drawable/widget_picker_field"
+            android:contentDescription="@string/widget_album_label"
+            android:paddingStart="16dp"
+            android:paddingEnd="48dp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:text="@string/card_widget_source_label"
+            android:textColor="@color/widget_text_primary"
+            android:textStyle="bold" />
+
+        <RadioGroup
+            android:id="@+id/card_source_group"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp">
+
+            <RadioButton
+                android:id="@+id/card_source_all"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:checked="true"
+                android:text="全部回忆随机推荐"
+                android:textColor="@color/widget_text_primary" />
+
+            <RadioButton
+                android:id="@+id/card_source_recent"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:text="近 30 天照片"
+                android:textColor="@color/widget_text_primary" />
+
+            <RadioButton
+                android:id="@+id/card_source_onthisday"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:text="历年今日（无同日照时自动回退）"
+                android:textColor="@color/widget_text_primary" />
+        </RadioGroup>
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="18dp"
+            android:text="@string/card_widget_display_label"
+            android:textColor="@color/widget_text_primary"
+            android:textStyle="bold" />
+
+        <CheckBox
+            android:id="@+id/card_show_poem"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:checked="true"
+            android:text="显示匹配古诗词一句"
+            android:textColor="@color/widget_text_primary" />
+
+        <CheckBox
+            android:id="@+id/card_show_meta"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:checked="true"
+            android:text="显示拍摄日期与季节/城市"
+            android:textColor="@color/widget_text_primary" />
+
+        <CheckBox
+            android:id="@+id/card_privacy_blur"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:checked="false"
+            android:text="隐私朦胧模式（在桌面柔化照片）"
+            android:textColor="@color/widget_text_primary" />
+
+        <Button
+            android:id="@+id/card_widget_apply"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginTop="24dp"
+            android:backgroundTint="@color/widget_accent"
+            android:text="@string/widget_apply"
+            android:textColor="#FFFFFF" />
+    </LinearLayout>
+</ScrollView>

@@ -140,6 +140,17 @@ final class MobileHaptics {
                 transient(at: 0.000, intensity: 0.54, sharpness: 0.42),
                 transient(at: 0.046, intensity: 0.82, sharpness: 0.74),
             ]
+        case "card-shred":
+            return [
+                transient(at: 0.000, intensity: 0.78, sharpness: 0.88),
+                transient(at: 0.034, intensity: 0.66, sharpness: 0.94),
+                transient(at: 0.068, intensity: 0.86, sharpness: 0.78),
+                transient(at: 0.104, intensity: 0.62, sharpness: 0.96),
+                transient(at: 0.140, intensity: 0.88, sharpness: 0.74),
+                transient(at: 0.178, intensity: 0.68, sharpness: 0.86),
+                transient(at: 0.214, intensity: 0.48, sharpness: 0.68),
+                transient(at: 0.256, intensity: 0.32, sharpness: 0.36),
+            ]
         default:
             return nil
         }
@@ -1150,6 +1161,18 @@ final class MobileAlbumController: UIViewController, WKNavigationDelegate, PHPho
                         self.event("album-photo-trash", detail: ["id": id, "status": "removed"])
                     } catch {
                         self.event("album-photo-trash", detail: ["id": id, "status": "cancelled", "message": "照片未删除"])
+                    }
+                }
+            } else if route.hasPrefix("trash-photos/") {
+                let raw = String(route.dropFirst("trash-photos/".count))
+                let ids = raw.split(separator: ",").map(String.init).filter { !$0.isEmpty }
+                Task { [weak self] in
+                    guard let self else { return }
+                    do {
+                        let result = try await self.content.catalog.deleteBatch(ids: ids)
+                        self.event("album-photo-trash-batch", detail: ["ids": result.removed, "bytes": result.bytes, "status": "removed"])
+                    } catch {
+                        self.event("album-photo-trash-batch", detail: ["ids": ids, "bytes": 0, "status": "cancelled", "message": "批量清理已取消"])
                     }
                 }
             } else {

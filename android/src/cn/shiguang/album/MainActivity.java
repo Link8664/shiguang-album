@@ -214,14 +214,39 @@ public final class MainActivity extends Activity {
                 libraryChanged = false;
                 nativeEvent("album-photo-trash", trashResult(target.id, "removed", null));
                 PhotoWidgetProvider.refreshAll(MainActivity.this);
+                MemoryCardWidgetProvider.refreshAll(MainActivity.this);
+            }
+
+            @Override public void removedBatch(java.util.List<DeviceLibrary.TrashTarget> targets, long totalBytes) {
+                Session active = session;
+                java.util.List<String> ids = new java.util.ArrayList<>(targets.size());
+                for (DeviceLibrary.TrashTarget target : targets) {
+                    ids.add(target.id);
+                    if (active != null) {
+                        try { active.library.removed(target); }
+                        catch (SecurityException staleSession) { active.library.clear(); }
+                    }
+                }
+                libraryChanged = false;
+                nativeEvent("album-photo-trash-batch", trashBatchResult(ids, "removed", totalBytes, null));
+                PhotoWidgetProvider.refreshAll(MainActivity.this);
+                MemoryCardWidgetProvider.refreshAll(MainActivity.this);
             }
 
             @Override public void cancelled(String id) {
                 nativeEvent("album-photo-trash", trashResult(id, "cancelled", null));
             }
 
+            @Override public void cancelledBatch(java.util.List<String> ids) {
+                nativeEvent("album-photo-trash-batch", trashBatchResult(ids, "cancelled", 0L, null));
+            }
+
             @Override public void error(String id, String message) {
                 nativeEvent("album-photo-trash", trashResult(id, "error", message));
+            }
+
+            @Override public void errorBatch(java.util.List<String> ids, String message) {
+                nativeEvent("album-photo-trash-batch", trashBatchResult(ids, "error", 0L, message));
             }
         });
         if (savedState != null) {
@@ -583,6 +608,28 @@ public final class MainActivity extends Activity {
             return;
         }
         photoTrash.begin(this, target, REQUEST_TRASH_PHOTO);
+    }
+
+    private void trashPhotos(Session expected, java.util.List<DeviceLibrary.TrashTarget> targets,
+            java.util.List<String> requestedIds) {
+        if (expected != session || expected.permissions != permissionState()
+                || !((LOCAL + "/").equals(browser.getUrl()))) {
+            nativeEvent("album-photo-trash-batch", trashBatchResult(requestedIds, "error", 0L, "照片权限或相册已发生变化，请刷新后重试"));
+            return;
+        }
+        photoTrash.beginBatch(this, targets, REQUEST_TRASH_PHOTO);
+    }
+
+    private static String trashBatchResult(java.util.List<String> ids, String status, long bytes, String message) {
+        try {
+            JSONArray array = new JSONArray();
+            if (ids != null) for (String id : ids) array.put(id);
+            JSONObject obj = new JSONObject().put("ids", array).put("status", status).put("bytes", Math.max(0L, bytes));
+            if (message != null && !message.isEmpty()) obj.put("message", message);
+            return obj.toString();
+        } catch (Exception impossible) {
+            return "{\"ids\":[],\"status\":\"error\",\"bytes\":0}";
+        }
     }
 
     private void chooseTrailAvatar(boolean gif) {
@@ -1004,6 +1051,20 @@ public final class MainActivity extends Activity {
                         nativeEvent("album-photo-trash", trashResult(id, "error", "照片不可删除，请刷新后重试"));
                     }
                 }
+                String trashBatchPrefix = LOCAL + current.path + "trash-photos/";
+                if (url.startsWith(trashBatchPrefix)) {
+                    String raw = Uri.decode(url.substring(trashBatchPrefix.length()));
+                    java.util.List<String> ids = new java.util.ArrayList<>();
+                    java.util.List<DeviceLibrary.TrashTarget> targets = new java.util.ArrayList<>();
+                    for (String part : raw.split(",")) {
+                        String id = part.trim();
+                        if (id.isEmpty() || ids.size() >= 50) continue;
+                        ids.add(id);
+                        try { targets.add(current.library.trashTarget(id)); }
+                        catch (Exception ignored) { }
+                    }
+                    trashPhotos(current, targets, ids);
+                }
                 if (url.equals(LOCAL + current.path + "map-settings")) nativeMap.configure();
                 if (url.equals(LOCAL + current.path + "google-map-settings")) googleMap.configure();
                 if (url.equals(LOCAL + current.path + "road-import")) chooseRoadFiles();
@@ -1031,8 +1092,21 @@ public final class MainActivity extends Activity {
                 if (url.equals(LOCAL + current.path + "pick-privacy-cover")) choosePrivacyCover();
                 if (url.equals(LOCAL + current.path + "remove-privacy-cover")) removePrivacyCover();
                 if (url.equals(LOCAL + current.path + "widget-pin")) {
-                    boolean requested = PhotoWidgetProvider.requestPin(MainActivity.this);
-                    if (!requested) nativeEvent("album-widget-status", JSONObject.quote("长按手机桌面空白处，在小组件中找到拾光。"));
+                    new AlertDialog.Builder(MainActivity.this)
+                            .setTitle("添加桌面小组件")
+                            .setItems(new String[] {
+                                    "拾光回忆卡片（拍立得照片 + 诗词 + 一键换一张）",
+                                    "拾光足迹地图（热力 + 轨迹 + 照片气泡）"
+                            }, (dialog, which) -> {
+                                boolean requested = which == 0
+                                        ? MemoryCardWidgetProvider.requestPin(MainActivity.this)
+                                        : PhotoWidgetProvider.requestPin(MainActivity.this);
+                                if (!requested) {
+                                    nativeEvent("album-widget-status", JSONObject.quote("长按手机桌面空白处，在小组件中找到「拾光回忆卡片」或「拾光足迹」。"));
+                                }
+                            })
+                            .setNegativeButton("取消", null)
+                            .show();
                 }
                 String exportPrefix = LOCAL + current.path + "authorize-export/";
                 if (url.startsWith(exportPrefix)) {

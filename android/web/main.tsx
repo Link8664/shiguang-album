@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ArrowLeft, Check, Download, Images, Image as ImageIcon, CalendarDays, CloudSun, Search, Play, Pause, Maximize2, Minimize2, X, Database, ChevronRight, Settings, Share2, PanelsTopLeft, Pin, Map, Train, MoreHorizontal, Shuffle, Sparkles } from 'lucide-react';
+import { ArrowLeft, Check, Download, Images, Image as ImageIcon, CalendarDays, CloudSun, Search, Play, Pause, Maximize2, Minimize2, X, Database, ChevronRight, Settings, Share2, PanelsTopLeft, Pin, Map, Train, MoreHorizontal, Shuffle, Sparkles, Palette, Compass, Layers, ShieldCheck, Globe } from 'lucide-react';
 import { demoAlbums, type Photo } from '../../src/data';
 import { localDemoPhotos } from '../../src/localExamples';
 import { filterPhotos, formatPhotoDate, haversineKm } from '../../src/lib/photos';
@@ -64,7 +64,12 @@ import { AnniversaryMapYearSelector } from './OnThisDay.tsx';
 import { buildAnniversaryModel, anniversaryPhotos, type AnniversarySelection, type AnniversaryDate } from './onThisDay';
 import ShareComposer, { type ShareSource } from './ShareComposer';
 import SkinPicker from './SkinPicker';
-import { readSkin, SKIN_STORAGE_KEY, type Skin } from './skin';
+import {
+  COLOR_SCHEME_STORAGE_KEY, readColorSchemeMode, readSkin, SKIN_STORAGE_KEY,
+  type ColorSchemeMode, type Skin,
+} from './skin';
+import { localeOptions, useLocale, type LocalePreference } from './i18n';
+import { InfoTipButton, InfoTipPopover } from './SettingInfoTip';
 import { usePageSwipe } from './usePageSwipe';
 import BubbleSettings from './BubbleSettings.tsx';
 import { readBubbleStyle, type BubbleStyle } from './bubbleSettings';
@@ -110,16 +115,31 @@ const root = document.documentElement;
 root.dataset.skin = readSkin();
 const browserTheme = matchMedia('(prefers-color-scheme: dark)');
 let nativeTheme = root.dataset.colorScheme === 'light' || root.dataset.colorScheme === 'dark';
-const syncBrowserTheme = () => {
-  if (!nativeTheme) root.dataset.colorScheme = browserTheme.matches ? 'dark' : 'light';
-};
-syncBrowserTheme();
-browserTheme.addEventListener('change', syncBrowserTheme);
+let systemColorScheme: 'light' | 'dark' = root.dataset.colorScheme === 'dark'
+  ? 'dark'
+  : root.dataset.colorScheme === 'light'
+    ? 'light'
+    : (browserTheme.matches ? 'dark' : 'light');
+let activeColorSchemeMode: ColorSchemeMode = readColorSchemeMode();
+
+function applyColorScheme(mode: ColorSchemeMode = activeColorSchemeMode) {
+  activeColorSchemeMode = mode;
+  const resolved: 'light' | 'dark' = mode === 'system' ? systemColorScheme : mode;
+  root.dataset.colorScheme = resolved;
+  window.dispatchEvent(new CustomEvent('shiguang-color-scheme-applied', { detail: resolved }));
+}
+applyColorScheme();
+browserTheme.addEventListener('change', () => {
+  if (nativeTheme) return;
+  systemColorScheme = browserTheme.matches ? 'dark' : 'light';
+  applyColorScheme();
+});
 window.addEventListener('album-system-theme', event => {
   const theme = (event as CustomEvent<string>).detail;
   if (theme !== 'light' && theme !== 'dark') return;
   nativeTheme = true;
-  root.dataset.colorScheme = theme;
+  systemColorScheme = theme;
+  applyColorScheme();
 });
 type StopPlayback = {
   id: number; status: 'loading' | 'playing' | 'paused' | 'finished';
@@ -232,6 +252,19 @@ function App() {
   const [overviewFit, setOverviewFit] = useState(0);
   const [shareSource, setShareSource] = useState<ShareSource | null>(null);
   const [skin, setSkin] = useState<Skin>(readSkin);
+  const [colorSchemeMode, setColorSchemeMode] = useState<ColorSchemeMode>(readColorSchemeMode);
+  const [resolvedDark, setResolvedDark] = useState(() => root.dataset.colorScheme === 'dark');
+  const { preference: localePref, locale, setPreference: setLocalePref, t } = useLocale();
+  const [openInfoTip, setOpenInfoTip] = useState<string | null>(null);
+  const toggleInfoTip = (id: string) => setOpenInfoTip(cur => cur === id ? null : id);
+  useEffect(() => {
+    const onScheme = (event: Event) => {
+      const detail = (event as CustomEvent<string>).detail;
+      setResolvedDark(detail === 'dark');
+    };
+    window.addEventListener('shiguang-color-scheme-applied', onScheme);
+    return () => window.removeEventListener('shiguang-color-scheme-applied', onScheme);
+  }, []);
   const [widgetPeriod, setWidgetPeriod] = useState<WidgetOpenRequest>();
   const [widgetRoute, setWidgetRoute] = useState<PendingWidgetRoute | null>(null);
   const [widgetPlaybackArea, setWidgetPlaybackArea] = useState<StopPlayback['area']>();
@@ -473,6 +506,11 @@ function App() {
   const chooseSkin = (value: Skin) => {
     setSkin(value); document.documentElement.dataset.skin = value;
     localStorage.setItem(SKIN_STORAGE_KEY, value);
+  };
+  const chooseColorScheme = (mode: ColorSchemeMode) => {
+    setColorSchemeMode(mode);
+    localStorage.setItem(COLOR_SCHEME_STORAGE_KEY, mode);
+    applyColorScheme(mode);
   };
   useEffect(() => {
     const saved = () => {
@@ -1478,7 +1516,7 @@ function App() {
   const sunlight = useMemo(() => activeStop && mapText.sunEnabled ? captureLightReadout(captureLight(activeStop.photo)) : undefined,
     [activeStop, mapText.sunEnabled]);
   const mapReadouts = mapTextReadouts(mapText, { date: mapCalendar, holiday: mapCelebration, weather: mapWeather, place: playbackPlaceLines, sunlight });
-  const nativeMapDark = root.dataset.colorScheme === 'dark';
+  const nativeMapDark = resolvedDark;
   const shareReadoutSettings = useMemo(() => ({
     preferences: mapText,
     layers: { weather: weatherEnabled && mapWeatherVisible, holiday: showFestivals, date: mapText.dateEnabled,
@@ -1785,6 +1823,8 @@ function App() {
       if (poemReader) { poemReader.click(); return true; }
       const privacyReview = document.querySelector<HTMLElement>('dialog[open] [data-close-privacy-review]');
       if (privacyReview) { privacyReview.click(); return true; }
+      const cardTidyClose = document.querySelector<HTMLButtonElement>('dialog[open] [data-close-card-tidy]');
+      if (cardTidyClose) { cardTidyClose.click(); return true; }
       const roadDialog = document.querySelector<HTMLElement>('.road-network-dialog[open] [aria-label="关闭离线路网"]');
       if (roadDialog) roadDialog.click();
       else if (connectionsOpen) setConnectionsOpen(false);
@@ -1889,181 +1929,413 @@ function App() {
     </header>
     {albumControls}
   </section>;
-  const settings = panel && <section className="chooser settings-page" aria-label="设置" inert={cacheOpen || roadOpen || iconPicker || festivalPicker || mapTextSettingsOpen || trailStyleOpen || privacyCoverOpen}>
-    <header><button className="icon-button settings-back" aria-label="返回" onClick={() => setPanel(false)}><ArrowLeft/></button><strong>设置</strong></header>
-    <div className="settings-options"><SkinPicker value={skin} onChange={chooseSkin}/></div>
-    <div className="settings-options">
-      <div className="default-album-setting"><span>启动首页</span>
-        <ChoiceSelect label="启动首页" value={startupHome} options={homeOptions} onOpenChange={setChoiceOpen}
-          onChange={value => {
-            localStorage.setItem(startupHomeKey, value);
-            setStartupHome(value);
-            setRandomHome(value === 'photos');
-          }}/>
-      </div>
-      <div className="default-album-setting"><span>回忆地点</span>
-        <ChoiceSelect label="回忆地点" value={randomPreferences.location} options={randomLocationChoices} onOpenChange={setChoiceOpen}
-          onChange={value => {
-            const option = randomLocationChoices.find(choice => choice.value === value);
-            if (option) setRandomPreferences({ ...randomPreferences, location: option.value });
-          }}/>
-      </div>
-      <div className="default-album-setting"><span>当天照片数</span>
-        <ChoiceSelect label="当天照片数" value={randomPreferences.count} options={randomCountChoices} onOpenChange={setChoiceOpen}
-          onChange={value => {
-            const option = randomCountChoices.find(choice => choice.value === value);
-            if (option) setRandomPreferences({ ...randomPreferences, count: option.value });
-          }}/>
-      </div>
-      <div className="default-album-setting"><span>封面标注</span>
-        <div className="random-home-settings__marks" role="group" aria-label="封面标注">
-          {([{ key: 'place', label: '地点' }, { key: 'season', label: '季节' }, { key: 'weather', label: '天气' }] as const)
-            .map(({ key, label }) => <button key={key} type="button" aria-pressed={randomPreferences[key]}
-              onClick={() => setRandomPreferences({ ...randomPreferences, [key]: !randomPreferences[key] })}>{label}</button>)}
+  const tipBtn = (id: Parameters<typeof t>[0]) => (
+    <InfoTipButton id={id} activeId={openInfoTip} onToggle={toggleInfoTip} ariaLabel={t('settings.info.open')}/>
+  );
+  const tipBox = (id: Parameters<typeof t>[0]) => (
+    <InfoTipPopover id={id} activeId={openInfoTip} text={t(id)} onDismiss={() => setOpenInfoTip(null)}/>
+  );
+  const localizedHomeOptions = [
+    { value: 'map', label: t('setting.startupHome.map') },
+    { value: 'photos', label: t('setting.startupHome.photos') },
+  ];
+  const langChoices = localeOptions(locale);
+  const settings = panel && <section className="chooser settings-page" aria-label={t('settings.title')} inert={cacheOpen || roadOpen || iconPicker || festivalPicker || mapTextSettingsOpen || trailStyleOpen || privacyCoverOpen}>
+    <header>
+      <button className="icon-button settings-back" aria-label={t('settings.back')} onClick={() => setPanel(false)}><ArrowLeft/></button>
+      <strong>{t('settings.title')}</strong>
+    </header>
+
+    {/* Layer 1: Appearance, Theme & Language */}
+    <details className="settings-group" open>
+      <summary className="settings-group__summary">
+        <span className="settings-group__icon"><Palette size={17}/></span>
+        <span className="settings-group__titles">
+          <strong>{t('settings.group.appearance')}</strong>
+          <small>{t('settings.group.appearance.desc')}</small>
+        </span>
+        <ChevronRight size={17} className="settings-group__chevron"/>
+      </summary>
+      <div className="settings-group__body">
+        <SkinPicker
+          value={skin}
+          onChange={chooseSkin}
+          colorScheme={colorSchemeMode}
+          onColorSchemeChange={chooseColorScheme}
+          locale={locale}
+          activeTip={openInfoTip}
+          onToggleTip={toggleInfoTip}
+        />
+        <div className="setting-block">
+          <div className="default-album-setting">
+            <span className="setting-label-wrap"><Globe size={15}/> {t('lang.title')} {tipBtn('tip.lang')}</span>
+            <ChoiceSelect
+              label={t('lang.title')}
+              value={localePref}
+              options={langChoices}
+              onOpenChange={setChoiceOpen}
+              onChange={value => setLocalePref(value as LocalePreference)}
+            />
+          </div>
+          {tipBox('tip.lang')}
+        </div>
+        <div className="setting-block">
+          <div className="default-album-setting">
+            <span className="setting-label-wrap">{t('setting.startupHome')} {tipBtn('tip.startupHome')}</span>
+            <ChoiceSelect label={t('setting.startupHome')} value={startupHome} options={localizedHomeOptions} onOpenChange={setChoiceOpen}
+              onChange={value => {
+                localStorage.setItem(startupHomeKey, value);
+                setStartupHome(value);
+                setRandomHome(value === 'photos');
+              }}/>
+          </div>
+          {tipBox('tip.startupHome')}
+        </div>
+        <div className="setting-block">
+          <div className="default-album-setting">
+            <span className="setting-label-wrap">{t('setting.defaultAlbum')} {tipBtn('tip.defaultAlbum')}</span>
+            <ChoiceSelect id="default-album-select" label={t('setting.defaultAlbum')} value={defaultAlbumPref.mode === 'last' ? '__last__' : defaultAlbumPref.albumId}
+              options={[{ value: '__last__', label: t('setting.defaultAlbum.last') }, ...allDefaultChoices.map(item => ({ value: item.id, label: `${albumName(item)}（${item.count.toLocaleString()} 张）` }))]}
+              onOpenChange={setChoiceOpen} onChange={value => {
+                if (value === '__last__') updateDefaultAlbum({ mode: 'last', albumId: defaultAlbumPref.albumId });
+                else updateDefaultAlbum({ mode: 'fixed', albumId: value });
+              }}/>
+          </div>
+          {tipBox('tip.defaultAlbum')}
+        </div>
+        <div className="setting-block">
+          <label className="native-setting-row">
+            <span className="setting-label-wrap">{t('setting.startupAnim')} {tipBtn('tip.startupAnim')}</span>
+            <input type="checkbox" checked={startupEnabled} onChange={event => toggleStartup(event.target.checked)}/>
+          </label>
+          {tipBox('tip.startupAnim')}
         </div>
       </div>
-      <label className="native-setting-row"><span>卡片与捏合触感反馈</span><input type="checkbox" checked={hapticCards}
-        onChange={event => setHapticCards(event.target.checked, true)}/></label>
-    </div>
-    {access && <div className="map-option">
-      {access.mapProviders ? <>
-        <ChoiceSelect label="地图底图" value={online ? mapProvider : 'offline'} onOpenChange={setChoiceOpen}
-          options={access.mapProviders.map(provider => ({value:provider,
-            label:provider === 'offline' ? '离线地图' : provider === 'apple' ? '苹果地图' : provider === 'google' ? '谷歌地图' : '高德地图',
-            disabled:(provider === 'amap' && !access.amapConfigured) || (provider === 'google' && !access.googleConfigured)}))}
-          onChange={value => {
-            stopPlayback(); clearArea(); setMapError('');
-            void fetch(path + 'map-preference/' + value, {cache:'no-store'}).then(response => {
-              if (response.ok) setReload(current => current + 1);
-              else setMapError('地图尚未完成配置');
-            }).catch(() => setMapError('地图切换失败'));
-          }}/>
-        {access.mapProviders.includes('amap') && <p><a href={path + 'map-settings'}>{access.amapConfigured ? '高德地图授权密钥' : (isiOS ? '配置高德地图（备用）' : '配置高德地图')}</a></p>}
-        {access.mapProviders.includes('google') && <p><a href={path + 'google-map-settings'}>{access.googleConfigured ? '谷歌地图 API Key' : '配置谷歌地图'}</a></p>}
-      </> : <>
-      <label><span>使用高德地图</span><input type="checkbox" checked={online} disabled={!mapConfigured} onChange={event => {
-        const enabled = event.target.checked;
-        setOnline(enabled); stopPlayback(); clearArea(); setMapError('');
-        void fetch(path + 'map-preference/' + (enabled ? 'online' : 'offline'), { cache: 'no-store' }).catch(() => {});
-      }}/></label>
-      <p><a href={path + 'map-settings'}>{mapConfigured ? '高德地图授权密钥' : '配置高德地图'}</a></p>
-      </>}
-      {mapStyleAvailable && <div className="map-style-setting">
-        <span>地图样式</span><ChoiceSelect label="地图样式" value={mapStyle} options={MAP_STYLE_OPTIONS}
-          onOpenChange={setChoiceOpen} onChange={chooseMapStyle}/>
-      </div>}
-      {mapStyleAvailable && mapProvider === 'google' && mapStyle === 'standard' && <div className="google-map-elements-setting">
-        <span>底图显示元素</span>
-        <div className="random-home-settings__marks" role="group" aria-label="谷歌底图显示元素">
-          {GOOGLE_MAP_ELEMENT_ITEMS.map(({ key, label }) => <button key={key} type="button"
-            aria-pressed={googleMapElements[key]} onClick={() => updateGoogleMapElement(key)}>{label}</button>)}
+    </details>
+
+    {/* Layer 2: Map & Basemap */}
+    <details className="settings-group" open>
+      <summary className="settings-group__summary">
+        <span className="settings-group__icon"><Compass size={17}/></span>
+        <span className="settings-group__titles">
+          <strong>{t('settings.group.map')}</strong>
+          <small>{t('settings.group.map.desc')}</small>
+        </span>
+        <ChevronRight size={17} className="settings-group__chevron"/>
+      </summary>
+      <div className="settings-group__body">
+        {access && <div className="map-option">
+          {access.mapProviders ? <>
+            <div className="map-style-setting">
+              <span className="setting-label-wrap">{t('setting.mapProvider')} {tipBtn('tip.mapProvider')}</span>
+              <ChoiceSelect label={t('setting.mapProvider')} value={online ? mapProvider : 'offline'} onOpenChange={setChoiceOpen}
+                options={access.mapProviders.map(provider => ({
+                  value: provider,
+                  label: provider === 'offline' ? '离线地图' : provider === 'apple' ? '苹果地图' : provider === 'google' ? '谷歌地图' : '高德地图',
+                  disabled: (provider === 'amap' && !access.amapConfigured) || (provider === 'google' && !access.googleConfigured),
+                }))}
+                onChange={value => {
+                  stopPlayback(); clearArea(); setMapError('');
+                  void fetch(path + 'map-preference/' + value, { cache: 'no-store' }).then(response => {
+                    if (response.ok) setReload(current => current + 1);
+                    else setMapError('地图尚未完成配置');
+                  }).catch(() => setMapError('地图切换失败'));
+                }}/>
+            </div>
+            {tipBox('tip.mapProvider')}
+            {access.mapProviders.includes('amap') && <p><a href={path + 'map-settings'}>{access.amapConfigured ? '高德地图授权密钥' : (isiOS ? '配置高德地图（备用）' : '配置高德地图')}</a></p>}
+            {access.mapProviders.includes('google') && <p><a href={path + 'google-map-settings'}>{access.googleConfigured ? '谷歌地图 API Key' : '配置谷歌地图'}</a></p>}
+          </> : <>
+            <label><span className="setting-label-wrap">使用高德地图 {tipBtn('tip.mapProvider')}</span><input type="checkbox" checked={online} disabled={!mapConfigured} onChange={event => {
+              const enabled = event.target.checked;
+              setOnline(enabled); stopPlayback(); clearArea(); setMapError('');
+              void fetch(path + 'map-preference/' + (enabled ? 'online' : 'offline'), { cache: 'no-store' }).catch(() => {});
+            }}/></label>
+            {tipBox('tip.mapProvider')}
+            <p><a href={path + 'map-settings'}>{mapConfigured ? '高德地图授权密钥' : '配置高德地图'}</a></p>
+          </>}
+          {mapStyleAvailable && <>
+            <div className="map-style-setting">
+              <span className="setting-label-wrap">{t('setting.mapStyle')} {tipBtn('tip.mapStyle')}</span>
+              <ChoiceSelect label={t('setting.mapStyle')} value={mapStyle} options={MAP_STYLE_OPTIONS}
+                onOpenChange={setChoiceOpen} onChange={chooseMapStyle}/>
+            </div>
+            {tipBox('tip.mapStyle')}
+          </>}
+          {mapStyleAvailable && mapProvider === 'google' && mapStyle === 'standard' && <div className="google-map-elements-setting">
+            <span className="setting-label-wrap">{t('setting.googleElements')} {tipBtn('tip.googleElements')}</span>
+            {tipBox('tip.googleElements')}
+            <div className="random-home-settings__marks" role="group" aria-label={t('setting.googleElements')}>
+              {GOOGLE_MAP_ELEMENT_ITEMS.map(({ key, label }) => <button key={key} type="button"
+                aria-pressed={googleMapElements[key]} onClick={() => updateGoogleMapElement(key)}>{label}</button>)}
+            </div>
+          </div>}
+          {mapError && <p role="alert">{mapError}</p>}
+          {coordinateProgress && coordinateProgress.total > 0 && <div className="settings-progress">
+            <span>照片位置整理</span><strong>{coordinateProgress.resolved.toLocaleString()} / {coordinateProgress.total.toLocaleString()}</strong>
+            <progress value={coordinateProgress.resolved} max={coordinateProgress.total}/>
+            <small>已定位 {coordinateProgress.located.toLocaleString()} 张</small>
+          </div>}
+        </div>}
+        <div className="setting-block">
+          <button className="native-setting-row settings-entry" type="button" onClick={() => openRoadNetwork()}>
+            <span className="setting-label-wrap"><Map size={18}/> {t('setting.roadNetwork')} {tipBtn('tip.roadNetwork')}</span>
+            <ChevronRight size={18}/>
+          </button>
+          {tipBox('tip.roadNetwork')}
         </div>
-      </div>}
-      <button className="trail-icon-setting" type="button" onClick={openTrailIcons}>
-        <TrailIconPreview icon={trailIcon} photoUrl={avatarUrl}/> 更换回放图标
-      </button>
-      {mapError && <p role="alert">{mapError}</p>}
-      {coordinateProgress && coordinateProgress.total > 0 && <div className="settings-progress">
-        <span>照片位置整理</span><strong>{coordinateProgress.resolved.toLocaleString()} / {coordinateProgress.total.toLocaleString()}</strong>
-        <progress value={coordinateProgress.resolved} max={coordinateProgress.total}/>
-        <small>已定位 {coordinateProgress.located.toLocaleString()} 张</small>
-      </div>}
-    </div>}
-    <div className="settings-options">
-      <BubbleSettings value={bubbleStyle} onChange={chooseBubbleStyle}/>
-      {replay.supported && <label className="native-setting-row"><span>回放时同步生成视频</span>
-        <input type="checkbox" checked={recordPlayback} onChange={event => toggleRecording(event.target.checked)}/>
-      </label>}
-      <label className="native-setting-row"><span>显示相近照片的推测位置</span>
-        <input type="checkbox" checked={showEstimatedLocations} onChange={event => {
-          stopPlayback(); follow.reset(); setShowEstimatedLocations(event.target.checked);
-          localStorage.setItem('shiguang-estimated-locations', String(event.target.checked));
-        }}/>
-      </label>
-      <button className="native-setting-row settings-entry" type="button" onClick={() => setTrailStyleOpen(true)}>
-        <span>轨迹线样式</span><ChevronRight size={18}/>
-      </button>
-      <label className="native-setting-row"><span>按照片分布自动取景</span><input type="checkbox" checked={adaptiveCamera}
-        onChange={event => toggleAdaptiveCamera(event.target.checked)}/></label>
-      <label className="native-setting-row"><span>跨地点缩放转场</span><input type="checkbox" checked={cameraMotion} onChange={event => {
-        setCameraMotion(event.target.checked); localStorage.setItem('shiguang-camera-motion', String(event.target.checked));
-      }}/></label>
-      {cameraMotion && <div className="camera-speed-setting">
-        <span>镜头速度</span><div className="camera-speed-choices" role="group" aria-label="镜头速度">
-          {CAMERA_SPEEDS.map(speed => <button key={speed} type="button" aria-pressed={cameraSpeed === speed} onClick={() => {
-            setCameraSpeed(speed); localStorage.setItem('shiguang-camera-speed', String(speed));
-          }}>{speed}×</button>)}
+        <div className="setting-block">
+          <label className="native-setting-row">
+            <span className="setting-label-wrap">{t('setting.estimatedLocations')} {tipBtn('tip.estimatedLocations')}</span>
+            <input type="checkbox" checked={showEstimatedLocations} onChange={event => {
+              stopPlayback(); follow.reset(); setShowEstimatedLocations(event.target.checked);
+              localStorage.setItem('shiguang-estimated-locations', String(event.target.checked));
+            }}/>
+          </label>
+          {tipBox('tip.estimatedLocations')}
         </div>
-      </div>}
-      {access && <button className="native-setting-row settings-entry" type="button" onClick={() => setCacheOpen(true)}><span><Database size={19}/> 缓存管理</span><ChevronRight size={18}/></button>}
-      <button className="native-setting-row settings-entry" type="button" onClick={() => openRoadNetwork()}><span><Map size={19}/> 离线路网</span><ChevronRight size={18}/></button>
-      <button className="native-setting-row settings-entry" type="button" onClick={() => { setPanel(false); setGuideOpen(true); }}><span><Sparkles size={19}/> 新手引导与准备清单</span><ChevronRight size={18}/></button>
-      <a className="native-setting-row settings-entry" href={path+'widget-pin'}><span><PanelsTopLeft size={19}/> 添加桌面小组件</span><ChevronRight size={18}/></a>
-      <label className="native-setting-row"><span>回放照片气泡</span>
-        <input type="checkbox" checked={showTrailPhoto} onChange={event => toggleTrailPhoto(event.target.checked)}/></label>
-      <label className="native-setting-row"><span>隐私演示</span>
-        <input type="checkbox" checked={privacyEnabled} onChange={event => togglePrivacy(event.target.checked)}/></label>
-      <button className="native-setting-row settings-entry" type="button" onClick={openPrivacyCover}>
-        <span>演示封面</span><ChevronRight size={18}/>
-      </button>
-      <div className="native-setting-row context-route-setting"><span>回放路线方式</span>
-        <ChoiceSelect label="回放路线方式" value={routeMode} options={routeOptions} onOpenChange={setChoiceOpen}
-          onChange={value => choosePlaybackRoute(readPlaybackRouteMode(value))}/></div>
-      <label className="native-setting-row"><span>沿道路移动并跟随视角</span><input type="checkbox" checked={roadFollowing} onChange={event => {
-        setRoadFollowing(event.target.checked); localStorage.setItem('shiguang-road-follow', String(event.target.checked));
-      }}/></label>
-      <label className="native-setting-row"><span>轨迹移动触感反馈</span><input type="checkbox" checked={hapticTrail}
-        onChange={event => setHapticTrail(event.target.checked, true)}/></label>
-      <div className="native-setting-row context-route-setting"><span>路线移动最长时间</span>
-        <ChoiceSelect label="路线移动最长时间" value={String(roadMoveLimit)} disabled={!roadFollowing} onOpenChange={setChoiceOpen}
-          options={ROAD_MOVE_LIMITS.map(limit => ({value:String(limit),label:`${limit / 1000} 秒`}))} onChange={value => {
-          const limit = readRoadMoveLimit(value);
-          setRoadMoveLimit(limit); localStorage.setItem('shiguang-road-move-limit', String(limit));
-        }}/></div>
-      <label className="native-setting-row"><span>启动动画</span>
-        <input type="checkbox" checked={startupEnabled} onChange={event => toggleStartup(event.target.checked)}/></label>
-      <div className="default-album-setting">
-        <span>启动默认相册</span>
-        <ChoiceSelect id="default-album-select" label="启动默认相册" value={defaultAlbumPref.mode === 'last' ? '__last__' : defaultAlbumPref.albumId}
-          options={[{value:'__last__',label:'记住上次打开的相册'}, ...allDefaultChoices.map(item => ({value:item.id,label:`${albumName(item)}（${item.count.toLocaleString()} 张）`}))]}
-          onOpenChange={setChoiceOpen} onChange={value => {
-            if (value === '__last__') updateDefaultAlbum({ mode: 'last', albumId: defaultAlbumPref.albumId });
-            else updateDefaultAlbum({ mode: 'fixed', albumId: value });
-          }}/>
       </div>
-    </div>
-    <div className="settings-options context-settings">
-      <button className="native-setting-row settings-entry" type="button" onClick={() => setMapTextSettingsOpen(true)}>
-        <span>地图文字样式</span><ChevronRight size={18}/>
-      </button>
-      <label className="native-setting-row"><span>节日标记</span><input type="checkbox" checked={showFestivals} onChange={event => {
-        setShowFestivals(event.target.checked); localStorage.setItem('shiguang-hide-festivals', String(!event.target.checked));
-      }}/></label>
-      <button className="native-setting-row settings-entry" type="button" onClick={() => setFestivalPicker(true)}>
-        <span>选择节假日</span><span className="settings-row-status">{festivalSelection ? `已选 ${festivalSelection.size} 项` : '全部'}<ChevronRight size={18}/></span>
-      </button>
-      <a className="native-setting-row" href={path + 'birthday-toggle'} role="switch" aria-checked={Boolean(access?.birthdayEnabled)}>
-        <span>系统日历生日</span><span className={'context-switch' + (access?.birthdayEnabled ? ' is-on' : '')} aria-hidden="true"/>
-      </a>
-      <a className="native-setting-row" href={path + 'weather-toggle'} role="switch" aria-checked={Boolean(access?.weatherEnabled)}>
-        <span>历史天气与后台缓存</span><span className={'context-switch' + (access?.weatherEnabled ? ' is-on' : '')} aria-hidden="true"/>
-      </a>
-      <label className="native-setting-row"><span>地图天气</span><input type="checkbox" checked={mapWeatherVisible} onChange={event => {
-        setMapWeatherVisible(event.target.checked); localStorage.setItem('shiguang-hide-map-weather', String(!event.target.checked));
-      }}/></label>
-      {mapWeatherVisible && weatherActivationUrl && <p className="context-settings-note">开启历史天气后，地图将自动显示拍摄时的天气。</p>}
-      {mapWeatherVisible && <label className="native-setting-row"><span>天气动态效果</span><input type="checkbox" checked={contextEffects} onChange={event => {
-        setContextEffects(event.target.checked); localStorage.setItem('shiguang-hide-context-effects', String(!event.target.checked));
-      }}/></label>}
-      <p className="context-settings-note">节日离线识别。生日读取经授权的本地日历。天气按拍摄日期和区域查询，保存供离线回放。</p>
-      {birthdayEnabled && birthdayData.unavailable && <p className="context-settings-note" role="status">部分生日暂未读取，返回应用后会重试。</p>}
-    </div>
-    <div className="settings-options">
-      <a className="native-setting-row" href={path+'settings'}>照片访问权限 <ChevronRight size={18}/></a>
-      <a className="native-setting-row" href={path+'address-settings'}>地址查询授权 <span className="settings-row-status">{access?.addressConsent ? '已授权' : '未授权'}<ChevronRight size={18}/></span></a>
-      <a className="native-setting-row" href={path+'weather-source'}>天气数据许可 <ChevronRight size={18}/></a>
-      <MapDiagnostics path={path} direct={mapConfigured} entries={mapLog} providerLabel={mapProviderLabel}/>
-    </div>
+    </details>
+
+    {/* Layer 3: Memory Cards & Haptics */}
+    <details className="settings-group">
+      <summary className="settings-group__summary">
+        <span className="settings-group__icon"><Layers size={17}/></span>
+        <span className="settings-group__titles">
+          <strong>{t('settings.group.cards')}</strong>
+          <small>{t('settings.group.cards.desc')}</small>
+        </span>
+        <ChevronRight size={17} className="settings-group__chevron"/>
+      </summary>
+      <div className="settings-group__body">
+        <div className="setting-block">
+          <div className="default-album-setting">
+            <span className="setting-label-wrap">{t('setting.randomLocation')} {tipBtn('tip.randomLocation')}</span>
+            <ChoiceSelect label={t('setting.randomLocation')} value={randomPreferences.location} options={randomLocationChoices} onOpenChange={setChoiceOpen}
+              onChange={value => {
+                const option = randomLocationChoices.find(choice => choice.value === value);
+                if (option) setRandomPreferences({ ...randomPreferences, location: option.value });
+              }}/>
+          </div>
+          {tipBox('tip.randomLocation')}
+        </div>
+        <div className="setting-block">
+          <div className="default-album-setting">
+            <span className="setting-label-wrap">{t('setting.randomCount')} {tipBtn('tip.randomCount')}</span>
+            <ChoiceSelect label={t('setting.randomCount')} value={randomPreferences.count} options={randomCountChoices} onOpenChange={setChoiceOpen}
+              onChange={value => {
+                const option = randomCountChoices.find(choice => choice.value === value);
+                if (option) setRandomPreferences({ ...randomPreferences, count: option.value });
+              }}/>
+          </div>
+          {tipBox('tip.randomCount')}
+        </div>
+        <div className="setting-block">
+          <div className="default-album-setting">
+            <span className="setting-label-wrap">{t('setting.coverMarks')} {tipBtn('tip.coverMarks')}</span>
+            <div className="random-home-settings__marks" role="group" aria-label={t('setting.coverMarks')}>
+              {([{ key: 'place', label: '地点' }, { key: 'season', label: '季节' }, { key: 'weather', label: '天气' }] as const)
+                .map(({ key, label }) => <button key={key} type="button" aria-pressed={randomPreferences[key]}
+                  onClick={() => setRandomPreferences({ ...randomPreferences, [key]: !randomPreferences[key] })}>{label}</button>)}
+            </div>
+          </div>
+          {tipBox('tip.coverMarks')}
+        </div>
+        <div className="setting-block">
+          <label className="native-setting-row">
+            <span className="setting-label-wrap">{t('setting.hapticCards')} {tipBtn('tip.hapticCards')}</span>
+            <input type="checkbox" checked={hapticCards} onChange={event => setHapticCards(event.target.checked, true)}/>
+          </label>
+          {tipBox('tip.hapticCards')}
+        </div>
+        <div className="setting-block">
+          <label className="native-setting-row">
+            <span className="setting-label-wrap">{t('setting.hapticTrail')} {tipBtn('tip.hapticTrail')}</span>
+            <input type="checkbox" checked={hapticTrail} onChange={event => setHapticTrail(event.target.checked, true)}/>
+          </label>
+          {tipBox('tip.hapticTrail')}
+        </div>
+      </div>
+    </details>
+
+    {/* Layer 4: Trail, Weather & Visuals */}
+    <details className="settings-group">
+      <summary className="settings-group__summary">
+        <span className="settings-group__icon"><CloudSun size={17}/></span>
+        <span className="settings-group__titles">
+          <strong>{t('settings.group.playback')}</strong>
+          <small>{t('settings.group.playback.desc')}</small>
+        </span>
+        <ChevronRight size={17} className="settings-group__chevron"/>
+      </summary>
+      <div className="settings-group__body">
+        <div className="setting-block">
+          <div className="native-setting-row context-route-setting">
+            <span className="setting-label-wrap">{t('setting.routeMode')} {tipBtn('tip.routeMode')}</span>
+            <ChoiceSelect label={t('setting.routeMode')} value={routeMode} options={routeOptions} onOpenChange={setChoiceOpen}
+              onChange={value => choosePlaybackRoute(readPlaybackRouteMode(value))}/>
+          </div>
+          {tipBox('tip.routeMode')}
+        </div>
+        <div className="setting-block">
+          <label className="native-setting-row">
+            <span className="setting-label-wrap">{t('setting.roadFollowing')} {tipBtn('tip.roadFollowing')}</span>
+            <input type="checkbox" checked={roadFollowing} onChange={event => {
+              setRoadFollowing(event.target.checked); localStorage.setItem('shiguang-road-follow', String(event.target.checked));
+            }}/>
+          </label>
+          {tipBox('tip.roadFollowing')}
+        </div>
+        <div className="native-setting-row context-route-setting">
+          <span>{t('setting.roadMoveLimit')}</span>
+          <ChoiceSelect label={t('setting.roadMoveLimit')} value={String(roadMoveLimit)} disabled={!roadFollowing} onOpenChange={setChoiceOpen}
+            options={ROAD_MOVE_LIMITS.map(limit => ({ value: String(limit), label: `${limit / 1000} 秒` }))} onChange={value => {
+              const limit = readRoadMoveLimit(value);
+              setRoadMoveLimit(limit); localStorage.setItem('shiguang-road-move-limit', String(limit));
+            }}/>
+        </div>
+        <label className="native-setting-row">
+          <span>{t('setting.adaptiveCamera')}</span>
+          <input type="checkbox" checked={adaptiveCamera} onChange={event => toggleAdaptiveCamera(event.target.checked)}/>
+        </label>
+        <div className="setting-block">
+          <label className="native-setting-row">
+            <span className="setting-label-wrap">{t('setting.cameraMotion')} {tipBtn('tip.cameraMotion')}</span>
+            <input type="checkbox" checked={cameraMotion} onChange={event => {
+              setCameraMotion(event.target.checked); localStorage.setItem('shiguang-camera-motion', String(event.target.checked));
+            }}/>
+          </label>
+          {tipBox('tip.cameraMotion')}
+          {cameraMotion && <div className="camera-speed-setting">
+            <span>{t('setting.cameraSpeed')}</span>
+            <div className="camera-speed-choices" role="group" aria-label={t('setting.cameraSpeed')}>
+              {CAMERA_SPEEDS.map(speed => <button key={speed} type="button" aria-pressed={cameraSpeed === speed} onClick={() => {
+                setCameraSpeed(speed); localStorage.setItem('shiguang-camera-speed', String(speed));
+              }}>{speed}×</button>)}
+            </div>
+          </div>}
+        </div>
+        <div className="setting-block">
+          <button className="trail-icon-setting" type="button" onClick={openTrailIcons}>
+            <TrailIconPreview icon={trailIcon} photoUrl={avatarUrl}/> {t('setting.trailIcon')}
+          </button>
+        </div>
+        <button className="native-setting-row settings-entry" type="button" onClick={() => setTrailStyleOpen(true)}>
+          <span>{t('setting.trailStyle')}</span><ChevronRight size={18}/>
+        </button>
+        <div className="setting-block">
+          <label className="native-setting-row">
+            <span className="setting-label-wrap">{t('setting.trailPhoto')} {tipBtn('tip.trailPhoto')}</span>
+            <input type="checkbox" checked={showTrailPhoto} onChange={event => toggleTrailPhoto(event.target.checked)}/>
+          </label>
+          {tipBox('tip.trailPhoto')}
+          <BubbleSettings value={bubbleStyle} onChange={chooseBubbleStyle}/>
+        </div>
+        {replay.supported && <div className="setting-block">
+          <label className="native-setting-row">
+            <span className="setting-label-wrap">{t('setting.recordPlayback')} {tipBtn('tip.recordPlayback')}</span>
+            <input type="checkbox" checked={recordPlayback} onChange={event => toggleRecording(event.target.checked)}/>
+          </label>
+          {tipBox('tip.recordPlayback')}
+        </div>}
+        <button className="native-setting-row settings-entry" type="button" onClick={() => setMapTextSettingsOpen(true)}>
+          <span>{t('setting.mapText')}</span><ChevronRight size={18}/>
+        </button>
+        <div className="setting-block">
+          <label className="native-setting-row">
+            <span className="setting-label-wrap">{t('setting.festivals')} {tipBtn('tip.festivals')}</span>
+            <input type="checkbox" checked={showFestivals} onChange={event => {
+              setShowFestivals(event.target.checked); localStorage.setItem('shiguang-hide-festivals', String(!event.target.checked));
+            }}/>
+          </label>
+          {tipBox('tip.festivals')}
+        </div>
+        <button className="native-setting-row settings-entry" type="button" onClick={() => setFestivalPicker(true)}>
+          <span>{t('setting.festivalPicker')}</span>
+          <span className="settings-row-status">{festivalSelection ? `已选 ${festivalSelection.size} 项` : '全部'}<ChevronRight size={18}/></span>
+        </button>
+        <div className="setting-block">
+          <a className="native-setting-row" href={path + 'birthday-toggle'} role="switch" aria-checked={Boolean(access?.birthdayEnabled)}>
+            <span className="setting-label-wrap">{t('setting.birthday')} {tipBtn('tip.birthday')}</span>
+            <span className={'context-switch' + (access?.birthdayEnabled ? ' is-on' : '')} aria-hidden="true"/>
+          </a>
+          {tipBox('tip.birthday')}
+        </div>
+        <div className="setting-block">
+          <a className="native-setting-row" href={path + 'weather-toggle'} role="switch" aria-checked={Boolean(access?.weatherEnabled)}>
+            <span className="setting-label-wrap">{t('setting.weatherCache')} {tipBtn('tip.weatherCache')}</span>
+            <span className={'context-switch' + (access?.weatherEnabled ? ' is-on' : '')} aria-hidden="true"/>
+          </a>
+          {tipBox('tip.weatherCache')}
+        </div>
+        <label className="native-setting-row">
+          <span>{t('setting.mapWeather')}</span>
+          <input type="checkbox" checked={mapWeatherVisible} onChange={event => {
+            setMapWeatherVisible(event.target.checked); localStorage.setItem('shiguang-hide-map-weather', String(!event.target.checked));
+          }}/>
+        </label>
+        {mapWeatherVisible && weatherActivationUrl && <p className="context-settings-note">开启历史天气后，地图将自动显示拍摄时的天气。</p>}
+        {mapWeatherVisible && <div className="setting-block">
+          <label className="native-setting-row">
+            <span className="setting-label-wrap">{t('setting.weatherEffects')} {tipBtn('tip.weatherEffects')}</span>
+            <input type="checkbox" checked={contextEffects} onChange={event => {
+              setContextEffects(event.target.checked); localStorage.setItem('shiguang-hide-context-effects', String(!event.target.checked));
+            }}/>
+          </label>
+          {tipBox('tip.weatherEffects')}
+        </div>}
+        {birthdayEnabled && birthdayData.unavailable && <p className="context-settings-note" role="status">部分生日暂未读取，返回应用后会重试。</p>}
+      </div>
+    </details>
+
+    {/* Layer 5: Privacy, Data & Widgets */}
+    <details className="settings-group">
+      <summary className="settings-group__summary">
+        <span className="settings-group__icon"><ShieldCheck size={17}/></span>
+        <span className="settings-group__titles">
+          <strong>{t('settings.group.system')}</strong>
+          <small>{t('settings.group.system.desc')}</small>
+        </span>
+        <ChevronRight size={17} className="settings-group__chevron"/>
+      </summary>
+      <div className="settings-group__body">
+        <div className="setting-block">
+          <label className="native-setting-row">
+            <span className="setting-label-wrap">{t('setting.privacy')} {tipBtn('tip.privacy')}</span>
+            <input type="checkbox" checked={privacyEnabled} onChange={event => togglePrivacy(event.target.checked)}/>
+          </label>
+          {tipBox('tip.privacy')}
+        </div>
+        <button className="native-setting-row settings-entry" type="button" onClick={openPrivacyCover}>
+          <span>{t('setting.privacyCover')}</span><ChevronRight size={18}/>
+        </button>
+        {access && <div className="setting-block">
+          <button className="native-setting-row settings-entry" type="button" onClick={() => setCacheOpen(true)}>
+            <span className="setting-label-wrap"><Database size={18}/> {t('setting.cache')} {tipBtn('tip.cache')}</span>
+            <ChevronRight size={18}/>
+          </button>
+          {tipBox('tip.cache')}
+        </div>}
+        <div className="setting-block">
+          <a className="native-setting-row settings-entry" href={path + 'widget-pin'}>
+            <span className="setting-label-wrap"><PanelsTopLeft size={18}/> {t('setting.widgetPin')} {tipBtn('tip.widgetPin')}</span>
+            <ChevronRight size={18}/>
+          </a>
+          {tipBox('tip.widgetPin')}
+        </div>
+        <div className="setting-block">
+          <button className="native-setting-row settings-entry" type="button" onClick={() => { setPanel(false); setGuideOpen(true); }}>
+            <span className="setting-label-wrap"><Sparkles size={18}/> {t('setting.guide')} {tipBtn('tip.guide')}</span>
+            <ChevronRight size={18}/>
+          </button>
+          {tipBox('tip.guide')}
+        </div>
+        <a className="native-setting-row" href={path + 'settings'}>{t('setting.photoPerm')} <ChevronRight size={18}/></a>
+        <a className="native-setting-row" href={path + 'address-settings'}>{t('setting.addressConsent')} <span className="settings-row-status">{access?.addressConsent ? '已授权' : '未授权'}<ChevronRight size={18}/></span></a>
+        <a className="native-setting-row" href={path + 'weather-source'}>{t('setting.weatherSource')} <ChevronRight size={18}/></a>
+        <MapDiagnostics path={path} direct={mapConfigured} entries={mapLog} providerLabel={mapProviderLabel}/>
+      </div>
+    </details>
   </section>;
   const iconDialog = iconPicker && <TrailIconPicker icon={trailIcon} photoUrl={avatarUrl} hasPhoto={hasAvatar}
     onChoose={chooseTrailIcon} choosePhotoUrl={path + 'pick-trail-avatar'} chooseGifUrl={path + 'pick-trail-gif'}
@@ -2512,7 +2784,7 @@ function App() {
       </div>
       {playbackDock}
     </main>
-    {randomHome && <RandomPhotoHome source={randomSource} catalog={randomCatalog}
+    {randomHome && <RandomPhotoHome path={path} source={randomSource} catalog={randomCatalog}
       reducedMotion={reducedMotion}
       exiting={randomHomeExiting}
       filter={`${randomPreferences.location}:${randomPreferences.count}:${access?.location}`}
@@ -2522,6 +2794,14 @@ function App() {
       blocked={Boolean(opened || panel || shareSource || discoveryOpen || albumPickerOpen)}
       onPhoto={(photo, scope) => { setRandomPreviewPhotos(scope); openPhoto(photo); }}
       onHaptic={cue => triggerCardHaptic(path, hapticCards, cue)}
+      onBatchTrashed={ids => {
+        const removed = new Set(ids);
+        setPhotos(current => current.filter(item => !removed.has(item.id)));
+        setDiscoveryLibrary(current => current.filter(item => !removed.has(item.id)));
+        setVisible(current => current.filter(item => !removed.has(item.id)));
+        setOpened(current => current && removed.has(current) ? undefined : current);
+        setHeatRevision(value => value + 1);
+      }}
       onSettings={openSettings} onMap={openMapFromRandom} onTrail={openTrailFromRandom}/>}
     {preview && <PhotoViewer photo={preview} photos={previewPhotos}
       onClose={() => setOpened(undefined)} onChange={photo => setOpened(photo.id)}

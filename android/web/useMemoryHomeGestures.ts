@@ -16,14 +16,16 @@ const separation = (points: Iterable<Point>) => {
 };
 const PULL_THRESHOLD = 72;
 const PINCH_THRESHOLD = .76;
-const motionVariables = ['--fan-drag-x', '--fan-drag-lift', '--fan-drag-roll', '--fan-drag-yaw', '--fan-pull-y', '--fan-scale'];
+const motionVariables = ['--fan-drag-x', '--fan-drag-lift', '--fan-drag-roll', '--fan-drag-yaw', '--fan-pull-y', '--fan-scale', '--fan-discard-y', '--fan-discard-rot', '--fan-discard-fade'];
 
-export default function useMemoryHomeGestures({ canDraw, canOpen, onMove, onDraw, onOpen, onHaptic }: {
+export default function useMemoryHomeGestures({ canDraw, canOpen, canDiscard = false, onMove, onDraw, onOpen, onDiscard, onHaptic }: {
   canDraw: boolean;
   canOpen: boolean;
+  canDiscard?: boolean;
   onMove: (direction: number) => void;
   onDraw: () => void;
   onOpen: () => void;
+  onDiscard?: () => void;
   onHaptic?: (cue: CardHapticCue) => void;
 }) {
   const fingers = useRef(new Map<number, Point>());
@@ -33,6 +35,8 @@ export default function useMemoryHomeGestures({ canDraw, canOpen, onMove, onDraw
     delete target.dataset.dragging;
     delete target.dataset.pulling;
     delete target.dataset.pullReady;
+    delete target.dataset.discarding;
+    delete target.dataset.discardReady;
     for (const name of motionVariables) target.style.removeProperty(name);
   };
   const finish = (event: PointerEvent<HTMLDivElement>, cancelled: boolean) => {
@@ -52,8 +56,13 @@ export default function useMemoryHomeGestures({ canDraw, canOpen, onMove, onDraw
       onOpen();
     }
     if (current.mode === 'lift' && current.start.y - event.clientY >= PULL_THRESHOLD) {
-      onHaptic?.('pinch-open');
-      onOpen();
+      if (canDiscard && onDiscard) {
+        onHaptic?.('card-shred');
+        onDiscard();
+      } else {
+        onHaptic?.('pinch-open');
+        onOpen();
+      }
     }
     if (current.mode === 'pull' && event.clientY - current.start.y >= PULL_THRESHOLD) {
       onHaptic?.('card-refresh');
@@ -71,7 +80,7 @@ export default function useMemoryHomeGestures({ canDraw, canOpen, onMove, onDraw
 
   return {
     onPointerDown(event: PointerEvent<HTMLDivElement>) {
-      if (event.button !== 0 || (!canDraw && !canOpen)) return;
+      if (event.button !== 0 || (!canDraw && !canOpen && !canDiscard)) return;
       const points = fingers.current;
       points.set(event.pointerId, point(event));
       if (points.size === 1) {
@@ -109,7 +118,7 @@ export default function useMemoryHomeGestures({ canDraw, canOpen, onMove, onDraw
         if (Math.max(Math.abs(dx), Math.abs(dy)) < 9) return;
         if (canDraw && Math.abs(dx) > Math.abs(dy) * 1.12) current.mode = 'sideways';
         else if (canDraw && dy > Math.abs(dx) * 1.12) current.mode = 'pull';
-        else if (canOpen && -dy > Math.abs(dx) * 1.12) current.mode = 'lift';
+        else if ((canDiscard || canOpen) && -dy > Math.abs(dx) * 1.12) current.mode = 'lift';
         else return;
         target.dataset.dragging = '';
         target.dataset.interacted = '';
@@ -127,14 +136,25 @@ export default function useMemoryHomeGestures({ canDraw, canOpen, onMove, onDraw
         }
         target.style.setProperty('--fan-pull-y', `${Math.max(0, Math.min(86, dy * .46))}px`);
       } else if (current.mode === 'lift') {
-        if (!current.thresholdHit && -dy >= PULL_THRESHOLD) {
+        const ready = -dy >= PULL_THRESHOLD;
+        if (!current.thresholdHit && ready) {
           current.thresholdHit = true;
-          onHaptic?.('pinch-threshold');
+          onHaptic?.(canDiscard ? 'pull-threshold' : 'pinch-threshold');
         } else if (current.thresholdHit && -dy < PULL_THRESHOLD - 12) {
           current.thresholdHit = false;
         }
-        target.style.setProperty('--fan-pull-y', `${Math.min(0, Math.max(-44, dy * .38))}px`);
-        target.style.setProperty('--fan-scale', String(Math.min(1, Math.max(.92, 1 + dy * .001))));
+        if (canDiscard && onDiscard) {
+          target.dataset.discarding = '';
+          target.dataset.discardReady = String(ready);
+          const lift = Math.max(-180, Math.min(0, dy * .85));
+          const progress = Math.min(1, Math.abs(lift) / 150);
+          target.style.setProperty('--fan-discard-y', `${lift}px`);
+          target.style.setProperty('--fan-discard-rot', `${(dx * .04).toFixed(2)}deg`);
+          target.style.setProperty('--fan-discard-fade', String(Math.max(.32, 1 - progress * .52)));
+        } else {
+          target.style.setProperty('--fan-pull-y', `${Math.min(0, Math.max(-44, dy * .38))}px`);
+          target.style.setProperty('--fan-scale', String(Math.min(1, Math.max(.92, 1 + dy * .001))));
+        }
       } else {
         const travel = target.offsetWidth * .25;
         const offset = Math.max(-travel, Math.min(travel, dx));

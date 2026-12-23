@@ -30,4 +30,11 @@
     <string name="widget_mode_route">按时间连接足迹</string>
     <string name="widget_mode_both">热力 + 足迹</string>
     <string name="widget_apply">保存组件</string>
+    <string name="card_widget_name">拾光回忆卡片</string>
+    <string name="card_widget_description">拍立得照片回忆卡片，搭配古诗词与拍摄日期，支持桌面一键换一张</string>
+    <string name="card_widget_shuffle">换一张回忆卡片</string>
+    <string name="card_widget_config_title">拾光回忆卡片组件</string>
+    <string name="card_widget_config_tip">以拍立得画册风格在桌面展示精选旧照与古诗词。全部在本机渲染，支持 2×2 / 4×2 / 4×4 尺寸。</string>
+    <string name="card_widget_source_label">推荐范围</string>
+    <string name="card_widget_display_label">卡片内容</string>
 </resources>

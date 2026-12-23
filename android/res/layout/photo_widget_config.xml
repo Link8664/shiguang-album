@@ -26,6 +26,74 @@
             android:textColor="@color/widget_text_muted"
             android:textSize="13sp" />
 
+        <FrameLayout
+            android:id="@+id/widget_preview_card"
+            android:layout_width="match_parent"
+            android:layout_height="168dp"
+            android:layout_marginTop="16dp"
+            android:background="@drawable/photo_widget_background"
+            android:clipToOutline="true"
+            android:elevation="3dp">
+
+            <ImageView
+                android:id="@+id/widget_preview_image"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:contentDescription="@string/widget_map_description"
+                android:scaleType="centerCrop" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="14dp"
+                android:layout_marginTop="10dp"
+                android:layout_marginEnd="14dp"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/widget_preview_title"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="sans-serif-medium"
+                    android:text="@string/widget_name"
+                    android:textColor="@color/widget_text_primary"
+                    android:textSize="16sp" />
+
+                <TextView
+                    android:id="@+id/widget_preview_detail"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:textColor="@color/widget_text_muted"
+                    android:textSize="11sp" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/widget_preview_subtitle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="bottom|start"
+                android:layout_marginStart="12dp"
+                android:layout_marginBottom="12dp"
+                android:background="@drawable/photo_widget_label"
+                android:paddingStart="9dp"
+                android:paddingTop="5dp"
+                android:paddingEnd="9dp"
+                android:paddingBottom="5dp"
+                android:text="正在生成实时预览…"
+                android:textColor="@color/widget_text_primary"
+                android:textSize="11sp" />
+        </FrameLayout>
+
+        <TextView
+            android:id="@+id/widget_preview_hint"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="实时预览 · 修改下方任意选项会即时更新画面"
+            android:textColor="@color/widget_text_muted"
+            android:textSize="12sp" />
+
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"

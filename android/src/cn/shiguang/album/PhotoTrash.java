@@ -14,14 +14,19 @@ import android.os.Build;
 import android.os.Bundle;
 import android.provider.MediaStore;
 
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
 
-/** A single system-confirmed trash/delete operation bound to a MediaStore identity snapshot. */
+/** A single or batch system-confirmed trash/delete operation bound to MediaStore identity snapshots. */
 final class PhotoTrash {
     interface Callback {
         void removed(DeviceLibrary.TrashTarget target);
+        void removedBatch(List<DeviceLibrary.TrashTarget> targets, long totalBytes);
         void cancelled(String id);
+        void cancelledBatch(List<String> ids);
         void error(String id, String message);
+        void errorBatch(List<String> ids, String message);
     }
 
     private static final String STATE_ID = "photoTrash.id";
@@ -33,11 +38,15 @@ final class PhotoTrash {
     private static final int STAGE_TRASH = 1;
     private static final int STAGE_WRITE_DELETE = 2;
     private static final int STAGE_APP_CONFIRM = 3;
+    private static final int STAGE_BATCH_TRASH = 4;
+    private static final int STAGE_BATCH_APP_CONFIRM = 5;
 
     private final Context context;
     private final ContentResolver resolver;
     private final Callback callback;
     private DeviceLibrary.TrashTarget pending;
+    private List<DeviceLibrary.TrashTarget> pendingBatch;
+    private long pendingBatchBytes;
     private int stage;
     private AlertDialog appConfirmation;
 
@@ -48,7 +57,7 @@ final class PhotoTrash {
     }
 
     boolean active() {
-        return pending != null;
+        return pending != null || (pendingBatch != null && !pendingBatch.isEmpty());
     }
 
     String pendingId() {
@@ -56,7 +65,7 @@ final class PhotoTrash {
     }
 
     void begin(Activity activity, DeviceLibrary.TrashTarget target, int requestCode) {
-        if (pending != null) {
+        if (active()) {
             callback.error(target.id, "已有照片正在等待系统确认");
             return;
         }
@@ -85,7 +94,67 @@ final class PhotoTrash {
         }
     }
 
+    void beginBatch(Activity activity, List<DeviceLibrary.TrashTarget> targets, int requestCode) {
+        List<String> requestedIds = new ArrayList<>();
+        if (targets != null) for (DeviceLibrary.TrashTarget t : targets) requestedIds.add(t.id);
+        if (active()) {
+            callback.errorBatch(requestedIds, "已有照片正在等待系统确认");
+            return;
+        }
+        if (targets == null || targets.isEmpty()) {
+            callback.errorBatch(requestedIds, "没有可清理的照片");
+            return;
+        }
+        List<DeviceLibrary.TrashTarget> valid = new ArrayList<>();
+        List<Uri> uris = new ArrayList<>();
+        long bytes = 0L;
+        for (DeviceLibrary.TrashTarget target : targets) {
+            long size = queryValidatedSize(target);
+            if (size >= 0L) {
+                valid.add(target);
+                uris.add(target.uri);
+                bytes += size;
+            }
+        }
+        if (valid.isEmpty()) {
+            callback.errorBatch(requestedIds, "所选照片已变化或已移除，请刷新后重试");
+            return;
+        }
+        pendingBatch = valid;
+        pendingBatchBytes = bytes;
+        try {
+            if (Build.VERSION.SDK_INT >= 30) {
+                PendingIntent confirmation = MediaStore.createTrashRequest(resolver, uris, true);
+                stage = STAGE_BATCH_TRASH;
+                activity.startIntentSenderForResult(confirmation.getIntentSender(), requestCode,
+                        null, 0, 0, 0);
+                return;
+            }
+            stage = STAGE_BATCH_APP_CONFIRM;
+            showAndroid10BatchConfirmation(activity);
+        } catch (IntentSender.SendIntentException unavailable) {
+            failBatch("无法打开系统确认窗口");
+        } catch (SecurityException denied) {
+            failBatch("系统拒绝了批量删除请求");
+        } catch (RuntimeException failure) {
+            failBatch("无法请求系统回收站");
+        }
+    }
+
     void onActivityResult(int resultCode) {
+        if (pendingBatch != null && stage == STAGE_BATCH_TRASH) {
+            List<DeviceLibrary.TrashTarget> completed = pendingBatch;
+            long bytes = pendingBatchBytes;
+            clear();
+            if (resultCode != Activity.RESULT_OK) {
+                List<String> ids = new ArrayList<>(completed.size());
+                for (DeviceLibrary.TrashTarget target : completed) ids.add(target.id);
+                callback.cancelledBatch(ids);
+            } else {
+                callback.removedBatch(completed, bytes);
+            }
+            return;
+        }
         DeviceLibrary.TrashTarget target = pending;
         int completedStage = stage;
         if (target == null) return;
@@ -200,6 +269,10 @@ final class PhotoTrash {
     }
 
     private boolean matchesCurrentIdentity(DeviceLibrary.TrashTarget target) {
+        return queryValidatedSize(target) >= 0L;
+    }
+
+    private long queryValidatedSize(DeviceLibrary.TrashTarget target) {
         String[] projection = new String[] {
                 MediaStore.Images.Media._ID,
                 MediaStore.Images.Media.SIZE,
@@ -210,7 +283,7 @@ final class PhotoTrash {
         Cursor cursor = null;
         try {
             cursor = resolver.query(target.uri, projection, null, null, null);
-            if (cursor == null || !cursor.moveToFirst()) return false;
+            if (cursor == null || !cursor.moveToFirst()) return -1L;
             long size = cursor.isNull(1) ? 0L : cursor.getLong(1);
             String volume = cursor.isNull(2) ? MediaStore.VOLUME_EXTERNAL : cursor.getString(2);
             long modified = cursor.isNull(3) ? 0L : cursor.getLong(3);
@@ -218,15 +291,52 @@ final class PhotoTrash {
                     : "m:" + modified + ":s:" + size;
             String version = Build.VERSION.SDK_INT >= 30
                     ? MediaStore.getVersion(context, volume) : MediaStore.getVersion(context);
-            return target.id.equals(DeviceLibrary.photoId(volume, cursor.getLong(0)))
+            boolean matched = target.id.equals(DeviceLibrary.photoId(volume, cursor.getLong(0)))
                     && cursor.getLong(0) == ContentUris.parseId(target.uri)
                     && target.volume.equals(volume) && target.mediaVersion.equals(version)
                     && target.changeToken.equals(change);
+            return matched ? Math.max(0L, size) : -1L;
         } catch (RuntimeException unavailable) {
-            return false;
+            return -1L;
         } finally {
             if (cursor != null) cursor.close();
         }
+    }
+
+    private void showAndroid10BatchConfirmation(final Activity activity) {
+        if (pendingBatch == null || appConfirmation != null) return;
+        final int count = pendingBatch.size();
+        appConfirmation = new AlertDialog.Builder(activity)
+                .setTitle("删除这 " + count + " 张照片？")
+                .setMessage("Android 10 不提供系统回收站。这会从系统图库永久删除所选照片。")
+                .setNegativeButton("取消", (dialog, which) -> cancelPendingBatch())
+                .setOnCancelListener(dialog -> cancelPendingBatch())
+                .setPositiveButton("继续删除", (dialog, which) -> {
+                    List<DeviceLibrary.TrashTarget> targets = pendingBatch;
+                    clear();
+                    if (targets == null || targets.isEmpty()) return;
+                    List<DeviceLibrary.TrashTarget> removed = new ArrayList<>();
+                    long bytes = 0L;
+                    for (DeviceLibrary.TrashTarget t : targets) {
+                        long sz = queryValidatedSize(t);
+                        if (sz < 0L) continue;
+                        try {
+                            if (resolver.delete(t.uri, null, null) == 1) {
+                                removed.add(t);
+                                bytes += sz;
+                            }
+                        } catch (RuntimeException ignored) { }
+                    }
+                    if (!removed.isEmpty()) callback.removedBatch(removed, bytes);
+                    else {
+                        List<String> ids = new ArrayList<>(targets.size());
+                        for (DeviceLibrary.TrashTarget t : targets) ids.add(t.id);
+                        callback.errorBatch(ids, "系统未授予批量删除权限");
+                    }
+                })
+                .setOnDismissListener(dialog -> appConfirmation = null)
+                .create();
+        appConfirmation.show();
     }
 
     private void fail(String message) {
@@ -235,14 +345,30 @@ final class PhotoTrash {
         callback.error(id, message);
     }
 
+    private void failBatch(String message) {
+        List<String> ids = new ArrayList<>();
+        if (pendingBatch != null) for (DeviceLibrary.TrashTarget t : pendingBatch) ids.add(t.id);
+        clear();
+        callback.errorBatch(ids, message);
+    }
+
     private void cancelPending() {
         DeviceLibrary.TrashTarget target = pending;
         clear();
         if (target != null) callback.cancelled(target.id);
     }
 
+    private void cancelPendingBatch() {
+        List<String> ids = new ArrayList<>();
+        if (pendingBatch != null) for (DeviceLibrary.TrashTarget t : pendingBatch) ids.add(t.id);
+        clear();
+        callback.cancelledBatch(ids);
+    }
+
     private void clear() {
         pending = null;
+        pendingBatch = null;
+        pendingBatchBytes = 0L;
         stage = 0;
         appConfirmation = null;
     }

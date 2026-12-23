@@ -3,6 +3,7 @@ import CoreLocation
 import Foundation
 @preconcurrency import Photos
 import SwiftUI
+import UIKit
 import WidgetKit
 
 private enum WidgetPhotoSource {
@@ -564,7 +565,6 @@ private struct PhotoMapWidgetView: View {
     }
 }
 
-@main
 struct ShiguangWidget: Widget {
     var body: some WidgetConfiguration {
         AppIntentConfiguration(kind: MobileWidgetStore.kind, intent: PhotoMapConfiguration.self, provider: PhotoMapTimeline()) { entry in
@@ -574,5 +574,330 @@ struct ShiguangWidget: Widget {
         .description("在桌面重温照片热力图和旅行足迹。")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
         .contentMarginsDisabled()
+    }
+}
+
+private enum MemoryCardSourceOption: String, AppEnum {
+    case all, recent30, onThisDay
+    static var typeDisplayRepresentation: TypeDisplayRepresentation = "推荐范围"
+    static var caseDisplayRepresentations: [Self: DisplayRepresentation] = [
+        .all: "全部回忆随机推荐",
+        .recent30: "近 30 天照片",
+        .onThisDay: "历年今日",
+    ]
+}
+
+struct MemoryCardConfiguration: WidgetConfigurationIntent {
+    static var title: LocalizedStringResource = "拾光回忆卡片设置"
+    static var description = IntentDescription("选择拍立得回忆卡片的照片范围与显示内容。")
+
+    @Parameter(title: "推荐范围", default: .all) var source: MemoryCardSourceOption
+    @Parameter(title: "显示古诗词", default: true) var showPoem: Bool
+    @Parameter(title: "显示日期与季节", default: true) var showMeta: Bool
+    @Parameter(title: "隐私朦胧模式", default: false) var privacyBlur: Bool
+}
+
+struct ShuffleMemoryCardIntent: AppIntent {
+    static var title: LocalizedStringResource = "换一张回忆卡片"
+    static var description = IntentDescription("在桌面立刻随机切换下一张回忆照片。")
+    func perform() async throws -> some IntentResult {
+        let defaults = UserDefaults.standard
+        let next = defaults.integer(forKey: "shiguang_card_widget_seed") + 1 + Int(Date().timeIntervalSince1970) % 7
+        defaults.set(next, forKey: "shiguang_card_widget_seed")
+        WidgetCenter.shared.reloadTimelines(ofKind: "ShiguangMemoryCardWidget")
+        return .result()
+    }
+}
+
+private struct MemoryCardEntry: TimelineEntry {
+    let date: Date
+    let image: UIImage?
+    let secondary: UIImage?
+    let takenAt: Date?
+    let poem: String
+    let poet: String
+    let season: String
+    let sourceLabel: String
+    let showPoem: Bool
+    let showMeta: Bool
+    let privacyBlur: Bool
+    let message: String?
+
+    var openURL: URL {
+        URL(string: "shiguang://widget?view=cards")!
+    }
+}
+
+private enum MemoryCardPoetry {
+    static let spring = [
+        ("春风十里扬州路，卷上珠帘总不如。", "杜牧"),
+        ("人面不知何处去，桃花依旧笑春风。", "崔护"),
+        ("最是一年春好处，绝胜烟柳满皇都。", "韩愈"),
+        ("沾衣欲湿杏花雨，吹面不寒杨柳风。", "志南"),
+    ]
+    static let summer = [
+        ("接天莲叶无穷碧，映日荷花别样红。", "杨万里"),
+        ("绿树阴浓夏日长，楼台倒影入池塘。", "高骈"),
+        ("明月别枝惊鹊，清风半夜鸣蝉。", "辛弃疾"),
+    ]
+    static let autumn = [
+        ("空山新雨后，天气晚来秋。", "王维"),
+        ("停车坐爱枫林晚，霜叶红于二月花。", "杜牧"),
+        ("一年好景君须记，最是橙黄橘绿时。", "苏轼"),
+    ]
+    static let winter = [
+        ("晚来天欲雪，能饮一杯无。", "白居易"),
+        ("忽如一夜春风来，千树万树梨花开。", "岑参"),
+        ("墙角数枝梅，凌寒独自开。", "王安石"),
+    ]
+
+    static func pick(date: Date?, seed: Int) -> (poem: String, poet: String, season: String) {
+        let target = date ?? Date()
+        let month = Calendar.current.component(.month, from: target)
+        let day = Calendar.current.ordinality(of: .day, in: .year, for: target) ?? 1
+        let (pool, season): ([(String, String)], String)
+        switch month {
+        case 3...5: (pool, season) = (spring, "春")
+        case 6...8: (pool, season) = (summer, "夏")
+        case 9...11: (pool, season) = (autumn, "秋")
+        default: (pool, season) = (winter, "冬")
+        }
+        let chosen = pool[abs(seed + day) % pool.count]
+        return (chosen.0, chosen.1, season)
+    }
+}
+
+private struct MemoryCardTimeline: AppIntentTimelineProvider {
+    func placeholder(in context: Context) -> MemoryCardEntry {
+        MemoryCardEntry(date: .now, image: nil, secondary: nil, takenAt: .now,
+                        poem: "一年好景君须记，最是橙黄橘绿时。", poet: "苏轼", season: "秋",
+                        sourceLabel: "拾光 · 回忆", showPoem: true, showMeta: true, privacyBlur: false, message: nil)
+    }
+
+    func snapshot(for configuration: MemoryCardConfiguration, in context: Context) async -> MemoryCardEntry {
+        buildEntry(for: configuration, preview: context.isPreview)
+    }
+
+    func timeline(for configuration: MemoryCardConfiguration, in context: Context) async -> Timeline<MemoryCardEntry> {
+        let entry = buildEntry(for: configuration, preview: context.isPreview)
+        let refresh = Calendar.current.date(byAdding: .hour, value: 2, to: .now) ?? .now.addingTimeInterval(7200)
+        return Timeline(entries: [entry], policy: .after(refresh))
+    }
+
+    private func loadThumbnail(for asset: PHAsset, targetSize: CGSize) -> UIImage? {
+        let options = PHImageRequestOptions()
+        options.isSynchronous = true
+        options.deliveryMode = .highQualityFormat
+        options.resizeMode = .fast
+        options.isNetworkAccessAllowed = false
+        var loaded: UIImage?
+        PHImageManager.default().requestImage(for: asset, targetSize: targetSize, contentMode: .aspectFill, options: options) { img, _ in
+            loaded = img
+        }
+        return loaded
+    }
+
+    private func buildEntry(for cfg: MemoryCardConfiguration, preview: Bool) -> MemoryCardEntry {
+        let seed = max(1, UserDefaults.standard.integer(forKey: "shiguang_card_widget_seed"))
+        let sourceLabel = cfg.source == .onThisDay ? "历年今日" : "拾光 · 回忆"
+        guard WidgetPhotoSource.allowed, let fetched = WidgetPhotoSource.assets(albumID: "all"), fetched.count > 0 else {
+            let p = MemoryCardPoetry.pick(date: nil, seed: seed)
+            return MemoryCardEntry(date: .now, image: nil, secondary: nil, takenAt: nil,
+                                   poem: p.poem, poet: p.poet, season: p.season, sourceLabel: sourceLabel,
+                                   showPoem: cfg.showPoem, showMeta: cfg.showMeta, privacyBlur: cfg.privacyBlur,
+                                   message: preview ? nil : "打开拾光并授权相册即可展示回忆卡片")
+        }
+        let now = Date()
+        let cutoff = now.addingTimeInterval(-30 * 86400)
+        let cal = Calendar.current
+        let todayM = cal.component(.month, from: now), todayD = cal.component(.day, from: now)
+        var indices: [Int] = []
+        let total = fetched.count
+        let strideStep = max(1, total / 180)
+        var i = 0
+        while i < total {
+            let asset = fetched.object(at: i)
+            let taken = asset.creationDate ?? asset.modificationDate
+            if cfg.source == .recent30 {
+                if let taken, taken >= cutoff { indices.append(i) }
+            } else if cfg.source == .onThisDay {
+                if let taken, cal.component(.month, from: taken) == todayM, cal.component(.day, from: taken) == todayD {
+                    indices.append(i)
+                }
+            } else {
+                indices.append(i)
+            }
+            i += strideStep
+        }
+        if indices.isEmpty { indices = [max(0, total - 1)] }
+        let pickSlot = abs(seed &* 2654435761) % indices.count
+        let primaryAsset = fetched.object(at: indices[pickSlot])
+        let secondAsset = indices.count > 1 ? fetched.object(at: indices[(pickSlot + 1) % indices.count]) : nil
+        let target = cfg.privacyBlur ? CGSize(width: 48, height: 48) : CGSize(width: 520, height: 520)
+        let img = loadThumbnail(for: primaryAsset, targetSize: target)
+        let img2 = secondAsset.flatMap { loadThumbnail(for: $0, targetSize: CGSize(width: 240, height: 240)) }
+        let taken = primaryAsset.creationDate ?? primaryAsset.modificationDate
+        let p = MemoryCardPoetry.pick(date: taken, seed: seed)
+        return MemoryCardEntry(date: .now, image: img, secondary: img2, takenAt: taken,
+                               poem: p.poem, poet: p.poet, season: p.season, sourceLabel: sourceLabel,
+                               showPoem: cfg.showPoem, showMeta: cfg.showMeta, privacyBlur: cfg.privacyBlur, message: nil)
+    }
+}
+
+private struct MemoryCardWidgetView: View {
+    let entry: MemoryCardEntry
+    @Environment(\.widgetFamily) private var family
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var dateText: String {
+        guard let taken = entry.takenAt else { return "拾光回忆" }
+        let f = DateFormatter()
+        f.dateFormat = "yyyy.MM.dd"
+        return f.string(from: taken)
+    }
+
+    private var paperBg: LinearGradient {
+        LinearGradient(
+            colors: colorScheme == .dark
+                ? [Color(red: 0.11, green: 0.15, blue: 0.14), Color(red: 0.08, green: 0.11, blue: 0.10)]
+                : [Color(red: 0.97, green: 0.95, blue: 0.92), Color(red: 0.93, green: 0.90, blue: 0.84)],
+            startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+
+    private var accentColor: Color {
+        colorScheme == .dark ? Color(red: 0.55, green: 0.78, blue: 0.68) : Color(red: 0.17, green: 0.39, blue: 0.31)
+    }
+
+    @ViewBuilder private func polaroid(_ image: UIImage?, width: CGFloat, height: CGFloat, angle: Double) -> some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(colorScheme == .dark ? Color(red: 0.17, green: 0.21, blue: 0.19) : Color(red: 0.996, green: 0.988, blue: 0.968))
+                .shadow(color: .black.opacity(colorScheme == .dark ? 0.45 : 0.18), radius: 7, x: 0, y: 4)
+            VStack(spacing: 0) {
+                Group {
+                    if let image {
+                        Image(uiImage: image).resizable().scaledToFill()
+                    } else {
+                        Rectangle().fill(accentColor.opacity(0.18))
+                            .overlay(Image(systemName: "photo.on.rectangle.angled").foregroundStyle(accentColor))
+                    }
+                }
+                .frame(width: max(20, width - 10), height: max(20, height - 22))
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .blur(radius: entry.privacyBlur ? 6 : 0)
+                Spacer(minLength: 4)
+            }
+            .padding(.top, 5)
+        }
+        .frame(width: width, height: height)
+        .rotationEffect(.degrees(angle))
+    }
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            if let message = entry.message {
+                VStack(spacing: 6) {
+                    Text("拾光回忆卡片").font(.system(size: 14, weight: .bold))
+                    Text(message).font(.system(size: 11)).multilineTextAlignment(.center).opacity(0.75)
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if family == .systemSmall {
+                ZStack(alignment: .bottomLeading) {
+                    if let img = entry.image {
+                        Image(uiImage: img).resizable().scaledToFill()
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .clipped()
+                            .blur(radius: entry.privacyBlur ? 8 : 0)
+                    } else {
+                        paperBg
+                    }
+                    LinearGradient(colors: [.clear, .black.opacity(0.68)], startPoint: .center, endPoint: .bottom)
+                    if entry.showMeta {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(dateText).font(.system(size: 13, weight: .bold, design: .serif)).foregroundStyle(.white)
+                            Text("\(entry.season) · \(entry.sourceLabel)").font(.system(size: 10)).foregroundStyle(.white.opacity(0.85))
+                        }
+                        .padding(11)
+                    }
+                }
+            } else if family == .systemMedium {
+                HStack(spacing: 14) {
+                    polaroid(entry.image, width: 112, height: 130, angle: -2.6)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(entry.sourceLabel).font(.system(size: 10, weight: .bold)).foregroundStyle(accentColor)
+                        if entry.showPoem {
+                            Text(entry.poem).font(.system(size: 13, design: .serif)).lineLimit(3)
+                            Text("—— \(entry.poet)").font(.system(size: 10)).opacity(0.62)
+                        }
+                        Spacer(minLength: 4)
+                        if entry.showMeta {
+                            Text("\(dateText) · \(entry.season)").font(.system(size: 11, weight: .semibold)).opacity(0.85)
+                        }
+                    }
+                    .padding(.trailing, 24)
+                    Spacer(minLength: 0)
+                }
+                .padding(13)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                VStack(alignment: .leading, spacing: 10) {
+                    ZStack(alignment: .topLeading) {
+                        if let secondary = entry.secondary {
+                            polaroid(secondary, width: 126, height: 148, angle: 6.0)
+                                .offset(x: 148, y: 24)
+                        }
+                        polaroid(entry.image, width: 168, height: 196, angle: -2.2)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    if entry.showPoem {
+                        Text(entry.poem).font(.system(size: 14, design: .serif)).lineLimit(2)
+                        Text("—— \(entry.poet)").font(.system(size: 10)).opacity(0.62)
+                    }
+                    Spacer(minLength: 2)
+                    if entry.showMeta {
+                        Text("\(dateText) · \(entry.season) · \(entry.sourceLabel)")
+                            .font(.system(size: 11, weight: .semibold)).opacity(0.82)
+                    }
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+
+            Button(intent: ShuffleMemoryCardIntent()) {
+                Image(systemName: "shuffle")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(colorScheme == .dark ? .white : Color(red: 0.14, green: 0.27, blue: 0.22))
+                    .frame(width: 30, height: 30)
+                    .background((colorScheme == .dark ? Color.black.opacity(0.55) : Color.white.opacity(0.82)), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .padding(9)
+            .accessibilityLabel("换一张回忆卡片")
+        }
+        .foregroundStyle(colorScheme == .dark ? Color.white : Color(red: 0.13, green: 0.21, blue: 0.18))
+        .privacySensitive()
+        .widgetURL(entry.openURL)
+        .containerBackground(for: .widget) { paperBg }
+    }
+}
+
+struct ShiguangMemoryCardWidget: Widget {
+    var body: some WidgetConfiguration {
+        AppIntentConfiguration(kind: "ShiguangMemoryCardWidget", intent: MemoryCardConfiguration.self, provider: MemoryCardTimeline()) { entry in
+            MemoryCardWidgetView(entry: entry)
+        }
+        .configurationDisplayName("拾光回忆卡片")
+        .description("拍立得风格精选旧照与古诗词，支持桌面一键换一张。")
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+        .contentMarginsDisabled()
+    }
+}
+
+@main
+struct ShiguangWidgetBundle: WidgetBundle {
+    var body: some Widget {
+        ShiguangMemoryCardWidget()
+        ShiguangWidget()
     }
 }

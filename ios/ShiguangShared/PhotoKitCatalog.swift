@@ -338,6 +338,29 @@ actor MobilePhotoCatalog {
         invalidate()
     }
 
+    func deleteBatch(ids: [String]) async throws -> (removed: [String], bytes: Int64) {
+        try requireAccess()
+        var targets: [(String, PHAsset)] = []
+        var totalBytes: Int64 = 0
+        for id in ids.prefix(50) {
+            guard let asset = assets[id] else { continue }
+            targets.append((id, asset))
+            for resource in PHAssetResource.assetResources(for: asset) {
+                if let size = resource.value(forKey: "fileSize") as? Int64, size > 0 {
+                    totalBytes += size
+                    break
+                }
+            }
+        }
+        guard !targets.isEmpty else { throw MobileCatalogError.missing }
+        let phAssets = targets.map(\.1) as NSArray
+        try await PHPhotoLibrary.shared().performChanges {
+            PHAssetChangeRequest.deleteAssets(phAssets)
+        }
+        invalidate()
+        return (targets.map(\.0), totalBytes)
+    }
+
     func cachedCounts() -> (total: Int, located: Int, bytes: Int) {
         guard access().allowed else { return (0, 0, 0) }
         if authorizedIDs == nil {

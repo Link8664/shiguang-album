@@ -117,6 +117,19 @@ final class HapticPattern {
                         4, 0.98f, 4, 10,
                         15, 0.28f, 0, -6));
                 return encodeHe10("pinch-open", events);
+            case "card-shred":
+                // Paper-shredder choreography: crisp blade bite -> 6 staggered high-freq fibrous tears -> soft settle
+                events.add(crispTick(0, 24, 78, 82, 8, -4));
+                events.add(crispTick(32, 22, 66, 88, 6, -6));
+                events.add(crispTick(66, 24, 84, 74, 10, -8));
+                events.add(crispTick(102, 22, 62, 90, 6, -6));
+                events.add(crispTick(138, 24, 86, 70, 8, -10));
+                events.add(crispTick(176, 22, 68, 80, 6, -8));
+                events.add(crispTick(212, 24, 48, 64, 4, -8));
+                events.add(new HeEvent(254, 34, 34, 46,
+                        5, 0.72f, 2, -2,
+                        18, 0.20f, -8, -12));
+                return encodeHe10("card-shred", events);
             default:
                 return null;
         }
@@ -231,6 +244,11 @@ final class HapticPattern {
                 return new Waveform(
                         new long[] { 5, 5, 28, 5, 5, 5 },
                         new int[] { 76, 138, 0, 108, 202, 62 },
+                        PREDEFINED_NONE);
+            case "card-shred":
+                return new Waveform(
+                        new long[] { 8, 6, 18, 6, 6, 18, 8, 6, 18, 6, 6, 20, 8, 6, 22, 6, 6, 26, 8, 6 },
+                        new int[] { 172, 92, 0, 148, 76, 0, 208, 108, 0, 142, 74, 0, 214, 110, 0, 152, 70, 0, 96, 36 },
                         PREDEFINED_NONE);
             default:
                 return null;

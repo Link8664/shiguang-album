@@ -37,9 +37,22 @@ final class WidgetMapImage {
         return new AtomicFile(new File(context.getCacheDir(), "widget-basemap-" + id + ".bin"));
     }
 
-    static boolean enabled(Context context) {
+    static String activeProvider(Context context) {
         android.content.SharedPreferences map = context.getSharedPreferences("map-settings", Context.MODE_PRIVATE);
-        return map.getBoolean("amap-consent", false) && map.getBoolean("prefer-online", true);
+        String provider = map.getString("map-provider", "");
+        if ("google".equals(provider)) {
+            android.content.SharedPreferences google = context.getSharedPreferences("google-map-settings", Context.MODE_PRIVATE);
+            return google.getBoolean("google-consent", false) ? "google" : "";
+        }
+        if ("offline".equals(provider)) return "";
+        if ("amap".equals(provider) || map.getBoolean("prefer-online", true)) {
+            return map.getBoolean("amap-consent", false) ? "amap" : "";
+        }
+        return "";
+    }
+
+    static boolean enabled(Context context) {
+        return !activeProvider(context).isEmpty();
     }
 
     static synchronized boolean fresh(Context context, int id, String key) {
