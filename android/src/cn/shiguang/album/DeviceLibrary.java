@@ -584,24 +584,34 @@ final class DeviceLibrary {
         if (maxEdge < THUMBNAIL_SIZE || maxEdge > PREVIEW_MAX_EDGE) {
             throw new IllegalArgumentException("Invalid preview size");
         }
-        long requestGeneration = currentGeneration();
-        Photo photo = deliveredPhoto(id, requestGeneration);
+        for (int attempt = 0; attempt < 2; attempt++) {
+            long requestGeneration = currentGeneration();
+            Photo photo = deliveredPhoto(id, requestGeneration);
 
-        imagePermits.acquire();
-        try {
-            // clear() may have run while this request was waiting for a decode slot.
-            photo = deliveredPhoto(id, requestGeneration);
-            Bitmap bitmap = full ? decodePreview(photo.uri, maxEdge) : loadThumbnail(photo.uri);
+            imagePermits.acquire();
             try {
-                byte[] jpeg = encodeJpeg(bitmap, full ? 90 : 84);
-                ensureActive(requestGeneration);
-                return jpeg;
+                // A deletion or catalog refresh may have bumped generation while waiting.
+                photo = deliveredPhoto(id, requestGeneration);
+                Bitmap bitmap = full ? decodePreview(photo.uri, maxEdge) : loadThumbnail(photo.uri);
+                try {
+                    byte[] jpeg = encodeJpeg(bitmap, full ? 90 : 84);
+                    ensureActive(requestGeneration);
+                    return jpeg;
+                } finally {
+                    bitmap.recycle();
+                }
+            } catch (IllegalStateException generationChanged) {
+                synchronized (stateLock) {
+                    if (attempt == 0 && !retired && deliveredIds.contains(id)) {
+                        continue;
+                    }
+                }
+                throw generationChanged;
             } finally {
-                bitmap.recycle();
+                imagePermits.release();
             }
-        } finally {
-            imagePermits.release();
         }
+        throw new IllegalStateException("Device library changed while decoding photo: " + id);
     }
 
     TrashTarget trashTarget(String id) throws Exception {
@@ -645,21 +655,23 @@ final class DeviceLibrary {
 
     void removed(TrashTarget target) {
         synchronized (stateLock) {
-            if (catalog == null || !deliveredIds.contains(target.id)) {
+            if (!deliveredIds.contains(target.id)) {
                 throw new SecurityException("Photo has not been delivered: " + target.id);
             }
-            Photo photo = catalog.photosById.get(target.id);
-            if (photo == null || photo.identity == null
-                    || !target.volume.equals(photo.identity.volume)
-                    || !target.mediaVersion.equals(photo.identity.mediaVersion)
-                    || !target.changeToken.equals(photo.identity.changeToken)) {
-                throw new SecurityException("Photo identity changed: " + target.id);
+            if (catalog != null) {
+                Photo photo = catalog.photosById.get(target.id);
+                if (photo != null && (photo.identity == null
+                        || !target.volume.equals(photo.identity.volume)
+                        || !target.mediaVersion.equals(photo.identity.mediaVersion)
+                        || !target.changeToken.equals(photo.identity.changeToken))) {
+                    throw new SecurityException("Photo identity changed: " + target.id);
+                }
             }
-            // Force the next catalogue request to re-query MediaStore. This also schedules
-            // removal of the deleted photo's private GPS cache row without resetting the UI.
+            // Force the next catalogue request to re-query MediaStore while preserving surviving
+            // deliveredIds so already-visible thumbnails keep loading without restarting.
             generation++;
             catalog = null;
-            deliveredIds.clear();
+            deliveredIds.remove(target.id);
             stateLock.notifyAll();
         }
     }
@@ -667,9 +679,9 @@ final class DeviceLibrary {
     void removedBatch(List<TrashTarget> targets) {
         if (targets == null || targets.isEmpty()) return;
         synchronized (stateLock) {
+            for (TrashTarget target : targets) deliveredIds.remove(target.id);
             generation++;
             catalog = null;
-            deliveredIds.clear();
             stateLock.notifyAll();
         }
     }
@@ -1010,13 +1022,22 @@ final class DeviceLibrary {
         return result.put("lat", location.latitude).put("lng", location.longitude).put("status", "gps");
     }
 
-    private Photo deliveredPhoto(String id, long requestGeneration) {
+    private Photo deliveredPhoto(String id, long requestGeneration) throws Exception {
+        Catalog current;
         synchronized (stateLock) {
             requireActiveLocked(requestGeneration);
-            if (!deliveredIds.contains(id) || catalog == null) {
+            if (!deliveredIds.contains(id)) {
                 throw new SecurityException("Photo has not been delivered: " + id);
             }
-            Photo photo = catalog.photosById.get(id);
+            current = catalog;
+        }
+        if (current == null) current = catalogFor(requestGeneration);
+        synchronized (stateLock) {
+            requireActiveLocked(requestGeneration);
+            if (!deliveredIds.contains(id)) {
+                throw new SecurityException("Photo has not been delivered: " + id);
+            }
+            Photo photo = current.photosById.get(id);
             if (photo == null) {
                 throw new SecurityException("Photo is no longer available: " + id);
             }

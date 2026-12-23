@@ -1,7 +1,7 @@
 body { background:#f5f6f1 }
-.chooser { height:100%; overflow:auto; padding:0 20px 36px; margin:auto; width:100%; max-width:640px; }
+.chooser { height:100%; overflow:auto; padding:0 20px calc(36px + var(--app-safe-bottom)); margin:auto; width:100%; max-width:640px; }
 .chooser header,.phone-bar { display:flex; align-items:center; gap:8px; height:56px; flex:none; color:#214739; }
-.chooser header { position:sticky; top:0; z-index:1; background:#f5f6f1; }
+.chooser header { position:sticky; top:0; z-index:1; background:#f5f6f1; height:calc(56px + var(--app-safe-top)); padding-top:var(--app-safe-top); }
 .chooser header .icon-button { margin-left:auto; }
 .chooser strong,.phone-bar strong { font-size:18px; letter-spacing:1px; }
 .chooser h1 { margin:15px 0 18px; font-size:27px; font-weight:650; }
@@ -127,12 +127,12 @@ body { background:#f5f6f1 }
 .diagnostic-actions span { color: #566b61; font-size: 13px; }
 
 .native-map-tools {
-  height: 52px;
+  height: calc(52px + var(--app-safe-top));
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 0 12px;
+  padding: var(--app-safe-top) 12px 0;
   background: #fff;
   color: #43576b;
   font-size: 13px;
@@ -156,7 +156,7 @@ body { background:#f5f6f1 }
   min-height:40px; padding:0 6px; border-radius:999px; font-size:14px; font-weight:650;
   color:var(--app-accent); background:var(--app-selected);
 }
-.offline-map-tools { position:absolute; z-index:520; top:10px; left:10px; right:10px; display:flex; align-items:center; gap:8px; pointer-events:none; }
+.offline-map-tools { position:absolute; z-index:520; top:calc(10px + var(--app-safe-top)); left:10px; right:10px; display:flex; align-items:center; gap:8px; pointer-events:none; }
 .offline-map-tools > * { pointer-events:auto; }
 .offline-map-tools .offline-map-button,.offline-map-tools .coordinate-ring {
   display:grid; place-items:center; flex:none; width:40px; height:40px; padding:0; border-radius:50%;
@@ -171,7 +171,7 @@ body { background:#f5f6f1 }
 .coordinate-ring-track { stroke:var(--app-muted); opacity:.23; }
 .coordinate-ring-value { stroke:var(--app-accent); transition:stroke-dasharray .2s ease; }
 .coordinate-ring-check { position:absolute; inset:0; margin:auto; }
-.offline-coordinate-control { position:absolute; top:15px; left:64px; z-index:520; }
+.offline-coordinate-control { position:absolute; top:calc(15px + var(--app-safe-top)); left:64px; z-index:520; }
 .offline-coordinate-control .coordinate-ring { background:var(--map-control-bg); box-shadow:0 2px 9px #22374920; }
 @media (prefers-reduced-motion:reduce) { .coordinate-ring-value { transition:none; } }
 .settings-progress { display:grid; grid-template-columns:1fr auto; gap:7px; margin:14px 0 3px; font-size:13px; color:var(--app-muted); }
@@ -188,7 +188,7 @@ body { background:#f5f6f1 }
 .area-reset span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .trail-status {
   position:relative; flex:none; display:grid; grid-template-columns:minmax(0,1fr); gap:6px;
-  padding:9px 14px max(9px, env(safe-area-inset-bottom, 0px));
+  padding:9px 14px max(9px, var(--app-safe-bottom));
   border-top:1px solid var(--app-line); box-shadow:0 -4px 20px rgb(var(--app-shadow) / .08);
   font-size:13px;
 }
@@ -401,7 +401,7 @@ body { background:#f5f6f1 }
 .trail-icon-setting { width:100%; border-radius:16px; justify-content:flex-start; min-height:48px; }
 .map-diagnostics summary { min-height:48px; font-weight:500; }
 .android-snackbar {
-  position:fixed; z-index:2700; left:12px; right:12px; bottom:max(14px,env(safe-area-inset-bottom,0px));
+  position:fixed; z-index:2700; left:12px; right:12px; bottom:max(14px,var(--app-safe-bottom));
   max-width:450px; margin-inline:auto; display:flex; align-items:center; gap:16px;
   padding:9px 16px; min-height:54px; border-radius:12px;
   color:var(--app-snackbar-text); background:var(--app-snackbar); box-shadow:0 6px 24px #0003;
@@ -558,7 +558,7 @@ body { background:#f5f6f1 }
 
 /* Floating frosted editorial card dock for Trail Playback */
 .trail-status {
-  margin:8px 10px max(10px,env(safe-area-inset-bottom,0px));
+  margin:8px 10px max(10px,var(--app-safe-bottom));
   padding:12px 14px 11px;
   gap:8px;
   border:1px solid color-mix(in srgb,var(--app-line) 80%,transparent);

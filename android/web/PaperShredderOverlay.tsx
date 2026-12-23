@@ -7,21 +7,27 @@ export type ShredderPayload = {
   rect: { left: number; top: number; width: number; height: number };
 };
 
-type Strip = {
-  index: number;
+type Vec2 = { x: number; y: number };
+
+type Shard = {
+  /** Vertices in photo-local coordinates (0..pW, 0..pH). */
+  pts: [Vec2, Vec2, Vec2];
+  cx: number;
+  cy: number;
   vx: number;
   vy: number;
   gravity: number;
-  phase: number;
-  freq: number;
-  amp: number;
-  twistSpeed: number;
-  twistPhase: number;
+  drag: number;
+  rotSpeed: number;
+  tiltXSpeed: number;
+  tiltYSpeed: number;
+  tiltPhase: number;
   delay: number;
-  curlBias: number;
+  distNorm: number;
+  glint: number;
 };
 
-type Speck = {
+type Dust = {
   x: number;
   y: number;
   vx: number;
@@ -34,15 +40,21 @@ type Speck = {
   tone: string;
 };
 
-const STRIP_COUNT = 18;
-const DURATION_MS = 860;
+const COLS = 5;
+const ROWS = 6;
+const DURATION_MS = 780;
+
+function seeded(seed: number): number {
+  const s = Math.sin(seed * 12.9898 + 78.233) * 43758.5453;
+  return s - Math.floor(s);
+}
 
 /**
- * High-DPI Canvas2D physical paper shredder effect:
- * - Brushed metallic cutter head with dark recessed intake jaw and active amber LED
- * - Feeds the real photo into the slot with subtle roller micro-vibration
- * - Outputs 18 independent bending, twisting, cut-edge-lit photo ribbons under gravity
- * - Emits fine paper-fiber confetti specks along the blade teeth
+ * High-DPI Canvas2D organic shatter / fractured-shard disintegration effect:
+ * - Builds a jittered non-uniform triangular polygon mesh (60 irregular shards, zero straight grid bars)
+ * - Phase 1 (0–100ms): radial hairline fracture veins race from the upper swipe impact epicenter
+ * - Phase 2 (100–780ms): real photo polygons burst apart with 3D tumble foreshortening, beveled edge
+ *   specular glints, air drag, gravity, and fine sparkling micro-fragments
  */
 export default function PaperShredderOverlay({
   payload,
@@ -73,39 +85,120 @@ export default function PaperShredderOverlay({
     if (!ctx) return;
 
     const { left: pLeft, top: pTop, width: pW, height: pH } = payload.rect;
-    // Place the metallic shredder head across the upper third of the photo frame so the photo
-    // visually feeds into the slot and cascades downward as curling shredded ribbons.
-    const slotY = Math.max(36, Math.min(stageH * 0.36, pTop + pH * 0.24));
-    const headPad = 24;
-    const headLeft = Math.max(10, pLeft - headPad);
-    const headRight = Math.min(stageW - 10, pLeft + pW + headPad);
-    const headW = Math.max(120, headRight - headLeft);
-    const headH = 26;
+    const seedBase = payload.id.split('').reduce((acc, ch) => acc * 31 + ch.charCodeAt(0), 17);
 
-    // Seed deterministic per-strip physical variation
-    const strips: Strip[] = Array.from({ length: STRIP_COUNT }, (_, i) => {
-      const centerNorm = (i / (STRIP_COUNT - 1)) * 2 - 1; // -1 .. +1
-      const jitter = Math.sin(i * 12.9898 + 4.1414) * 43758.5453;
-      const rand = jitter - Math.floor(jitter);
-      const jitter2 = Math.sin(i * 78.233 + 1.732) * 19341.23;
-      const rand2 = jitter2 - Math.floor(jitter2);
+    // Impact epicenter sits slightly above center, matching the upward swipe-to-shred gesture
+    const epiX = pW * (0.44 + seeded(seedBase + 1) * 0.12);
+    const epiY = pH * (0.28 + seeded(seedBase + 2) * 0.12);
+    const maxDist = Math.max(1, Math.hypot(Math.max(epiX, pW - epiX), Math.max(epiY, pH - epiY)));
+
+    // Build heavily jittered vertex lattice so every shard is an organic, irregular jagged polygon
+    const grid: Vec2[][] = [];
+    const cellW = pW / COLS;
+    const cellH = pH / ROWS;
+    for (let r = 0; r <= ROWS; r++) {
+      const row: Vec2[] = [];
+      for (let c = 0; c <= COLS; c++) {
+        const idx = r * (COLS + 1) + c;
+        let x = c * cellW;
+        let y = r * cellH;
+        const rx = seeded(seedBase + idx * 3.17) - 0.5;
+        const ry = seeded(seedBase + idx * 5.41 + 11) - 0.5;
+        if (c > 0 && c < COLS) x += rx * cellW * 0.78;
+        if (r > 0 && r < ROWS) y += ry * cellH * 0.78;
+        // Gently pull interior vertices slightly toward the impact zone for sharper central fractures
+        if (c > 0 && c < COLS && r > 0 && r < ROWS) {
+          const dx = epiX - x;
+          const dy = epiY - y;
+          const pull = 0.08 * Math.exp(-Math.hypot(dx, dy) / (maxDist * 0.55));
+          x += dx * pull;
+          y += dy * pull;
+        }
+        row.push({ x, y });
+      }
+      grid.push(row);
+    }
+
+    const shards: Shard[] = [];
+    const pushTriangle = (a: Vec2, b: Vec2, c: Vec2, k: number) => {
+      const cx = (a.x + b.x + c.x) / 3;
+      const cy = (a.y + b.y + c.y) / 3;
+      const dx = cx - epiX;
+      const dy = cy - epiY;
+      const dist = Math.hypot(dx, dy);
+      const distNorm = Math.min(1, dist / maxDist);
+      const dirX = dist > 1 ? dx / dist : (seeded(seedBase + k * 7) - 0.5);
+      const dirY = dist > 1 ? dy / dist : -1;
+
+      const r1 = seeded(seedBase + k * 13.3 + 3);
+      const r2 = seeded(seedBase + k * 19.7 + 7);
+      const r3 = seeded(seedBase + k * 29.1 + 13);
+
+      // Radial burst + upward swipe carry-through + organic scatter
+      const burst = (195 + (1 - distNorm) * 210) * (0.68 + r1 * 0.65);
+      const vx = dirX * burst + (r2 - 0.5) * 140;
+      const vy = dirY * burst * 0.85 - (110 + (1 - distNorm) * 135) + (r3 - 0.5) * 90;
+
+      shards.push({
+        pts: [a, b, c],
+        cx,
+        cy,
+        vx,
+        vy,
+        gravity: 780 + r2 * 480,
+        drag: 0.7 + r3 * 1.15,
+        rotSpeed: (r1 > 0.5 ? 1 : -1) * (3.2 + r2 * 6.8),
+        tiltXSpeed: (r2 > 0.5 ? 1 : -1) * (3.6 + r3 * 5.8),
+        tiltYSpeed: (r3 > 0.5 ? 1 : -1) * (4.1 + r1 * 6.2),
+        tiltPhase: r1 * Math.PI * 2,
+        delay: distNorm * 0.085 + r3 * 0.025,
+        distNorm,
+        glint: 0.35 + r2 * 0.65,
+      });
+    };
+
+    let triIndex = 0;
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const tl = grid[r][c];
+        const tr = grid[r][c + 1];
+        const bl = grid[r + 1][c];
+        const br = grid[r + 1][c + 1];
+        const flip = seeded(seedBase + (r * COLS + c) * 9.3) > 0.5;
+        if (flip) {
+          pushTriangle(tl, tr, br, triIndex++);
+          pushTriangle(tl, br, bl, triIndex++);
+        } else {
+          pushTriangle(tl, tr, bl, triIndex++);
+          pushTriangle(tr, br, bl, triIndex++);
+        }
+      }
+    }
+
+    // Sparkling micro-fragments & paper/glass dust along fracture lines
+    const tones = [
+      'rgba(255,250,242,0.92)',
+      'rgba(255,214,194,0.86)',
+      'rgba(232,238,235,0.82)',
+      'rgba(255,156,126,0.75)',
+    ];
+    const dust: Dust[] = Array.from({ length: 42 }, (_, i) => {
+      const s = shards[i % shards.length];
+      const ang = seeded(seedBase + i * 17.3) * Math.PI * 2;
+      const spd = 85 + seeded(seedBase + i * 23.1) * 260;
       return {
-        index: i,
-        vx: centerNorm * (26 + rand * 38) + (rand2 - 0.5) * 22,
-        vy: 30 + rand * 48,
-        gravity: 560 + rand2 * 360,
-        phase: rand * Math.PI * 2,
-        freq: 6.5 + rand2 * 4.5,
-        amp: 3.5 + rand * 5.2,
-        twistSpeed: (rand > 0.5 ? 1 : -1) * (2.6 + rand2 * 3.4),
-        twistPhase: rand2 * Math.PI,
-        delay: rand * 0.06,
-        curlBias: centerNorm * 14 + (rand - 0.5) * 12,
+        x: pLeft + s.cx + (seeded(seedBase + i * 4.7) - 0.5) * 18,
+        y: pTop + s.cy + (seeded(seedBase + i * 8.9) - 0.5) * 18,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd - 95,
+        size: 1.5 + seeded(seedBase + i * 11.1) * 3.4,
+        rot: ang,
+        vrot: (seeded(seedBase + i * 6.3) - 0.5) * 16,
+        life: 0,
+        maxLife: 0.38 + seeded(seedBase + i * 14.9) * 0.34,
+        tone: tones[i % tones.length],
       };
     });
-
-    const specks: Speck[] = [];
-    const tones = ['rgba(255,252,244,0.92)', 'rgba(235,228,212,0.85)', 'rgba(210,198,176,0.78)'];
 
     const img = new Image();
     img.crossOrigin = 'anonymous';
@@ -115,251 +208,179 @@ export default function PaperShredderOverlay({
     let lastTime = 0;
     let finished = false;
 
-    const spawnSpecks = (count: number) => {
-      for (let k = 0; k < count; k++) {
-        specks.push({
-          x: pLeft + Math.random() * pW,
-          y: slotY + 4 + (Math.random() - 0.5) * 6,
-          vx: (Math.random() - 0.5) * 110,
-          vy: 25 + Math.random() * 95,
-          size: 1.6 + Math.random() * 2.8,
-          rot: Math.random() * Math.PI * 2,
-          vrot: (Math.random() - 0.5) * 14,
-          life: 0,
-          maxLife: 0.36 + Math.random() * 0.34,
-          tone: tones[k % tones.length],
-        });
-      }
-    };
-
-    const drawCutterHead = (alpha: number, feedActive: boolean, tSec: number) => {
-      if (alpha <= 0.01) return;
-      ctx.save();
-      ctx.globalAlpha = alpha;
-      const yTop = slotY - headH * 0.5;
-      const r = 9;
-
-      // Soft cast shadow onto the emerging ribbons below
-      const dropGrad = ctx.createLinearGradient(0, yTop + headH, 0, yTop + headH + 22);
-      dropGrad.addColorStop(0, 'rgba(0,0,0,0.52)');
-      dropGrad.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = dropGrad;
-      ctx.fillRect(headLeft + 6, yTop + headH - 2, headW - 12, 22);
-
-      // Brushed gunmetal housing body
-      ctx.beginPath();
-      ctx.roundRect(headLeft, yTop, headW, headH, r);
-      const bodyGrad = ctx.createLinearGradient(0, yTop, 0, yTop + headH);
-      bodyGrad.addColorStop(0, '#444b49');
-      bodyGrad.addColorStop(0.22, '#2d3331');
-      bodyGrad.addColorStop(0.72, '#1a1e1d');
-      bodyGrad.addColorStop(1, '#111413');
-      ctx.fillStyle = bodyGrad;
-      ctx.fill();
-
-      // Top brushed highlight bevel
-      ctx.strokeStyle = 'rgba(255,255,255,0.22)';
-      ctx.lineWidth = 1;
-      ctx.stroke();
-
-      // Recessed dark steel blade slot mouth
-      const slotInset = 14;
-      const mouthX = headLeft + slotInset;
-      const mouthW = headW - slotInset * 2;
-      const mouthH = 6;
-      const mouthY = slotY - mouthH / 2 + 2;
-      ctx.beginPath();
-      ctx.roundRect(mouthX, mouthY, mouthW, mouthH, 3);
-      ctx.fillStyle = '#060807';
-      ctx.fill();
-
-      // Subtle metallic teeth glints inside the mouth
-      ctx.strokeStyle = feedActive ? 'rgba(255,220,196,0.34)' : 'rgba(255,255,255,0.12)';
-      ctx.lineWidth = 1;
-      for (let i = 1; i < STRIP_COUNT; i++) {
-        const tx = pLeft + (pW * i) / STRIP_COUNT;
-        if (tx > mouthX + 3 && tx < mouthX + mouthW - 3) {
-          ctx.beginPath();
-          ctx.moveTo(tx, mouthY + 1);
-          ctx.lineTo(tx, mouthY + mouthH - 1);
-          ctx.stroke();
-        }
-      }
-
-      // Active cutter status LED (warm crimson/amber pulse while shredding)
-      const ledX = headRight - 10;
-      const ledY = yTop + 8;
-      const pulse = feedActive ? 0.72 + 0.28 * Math.sin(tSec * 42) : 0.25;
-      ctx.beginPath();
-      ctx.arc(ledX, ledY, 2.5, 0, Math.PI * 2);
-      ctx.fillStyle = feedActive ? `rgba(255,96,64,${pulse})` : 'rgba(130,150,142,0.5)';
-      ctx.fill();
-      if (feedActive) {
-        ctx.beginPath();
-        ctx.arc(ledX, ledY, 6, 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(255,96,64,${pulse * 0.28})`;
-        ctx.fill();
-      }
-      ctx.restore();
-    };
-
     const tick = (now: number) => {
       if (!startTime) {
         startTime = now;
         lastTime = now;
-        spawnSpecks(18);
       }
       const dt = Math.min(0.05, (now - lastTime) / 1000);
       lastTime = now;
       const elapsed = now - startTime;
       const u = Math.min(1, elapsed / DURATION_MS);
-      const tSec = elapsed / 1000;
 
       ctx.save();
       ctx.scale(dpr, dpr);
       ctx.clearRect(0, 0, stageW, stageH);
 
-      // Feed progression: photo smoothly feeds through the cutter slot during u in [0.04 .. 0.62]
-      const feedRaw = Math.max(0, Math.min(1, (u - 0.03) / 0.56));
-      const feed = 1 - Math.pow(1 - feedRaw, 1.65);
-      const feedActive = feedRaw > 0.01 && feedRaw < 0.98;
-      if (feedActive && Math.random() < 0.55) spawnSpecks(2);
-
-      // Cutter head fades in quickly, holds firm, then glides away cleanly at the end
-      const headAlpha = u < 0.12 ? u / 0.12 : u > 0.80 ? Math.max(0, (1 - u) / 0.20) : 1;
+      const crackPhase = u < 0.14 ? u / 0.14 : 1;
 
       if (loaded && img.naturalWidth > 0 && img.naturalHeight > 0) {
+        // Compute cover/contain drawing coordinates matching the photo's natural aspect
         const iw = img.naturalWidth;
         const ih = img.naturalHeight;
-        // Compute cover/contain source rect matching PhotoViewer's object-fit: contain box (pW x pH)
-        const srcW = iw;
-        const srcH = ih;
 
-        // 1) UPPER UNSHREDDED PHOTO FEEDING INTO THE SLOT (drawn above slotY, shrinking upward into the jaw)
-        const remainingFrac = 1 - feed;
-        if (remainingFrac > 0.005) {
-          const jitterX = feedActive ? (Math.sin(tSec * 95) * 0.75) : 0;
-          const visibleH = pH * remainingFrac;
-          const drawTop = slotY - visibleH;
-          const srcBottomH = srcH * remainingFrac;
+        for (const s of shards) {
+          const activeU = Math.max(0, (u - s.delay) / Math.max(0.01, 1 - s.delay));
+
+          if (activeU <= 0.04) {
+            // Still momentarily intact before the fracture wave reaches this shard
+            const recoilY = -5 * Math.sin(Math.min(1, u / 0.12) * Math.PI);
+            ctx.save();
+            ctx.beginPath();
+            ctx.moveTo(pLeft + s.pts[0].x, pTop + s.pts[0].y + recoilY);
+            ctx.lineTo(pLeft + s.pts[1].x, pTop + s.pts[1].y + recoilY);
+            ctx.lineTo(pLeft + s.pts[2].x, pTop + s.pts[2].y + recoilY);
+            ctx.closePath();
+            ctx.clip();
+            ctx.drawImage(img, 0, 0, iw, ih, pLeft, pTop + recoilY, pW, pH);
+            ctx.restore();
+
+            // Glowing fracture crack veins racing outward from the impact zone
+            if (crackPhase > 0.05) {
+              const crackAlpha = Math.max(0, (1 - s.distNorm * 0.55) * Math.sin(crackPhase * Math.PI) * 0.85);
+              if (crackAlpha > 0.02) {
+                ctx.save();
+                ctx.beginPath();
+                ctx.moveTo(pLeft + s.pts[0].x, pTop + s.pts[0].y + recoilY);
+                ctx.lineTo(pLeft + s.pts[1].x, pTop + s.pts[1].y + recoilY);
+                ctx.lineTo(pLeft + s.pts[2].x, pTop + s.pts[2].y + recoilY);
+                ctx.closePath();
+                ctx.strokeStyle = `rgba(255,246,236,${crackAlpha.toFixed(3)})`;
+                ctx.lineWidth = 1.25;
+                ctx.stroke();
+                ctx.restore();
+              }
+            }
+            continue;
+          }
+
+          // Shattered & flying in 3D space
+          const t = activeU * (DURATION_MS / 1000);
+          const dragFactor = (1 - Math.exp(-s.drag * t)) / s.drag;
+          const dx = s.vx * dragFactor;
+          const dy = s.vy * dragFactor + 0.5 * s.gravity * t * t;
+          const rot = s.rotSpeed * t;
+
+          // Simulated 3D tumble foreshortening
+          const cosY = Math.cos(s.tiltYSpeed * t + s.tiltPhase);
+          const cosX = Math.cos(s.tiltXSpeed * t + s.tiltPhase * 0.7);
+          const scaleX = (cosY >= 0 ? 1 : -1) * Math.max(0.24, Math.abs(cosY));
+          const scaleY = (cosX >= 0 ? 1 : -1) * Math.max(0.28, Math.abs(cosX));
+          const shrink = Math.max(0.32, 1 - activeU * 0.42);
+          const alpha = activeU < 0.58 ? 1 : Math.max(0, 1 - (activeU - 0.58) / 0.42);
+          if (alpha <= 0.01) continue;
+
+          const worldCx = pLeft + s.cx + dx;
+          const worldCy = pTop + s.cy + dy;
+          if (worldCy > stageH + 140 || worldCy < -160 || worldCx < -160 || worldCx > stageW + 160) continue;
+
           ctx.save();
+          ctx.globalAlpha = alpha;
+          ctx.translate(worldCx, worldCy);
+          ctx.rotate(rot);
+          ctx.scale(scaleX * shrink, scaleY * shrink);
+
+          // Shard polygon in local-centroid space
           ctx.beginPath();
-          ctx.rect(0, 0, stageW, slotY + 2);
+          ctx.moveTo(s.pts[0].x - s.cx, s.pts[0].y - s.cy);
+          ctx.lineTo(s.pts[1].x - s.cx, s.pts[1].y - s.cy);
+          ctx.lineTo(s.pts[2].x - s.cx, s.pts[2].y - s.cy);
+          ctx.closePath();
+
+          ctx.save();
           ctx.clip();
+          ctx.drawImage(img, 0, 0, iw, ih, -s.cx, -s.cy, pW, pH);
 
-          // Soft shadow under the feeding photo
-          ctx.shadowColor = 'rgba(0,0,0,0.34)';
-          ctx.shadowBlur = 16;
-          ctx.shadowOffsetY = 6;
-          ctx.drawImage(
-            img,
-            0, 0, srcW, srcBottomH,
-            pLeft + jitterX, drawTop, pW, visibleH,
-          );
-          ctx.shadowColor = 'transparent';
+          // Subtle directional shading as the shard tilts toward/away from the light
+          const tiltLight = (1 - Math.abs(cosY * cosX)) * 0.28;
+          if (tiltLight > 0.03) {
+            ctx.fillStyle = cosY > 0
+              ? `rgba(255,252,246,${(tiltLight * s.glint).toFixed(3)})`
+              : `rgba(12,16,15,${(tiltLight * 0.85).toFixed(3)})`;
+            ctx.fillRect(-s.cx, -s.cy, pW, pH);
+          }
+          ctx.restore();
 
-          // Subtle intake shadow gradient right above the metallic blade mouth
-          const intakeShade = ctx.createLinearGradient(0, slotY - 18, 0, slotY + 2);
-          intakeShade.addColorStop(0, 'rgba(0,0,0,0)');
-          intakeShade.addColorStop(1, 'rgba(0,0,0,0.36)');
-          ctx.fillStyle = intakeShade;
-          ctx.fillRect(pLeft + jitterX, slotY - 18, pW, 20);
+          // Crisp fractured-edge rim highlight (gives a tactile torn-paper / crystal shard finish)
+          const edgeLight = 0.28 + (1 - Math.abs(cosY)) * 0.55;
+          ctx.strokeStyle = `rgba(255,248,238,${(edgeLight * alpha).toFixed(3)})`;
+          ctx.lineWidth = 1.1;
+          ctx.stroke();
           ctx.restore();
         }
-
-        // 2) EMERGING 18 SHREDDED RIBBONS BELOW THE SLOT (with bending wave, 3D twist, and gravity drop)
-        if (feed > 0.005) {
-          const stripW = pW / STRIP_COUNT;
-          const srcStripW = srcW / STRIP_COUNT;
-          const releasedTime = Math.max(0, (u - 0.42) * (DURATION_MS / 1000));
-          const ribbonAlpha = u > 0.72 ? Math.max(0, 1 - (u - 0.72) / 0.28) : 1;
-
+      } else {
+        // Fallback abstract geometric shards if the image hasn't decoded yet
+        const alpha = Math.max(0, 1 - u);
+        for (const s of shards) {
+          const t = u * (DURATION_MS / 1000);
+          const dx = s.vx * t * 0.7;
+          const dy = s.vy * t * 0.7 + 0.5 * s.gravity * t * t;
           ctx.save();
+          ctx.globalAlpha = alpha * 0.85;
+          ctx.translate(pLeft + s.cx + dx, pTop + s.cy + dy);
+          ctx.rotate(s.rotSpeed * t);
           ctx.beginPath();
-          ctx.rect(0, slotY + 1, stageW, stageH - slotY);
-          ctx.clip();
-
-          for (const s of strips) {
-            const localFeed = Math.max(0, Math.min(1, (feed - s.delay) / (1 - s.delay)));
-            if (localFeed <= 0.01) continue;
-
-            const ribbonH = pH * localFeed;
-            const dropT = Math.max(0, releasedTime - s.delay * 0.35);
-            const dropY = s.vy * dropT + 0.5 * s.gravity * dropT * dropT;
-            const driftX = s.vx * dropT + s.curlBias * localFeed * 0.45;
-            const topY = slotY + 2 + dropY;
-
-            // Divide each ribbon into 6 vertical curl segments so it waves like real paper instead of a stiff plank!
-            const segs = 6;
-            const segH = ribbonH / segs;
-            const srcRibbonH = srcH * localFeed;
-            const srcStartY = srcH - srcRibbonH;
-            const srcSegH = srcRibbonH / segs;
-
-            for (let seg = 0; seg < segs; seg++) {
-              const segFrac = seg / segs; // 0 near cutter -> 1 at loose dangling tip
-              const curlWeight = segFrac * segFrac;
-              const waveX = Math.sin(tSec * s.freq + s.phase + seg * 0.68) * s.amp * (0.25 + curlWeight);
-              const twist = Math.cos(tSec * s.twistSpeed + s.twistPhase + seg * 0.42);
-              const perspScale = 0.62 + 0.38 * Math.abs(twist);
-              const drawW = Math.max(1.5, (stripW - 1.1) * perspScale);
-              const cx = pLeft + s.index * stripW + stripW * 0.5 + driftX * (0.35 + segFrac * 0.75) + waveX;
-              const sy = topY + seg * segH;
-
-              if (sy > stageH + 24) continue;
-              ctx.save();
-              ctx.globalAlpha = ribbonAlpha * (0.94 - segFrac * 0.08);
-              ctx.drawImage(
-                img,
-                s.index * srcStripW,
-                srcStartY + seg * srcSegH,
-                srcStripW,
-                Math.max(1, srcSegH + 0.6),
-                cx - drawW * 0.5,
-                sy,
-                drawW,
-                segH + 0.9,
-              );
-
-              // Subtle 3D shading + crisp white paper cut-edge highlight
-              const shade = (1 - perspScale) * 0.38;
-              if (shade > 0.02) {
-                ctx.fillStyle = twist >= 0 ? `rgba(255,250,240,${shade * 0.45})` : `rgba(10,14,12,${shade})`;
-                ctx.fillRect(cx - drawW * 0.5, sy, drawW, segH + 0.8);
-              }
-              ctx.fillStyle = 'rgba(255,252,244,0.38)';
-              ctx.fillRect(cx - drawW * 0.5, sy, 0.9, segH + 0.5);
-              ctx.restore();
-            }
-          }
+          ctx.moveTo(s.pts[0].x - s.cx, s.pts[0].y - s.cy);
+          ctx.lineTo(s.pts[1].x - s.cx, s.pts[1].y - s.cy);
+          ctx.lineTo(s.pts[2].x - s.cx, s.pts[2].y - s.cy);
+          ctx.closePath();
+          ctx.fillStyle = '#dce0dc';
+          ctx.fill();
           ctx.restore();
         }
       }
 
-      // 3) PAPER FIBER DUST / CONFETTI SPECKS
-      for (let i = specks.length - 1; i >= 0; i--) {
-        const sp = specks[i];
-        sp.life += dt;
-        if (sp.life >= sp.maxLife) {
-          specks.splice(i, 1);
-          continue;
-        }
-        sp.vy += 380 * dt;
-        sp.x += sp.vx * dt;
-        sp.y += sp.vy * dt;
-        sp.rot += sp.vrot * dt;
-        const a = 1 - sp.life / sp.maxLife;
+      // Brief warm shockwave glow at the impact point right as the photo shatters
+      if (u < 0.22) {
+        const ringU = u / 0.22;
+        const radius = 14 + ringU * Math.min(pW, pH) * 0.42;
+        const ringAlpha = (1 - ringU) * 0.42;
         ctx.save();
-        ctx.globalAlpha = a;
-        ctx.translate(sp.x, sp.y);
-        ctx.rotate(sp.rot);
-        ctx.fillStyle = sp.tone;
-        ctx.fillRect(-sp.size * 0.5, -sp.size * 0.35, sp.size, sp.size * 0.7);
+        ctx.beginPath();
+        ctx.arc(pLeft + epiX, pTop + epiY, radius, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(255,214,192,${ringAlpha.toFixed(3)})`;
+        ctx.lineWidth = Math.max(0.8, 3.2 * (1 - ringU));
+        ctx.stroke();
         ctx.restore();
       }
 
-      // 4) BRUSHED METALLIC CUTTER HEAD ON TOP OF THE SLOT
-      drawCutterHead(headAlpha, feedActive, tSec);
+      // Flying micro-fragments & sparkling dust motes
+      if (u > 0.04) {
+        for (const d of dust) {
+          d.life += dt;
+          if (d.life >= d.maxLife) continue;
+          d.x += d.vx * dt;
+          d.y += d.vy * dt;
+          d.vx *= Math.max(0.88, 1 - dt * 2.2);
+          d.vy += 680 * dt;
+          d.rot += d.vrot * dt;
+          const fade = Math.max(0, 1 - d.life / d.maxLife);
+          ctx.save();
+          ctx.globalAlpha = fade;
+          ctx.translate(d.x, d.y);
+          ctx.rotate(d.rot);
+          ctx.fillStyle = d.tone;
+          // Draw tiny diamond/triangle micro-flakes instead of squares
+          ctx.beginPath();
+          ctx.moveTo(0, -d.size);
+          ctx.lineTo(d.size * 0.75, 0);
+          ctx.lineTo(0, d.size * 0.85);
+          ctx.lineTo(-d.size * 0.65, 0.15 * d.size);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        }
+      }
 
       ctx.restore();
 
@@ -371,21 +392,16 @@ export default function PaperShredderOverlay({
       }
     };
 
-    img.onload = () => { loaded = true; };
+    img.onload = () => {
+      loaded = true;
+    };
     img.src = payload.src;
-    if (img.complete && img.naturalWidth > 0) loaded = true;
     raf = requestAnimationFrame(tick);
 
     return () => {
       cancelAnimationFrame(raf);
     };
-  }, [payload.id]);
+  }, [payload]);
 
-  return (
-    <canvas
-      ref={canvasRef}
-      className="photo-viewer__shred-canvas"
-      aria-hidden="true"
-    />
-  );
+  return <canvas ref={canvasRef} className="photo-viewer__shred-canvas" aria-hidden="true" />;
 }

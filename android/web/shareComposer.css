@@ -1,7 +1,7 @@
 .share-composer { position:fixed; inset:0; z-index:2200; display:flex; flex-direction:column; min-width:0; min-height:0; color:var(--app-text); background:var(--app-surface); }
 .share-composer * { box-sizing:border-box; }
 .share-composer button,.share-composer input { font:inherit; }
-.share-header { display:grid; grid-template-columns:44px minmax(0,1fr) 44px; align-items:center; gap:8px; padding:12px 12px 11px; background:var(--app-surface); border-bottom:1px solid var(--app-line); flex:none; }
+.share-header { display:grid; grid-template-columns:44px minmax(0,1fr) 44px; align-items:center; gap:8px; padding:calc(12px + var(--app-safe-top)) 12px 11px; background:var(--app-surface); border-bottom:1px solid var(--app-line); flex:none; }
 .share-header > div { min-width:0; text-align:center; }
 .share-header h1 { margin:0; font-family:var(--app-display-font); font-size:22px; font-weight:680; line-height:1.2; }
 .share-header p { margin:4px 0 0; color:var(--app-muted); font-size:11px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -102,7 +102,7 @@
 .share-export-copy { padding:26px 18px; display:grid; place-items:center; text-align:center; color:var(--app-accent); }
 .share-export-copy h2 { font-size:20px; font-family:var(--app-display-font); margin:9px 0 4px; }
 .share-export-copy p { margin:0; color:var(--app-muted); font-size:13px; }
-.share-footer { flex:none; border-top:1px solid var(--app-line); background:var(--app-surface); padding:10px 15px max(10px,env(safe-area-inset-bottom,0px)); }
+.share-footer { flex:none; border-top:1px solid var(--app-line); background:var(--app-surface); padding:10px 15px max(10px,var(--app-safe-bottom)); }
 .share-footer > * { width:min(100%, 590px); margin-inline:auto; }
 .share-primary,.share-secondary { min-height:48px; display:flex; align-items:center; justify-content:center; gap:8px; border-radius:13px; padding:0 12px; font-size:14px; font-weight:650; text-decoration:none; }
 .share-primary { border:0; color:var(--app-button-fg); background:var(--app-accent); }

@@ -2,6 +2,9 @@
 <resources>
     <style name="AlbumTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">#F7F7F2</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowLightNavigationBar">true</item>
         <item name="android:forceDarkAllowed">false</item>

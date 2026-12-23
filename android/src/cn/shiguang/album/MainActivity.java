@@ -86,6 +86,14 @@ public final class MainActivity extends Activity {
     private WebView browser;
     private FrameLayout content;
     private volatile boolean darkMode;
+    private volatile boolean immersiveFullscreen;
+    private volatile boolean viewerFullscreen;
+    private volatile boolean uiDarkBars;
+    private volatile boolean uiDarkBarsOverridden;
+    private int insetTopPx;
+    private int insetRightPx;
+    private int insetBottomPx;
+    private int insetLeftPx;
     private NativeMap nativeMap;
     private GoogleNativeMap googleMap;
     private PhotoLocationCache locationCache;
@@ -284,15 +292,13 @@ public final class MainActivity extends Activity {
                 () -> activityResumed && hasWindowFocus() && browser.isShown()
                         && (LOCAL + "/").equals(browser.getUrl()),
                 this::replayStatus);
-        if (Build.VERSION.SDK_INT >= 30) {
-            getWindow().setDecorFitsSystemWindows(false);
-            content.setOnApplyWindowInsetsListener((v, insets) -> {
-                android.graphics.Insets bars = insets.getInsets(
-                        WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-                v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
-                return WindowInsets.CONSUMED;
-            });
-        }
+        immersiveFullscreen = getSharedPreferences("shiguang-display", MODE_PRIVATE)
+                .getBoolean("immersive", false);
+        configureEdgeToEdgeWindow();
+        content.setOnApplyWindowInsetsListener((v, insets) -> {
+            updateSafeAreaInsets(insets);
+            return insets;
+        });
         setContentView(content);
         applySystemTheme(getResources().getConfiguration());
         WebSettings settings = browser.getSettings();
@@ -316,10 +322,123 @@ public final class MainActivity extends Activity {
     @Override public void onConfigurationChanged(Configuration configuration) {
         super.onConfigurationChanged(configuration);
         if (isDark(configuration) != darkMode) applySystemTheme(configuration);
+        if (content != null) content.requestApplyInsets();
+    }
+
+    private void configureEdgeToEdgeWindow() {
+        android.view.Window window = getWindow();
+        android.view.WindowManager.LayoutParams lp = window.getAttributes();
+        if (Build.VERSION.SDK_INT >= 28) {
+            lp.layoutInDisplayCutoutMode = Build.VERSION.SDK_INT >= 30
+                    ? android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                    : android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            window.setAttributes(lp);
+        }
+        window.setStatusBarColor(android.graphics.Color.TRANSPARENT);
+        window.setNavigationBarColor(android.graphics.Color.TRANSPARENT);
+        if (Build.VERSION.SDK_INT >= 29) {
+            window.setStatusBarContrastEnforced(false);
+            window.setNavigationBarContrastEnforced(false);
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.setDecorFitsSystemWindows(false);
+        }
+    }
+
+    private void updateSafeAreaInsets(WindowInsets insets) {
+        if (insets == null) return;
+        int top;
+        int right;
+        int bottom;
+        int left;
+        if (Build.VERSION.SDK_INT >= 30) {
+            android.graphics.Insets combined = insets.getInsets(
+                    WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            top = combined.top;
+            right = combined.right;
+            bottom = combined.bottom;
+            left = combined.left;
+        } else {
+            top = insets.getSystemWindowInsetTop();
+            right = insets.getSystemWindowInsetRight();
+            bottom = insets.getSystemWindowInsetBottom();
+            left = insets.getSystemWindowInsetLeft();
+            if (Build.VERSION.SDK_INT >= 28 && insets.getDisplayCutout() != null) {
+                android.view.DisplayCutout cutout = insets.getDisplayCutout();
+                top = Math.max(top, cutout.getSafeInsetTop());
+                right = Math.max(right, cutout.getSafeInsetRight());
+                bottom = Math.max(bottom, cutout.getSafeInsetBottom());
+                left = Math.max(left, cutout.getSafeInsetLeft());
+            }
+        }
+        if (top == insetTopPx && right == insetRightPx && bottom == insetBottomPx && left == insetLeftPx) {
+            return;
+        }
+        insetTopPx = top;
+        insetRightPx = right;
+        insetBottomPx = bottom;
+        insetLeftPx = left;
+        pushSafeAreaInsets();
+    }
+
+    private void pushSafeAreaInsets() {
+        runOnUiThread(() -> {
+            if (browser == null || session == null) return;
+            float density = Math.max(1f, getResources().getDisplayMetrics().density);
+            int topDp = Math.round(insetTopPx / density);
+            int rightDp = Math.round(insetRightPx / density);
+            int bottomDp = Math.round(insetBottomPx / density);
+            int leftDp = Math.round(insetLeftPx / density);
+            String js = "(function(){var r=document.documentElement.style;"
+                    + "r.setProperty('--safe-top','" + topDp + "px');"
+                    + "r.setProperty('--safe-right','" + rightDp + "px');"
+                    + "r.setProperty('--safe-bottom','" + bottomDp + "px');"
+                    + "r.setProperty('--safe-left','" + leftDp + "px');"
+                    + "})();";
+            browser.evaluateJavascript(js, null);
+        });
     }
 
     private static boolean isDark(Configuration configuration) {
         return (configuration.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    private void applyDisplayBars() {
+        boolean hideBars = immersiveFullscreen || viewerFullscreen;
+        boolean darkIconsBg = uiDarkBarsOverridden ? uiDarkBars : darkMode;
+        android.view.Window window = getWindow();
+        window.setStatusBarColor(android.graphics.Color.TRANSPARENT);
+        window.setNavigationBarColor(android.graphics.Color.TRANSPARENT);
+        if (Build.VERSION.SDK_INT >= 30) {
+            android.view.WindowInsetsController bars = window.getInsetsController();
+            if (bars != null) {
+                int light = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                        | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                bars.setSystemBarsAppearance(darkIconsBg ? 0 : light, light);
+                bars.setSystemBarsBehavior(
+                        android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                if (hideBars) {
+                    bars.hide(WindowInsets.Type.systemBars());
+                } else {
+                    bars.show(WindowInsets.Type.systemBars());
+                }
+            }
+        } else {
+            View decor = window.getDecorView();
+            int flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
+            if (!darkIconsBg) {
+                flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            }
+            if (hideBars) {
+                flags |= View.SYSTEM_UI_FLAG_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY;
+            }
+            decor.setSystemUiVisibility(flags);
+        }
+        if (content != null) content.requestApplyInsets();
     }
 
     private void applySystemTheme(Configuration configuration) {
@@ -327,19 +446,7 @@ public final class MainActivity extends Activity {
         int background = darkMode ? 0xff131818 : 0xfff7f7f2;
         content.setBackgroundColor(background);
         browser.setBackgroundColor(background);
-        if (Build.VERSION.SDK_INT >= 30) {
-            android.view.WindowInsetsController bars = getWindow().getInsetsController();
-            int light = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                    | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-            if (bars != null) bars.setSystemBarsAppearance(darkMode ? 0 : light, light);
-        } else {
-            getWindow().setStatusBarColor(background);
-            getWindow().setNavigationBarColor(background);
-            View decor = getWindow().getDecorView();
-            int light = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
-            int flags = decor.getSystemUiVisibility() & ~light;
-            decor.setSystemUiVisibility(darkMode ? flags : flags | light);
-        }
+        applyDisplayBars();
         nativeMap.setDarkMode(darkMode);
         googleMap.setDarkMode(darkMode);
         pushSystemTheme();
@@ -911,6 +1018,7 @@ public final class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         activityResumed = true;
+        applyDisplayBars();
         avatarUi = new WeakReference<>(this);
         deliverAvatarChange();
         if (!requesting && session != null && (session.permissions != permissionState()
@@ -923,6 +1031,11 @@ public final class MainActivity extends Activity {
         PhotoWidgetProvider.refreshAll(this);
         weather.foregroundStarted();
         contextPreference(true, null);
+    }
+
+    @Override public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) applyDisplayBars();
     }
 
     @Override protected void onPause() {
@@ -997,6 +1110,7 @@ public final class MainActivity extends Activity {
             if (LOCAL.concat("/").equals(url)) {
                 posterExport.setTrusted(true);
                 pushSystemTheme();
+                pushSafeAreaInsets();
             }
         }
 
@@ -1882,6 +1996,32 @@ public final class MainActivity extends Activity {
                     haptics.setTrailEnabled(enabled);
                     return json("{}");
                 }
+            }
+            return failure(400);
+        }
+        if (route.startsWith("display-mode/")) {
+            String spec = route.substring("display-mode/".length());
+            if ("immersive-on".equals(spec) || "immersive-off".equals(spec)) {
+                final boolean on = "immersive-on".equals(spec);
+                immersiveFullscreen = on;
+                getSharedPreferences("shiguang-display", MODE_PRIVATE).edit().putBoolean("immersive", on).apply();
+                runOnUiThread(this::applyDisplayBars);
+                return json("{}");
+            }
+            if ("viewer-on".equals(spec) || "viewer-off".equals(spec)) {
+                viewerFullscreen = "viewer-on".equals(spec);
+                runOnUiThread(this::applyDisplayBars);
+                return json("{}");
+            }
+            if ("bars-dark".equals(spec) || "bars-light".equals(spec) || "bars-auto".equals(spec)) {
+                if ("bars-auto".equals(spec)) {
+                    uiDarkBarsOverridden = false;
+                } else {
+                    uiDarkBarsOverridden = true;
+                    uiDarkBars = "bars-dark".equals(spec);
+                }
+                runOnUiThread(this::applyDisplayBars);
+                return json("{}");
             }
             return failure(400);
         }

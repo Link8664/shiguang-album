@@ -11,6 +11,8 @@ import { captureDay } from './photoDay';
 import { memoryPhotoOrder, type MemoryDays, type MemoryGroup } from './randomMemories';
 import useMemoryHomeGestures from './useMemoryHomeGestures';
 import type { CardHapticCue } from './haptics';
+import type { Skin } from './skin';
+import GameBoyConsole from './GameBoyConsole';
 import './randomPhotoHome.css';
 import './memoryWall.css';
 
@@ -22,11 +24,12 @@ function photoDateLabel(photo: Photo) {
   return captureDay(photo) ? formatPhotoDate(photo) : '日期待确认';
 }
 
-export default function RandomPhotoHome({ source, catalog, filter, detailsFor, poemFor, showPlace, emptyLabel, hidden, exiting, blocked, reducedMotion,
+export default function RandomPhotoHome({ source, catalog, filter, skin, detailsFor, poemFor, showPlace, emptyLabel, hidden, exiting, blocked, reducedMotion,
   excludedIds = emptyExcluded, onPhoto, onMap, onTrail, onHaptic, onSettings, onWeather, onCardReviewed }: {
   source: readonly Photo[];
   catalog: MemoryDays & { places: MemoryGroup[] };
   filter: string;
+  skin?: Skin;
   detailsFor: (photo: Photo) => MemoryCoverDetails;
   poemFor: (photo: Photo) => MemoryPoem | undefined;
   showPlace: boolean;
@@ -156,12 +159,14 @@ export default function RandomPhotoHome({ source, catalog, filter, detailsFor, p
     onHaptic,
   });
 
+  const gbConsole = skin === 'gameboy' && !wall;
+
   return <section className="random-photo-home" aria-label="随机照片首页" data-wall={wall || undefined}
-    data-group={Boolean(activeGroup) || undefined} data-exiting={exiting || undefined} hidden={hidden} inert={blocked || hidden || exiting}>
-    {selected?.thumbnail && !privacyCover && <div className="random-photo-home__wash" aria-hidden="true">
+    data-group={Boolean(activeGroup) || undefined} data-gb-console={gbConsole || undefined} data-exiting={exiting || undefined} hidden={hidden} inert={blocked || hidden || exiting}>
+    {selected?.thumbnail && !privacyCover && !gbConsole && <div className="random-photo-home__wash" aria-hidden="true">
       <img key={selected.id} src={selected.thumbnail} alt="" decoding="async"/>
     </div>}
-    {(!wall || activeGroup) && <header className="random-photo-home__header">
+    {(!wall || activeGroup) && !gbConsole && <header className="random-photo-home__header">
       <div className="random-photo-home__heading">
         {activeGroup && <button type="button" data-back-random-home className="random-photo-home__settings"
           aria-label="返回回忆墙" onClick={back}><ArrowLeft size={21} strokeWidth={1.7}/></button>}
@@ -190,7 +195,25 @@ export default function RandomPhotoHome({ source, catalog, filter, detailsFor, p
         detailsFor={detailsFor} showPlace={showPlace} onOpen={group => setGroupId(group.id)} onWeather={onWeather}
         onFilter={setKind} onBack={back} onMap={() => onMap(selected)} onSettings={onSettings}/>
       {activeGroup && <MemoryGroupGallery key={activeGroup.id} group={activeGroup} openPhoto={onPhoto}/>}
-    </> : <>
+    </> : gbConsole ? (
+      <GameBoyConsole
+        photo={selected}
+        photos={visibleOrder}
+        allPhotos={source}
+        index={index}
+        details={selected ? detailsFor(selected) : undefined}
+        emptyLabel={emptyLabel}
+        hidden={hidden}
+        onMove={dir => move(dir, true)}
+        onShuffle={() => move(3, false)}
+        onOpenPhoto={target => onPhoto(target, visibleOrder)}
+        onOpenWall={openWall}
+        onOpenMap={onMap}
+        onOpenTrail={onTrail}
+        onSettings={onSettings}
+        onHaptic={onHaptic}
+      />
+    ) : <>
       <div ref={stage} className="random-photo-home__body" {...gestures}
         onKeyDown={event => {
           if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;

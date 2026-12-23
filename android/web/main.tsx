@@ -420,11 +420,45 @@ function App() {
       if (enabled && preview) triggerOfflineTrailHaptic(path, true, 1200, 620, 'road');
     });
   };
+  const [immersiveFullscreen, setImmersiveFullscreenState] = useState(() => localStorage.getItem('shiguang-immersive-fullscreen') === 'true');
+  const [viewerFullscreen, setViewerFullscreen] = useState(false);
+  const [resolvedScheme, setResolvedScheme] = useState<'light' | 'dark'>(() =>
+    root.dataset.colorScheme === 'dark' ? 'dark' : 'light');
+  const setImmersiveFullscreen = (enabled: boolean) => {
+    localStorage.setItem('shiguang-immersive-fullscreen', String(enabled));
+    setImmersiveFullscreenState(enabled);
+    if (path && !isiOS) {
+      void fetch(path + 'display-mode/' + (enabled ? 'immersive-on' : 'immersive-off'), { cache: 'no-store' }).catch(() => {});
+    }
+  };
+  useEffect(() => {
+    const onScheme = (event: Event) => {
+      const next = (event as CustomEvent<'light' | 'dark'>).detail;
+      if (next === 'light' || next === 'dark') setResolvedScheme(next);
+    };
+    window.addEventListener('shiguang-color-scheme-applied', onScheme);
+    return () => window.removeEventListener('shiguang-color-scheme-applied', onScheme);
+  }, []);
   useEffect(() => {
     if (!path) return;
     syncHapticPreference(path, 'cards', hapticCards);
     syncHapticPreference(path, 'trail', hapticTrail);
+    if (!isiOS) {
+      void fetch(path + 'display-mode/' + (immersiveFullscreen ? 'immersive-on' : 'immersive-off'), { cache: 'no-store' }).catch(() => {});
+    }
   }, [path]);
+  useEffect(() => {
+    if (!path || isiOS) return;
+    const darkBars = Boolean(opened) || resolvedScheme === 'dark';
+    void fetch(path + 'display-mode/' + (darkBars ? 'bars-dark' : 'bars-light'), { cache: 'no-store' }).catch(() => {});
+  }, [path, opened, resolvedScheme]);
+  useEffect(() => {
+    if (!opened && viewerFullscreen) setViewerFullscreen(false);
+  }, [opened, viewerFullscreen]);
+  useEffect(() => {
+    if (!path || isiOS) return;
+    void fetch(path + 'display-mode/' + (viewerFullscreen ? 'viewer-on' : 'viewer-off'), { cache: 'no-store' }).catch(() => {});
+  }, [path, viewerFullscreen]);
   const randomHomeVisible = randomHome && !startup && !dayOnMap;
   const [showTrailLine, setShowTrailLine] = useState(() => localStorage.getItem('shiguang-hide-trail') !== 'true');
   const [showTrailPhoto, setShowTrailPhoto] = useState(() => localStorage.getItem('shiguang-hide-trail-photo') !== 'true');
@@ -916,6 +950,7 @@ function App() {
         triggerCardHaptic(path, hapticCards, 'card-shred');
         const removed = new Set(detail.ids);
         const bytes = typeof detail.bytes === 'number' && detail.bytes > 0 ? detail.bytes : 0;
+        reader.current?.close(); reader.current = undefined;
         setPendingTrash(current => current.filter(item => !removed.has(item.id)));
         setLastTidied(current => current && removed.has(current.id) ? null : current);
         updateTidy(current => recordCardTrashed(current, detail.ids!, bytes));
@@ -923,7 +958,10 @@ function App() {
         setDiscoveryLibrary(current => current.filter(item => !removed.has(item.id)));
         setVisible(current => current.filter(item => !removed.has(item.id)));
         setOpened(current => current && removed.has(current) ? undefined : current);
+        stopPlayback();
+        follow.reset();
         setHeatRevision(value => value + 1);
+        setLibraryRevision(value => value + 1);
         setTidyNotice(`已将 ${detail.ids.length} 张移入系统回收站${bytes > 0 ? `，释放约 ${formatTidyBytes(bytes)}` : ''}`);
       } else if (detail.status === 'cancelled') {
         setTidyNotice(detail.message || '已取消移入回收站，待清理队列已保留');
@@ -2087,6 +2125,13 @@ function App() {
           </label>
           {tipBox('tip.startupAnim')}
         </div>
+        {!isiOS && <div className="setting-block">
+          <label className="native-setting-row">
+            <span className="setting-label-wrap">{t('setting.fullscreen')} {tipBtn('tip.fullscreen')}</span>
+            <input type="checkbox" checked={immersiveFullscreen} onChange={event => setImmersiveFullscreen(event.target.checked)}/>
+          </label>
+          {tipBox('tip.fullscreen')}
+        </div>}
       </div>
     </details>
 
@@ -2876,6 +2921,7 @@ function App() {
       {playbackDock}
     </main>
     {randomHome && <RandomPhotoHome source={randomSource} catalog={randomCatalog}
+      skin={skin}
       reducedMotion={reducedMotion}
       exiting={randomHomeExiting}
       excludedIds={excludedTidyIds}
@@ -2889,8 +2935,10 @@ function App() {
       onCardReviewed={() => updateTidy(current => recordCardKeep(current, 1))}
       onSettings={openSettings} onMap={openMapFromRandom} onTrail={openTrailFromRandom}/>}
     {preview && <PhotoViewer photo={preview} photos={previewPhotos.filter(p => p.id === preview.id || !pendingTrash.some(t => t.id === p.id))}
-      onClose={() => setOpened(undefined)} onChange={photo => setOpened(photo.id)}
+      onClose={() => { setViewerFullscreen(false); setOpened(undefined); }} onChange={photo => setOpened(photo.id)}
       allowLayers={true}
+      fullscreen={viewerFullscreen}
+      onFullscreenChange={setViewerFullscreen}
       poemFor={poemFor}
       onHaptic={cue => triggerCardHaptic(path, hapticCards, cue)}
       pendingTidyCount={pendingTrash.length}

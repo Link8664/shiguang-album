@@ -18,10 +18,17 @@ export function PhotoImage({ photo, full = false, priority = 1 }: { photo: Photo
   const directSource = directImageSource(photo, full);
   const [source, setSource] = useState<string | null>(directSource);
   const [failed, setFailed] = useState(false);
+  const [retryCount, setRetryCount] = useState(0);
   const requestRef = useRef<QueuedRequest<Blob> | null>(null);
+  const retryTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     setFailed(false);
+    setRetryCount(0);
+    if (retryTimerRef.current !== null) {
+      window.clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
     if (directSource) {
       setSource(directSource);
       return;
@@ -57,11 +64,24 @@ export function PhotoImage({ photo, full = false, priority = 1 }: { photo: Photo
       if (previewUrl) URL.revokeObjectURL(previewUrl);
     };
   }, [directSource, full, photo.file]);
+  useEffect(() => () => {
+    if (retryTimerRef.current !== null) window.clearTimeout(retryTimerRef.current);
+  }, []);
   useEffect(() => { requestRef.current?.setPriority(priority); }, [priority]);
 
   if (failed) return <span className="image-error"><ImageOff size={25} /><span>图片暂时无法显示</span></span>;
   if (!source) return <span className="photo-card__loading" role="status">正在生成预览…</span>;
-  return <img src={source} alt={photo.title} loading={full ? 'eager' : 'lazy'} decoding="async" onError={() => setFailed(true)} />;
+  const handleError = () => {
+    if (directSource && retryCount < 1) {
+      retryTimerRef.current = window.setTimeout(() => {
+        retryTimerRef.current = null;
+        setRetryCount(count => count + 1);
+      }, 320);
+      return;
+    }
+    setFailed(true);
+  };
+  return <img key={retryCount} src={source} alt={photo.title} loading={full ? 'eager' : 'lazy'} decoding="async" onError={handleError} />;
 }
 
 type PhotoGridProps = {

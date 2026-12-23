@@ -53,7 +53,7 @@
 .memory-wall-menu {
   position: absolute;
   z-index: 4;
-  top: max(5px, env(safe-area-inset-top, 0px));
+  top: max(5px, var(--app-safe-top));
   right: max(8px, calc((100% - 54rem) / 2 + 8px));
   width: min(100% - 16px, 23rem);
   pointer-events: none;
@@ -127,12 +127,12 @@
   gap: 8px;
   width: var(--memory-scroll-width);
   margin-inline: auto;
-  padding: 0 8px max(8px, env(safe-area-inset-bottom, 0px));
+  padding: 0 8px max(8px, var(--app-safe-bottom));
   box-sizing: border-box;
 }
 
 .memory-wall__sheets {
-  padding: max(6px, env(safe-area-inset-top, 0px)) 0 max(8px, env(safe-area-inset-bottom, 0px));
+  padding: max(6px, var(--app-safe-top)) 0 max(8px, var(--app-safe-bottom));
 }
 
 .memory-wall__row {

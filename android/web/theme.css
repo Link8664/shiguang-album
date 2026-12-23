@@ -1,5 +1,13 @@
 :root {
   color-scheme: light;
+  --safe-top: 0px;
+  --safe-right: 0px;
+  --safe-bottom: 0px;
+  --safe-left: 0px;
+  --app-safe-top: max(var(--safe-top, 0px), env(safe-area-inset-top, 0px));
+  --app-safe-right: max(var(--safe-right, 0px), env(safe-area-inset-right, 0px));
+  --app-safe-bottom: max(var(--safe-bottom, 0px), env(safe-area-inset-bottom, 0px));
+  --app-safe-left: max(var(--safe-left, 0px), env(safe-area-inset-left, 0px));
   --app-canvas: #f6f1e7;
   --app-surface: #fffcf6;
   --app-surface-raised: #fffefa;

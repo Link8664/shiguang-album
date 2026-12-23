@@ -20,8 +20,8 @@
   grid-template-columns: 44px minmax(0, 1fr) 44px;
   align-items: center;
   gap: 8px;
-  min-height: calc(68px + env(safe-area-inset-top, 0px));
-  padding: calc(10px + env(safe-area-inset-top, 0px)) 14px 10px;
+  min-height: calc(68px + var(--app-safe-top));
+  padding: calc(10px + var(--app-safe-top)) 14px 10px;
   border-bottom: 1px solid var(--app-line);
   background: color-mix(in srgb, var(--app-surface) 90%, transparent);
   backdrop-filter: blur(16px);
@@ -48,7 +48,7 @@
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior-x: none;
-  padding: 8px 14px max(34px, env(safe-area-inset-bottom, 0px));
+  padding: 8px 14px max(34px, var(--app-safe-bottom));
 }
 .discovery-section { min-width: 0; padding: 22px 0 26px; border-bottom: 1px solid var(--app-line); }
 .discovery-section:last-child { border-bottom: 0; }

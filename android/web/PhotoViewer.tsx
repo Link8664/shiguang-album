@@ -1,5 +1,5 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowUp, BarChart3, CalendarDays, ChevronRight, CloudSun, Layers3, LoaderCircle, MapPin, MapPinOff, Trash2, X } from 'lucide-react';
+import { BarChart3, CalendarDays, ChevronRight, CloudSun, Layers3, LoaderCircle, MapPin, MapPinOff, Trash2, X } from 'lucide-react';
 import type { Photo } from '../../src/data';
 import { formatPhotoDate } from '../../src/lib/photos';
 import type { Celebration } from './photoContext';
@@ -22,6 +22,8 @@ type PhotoViewerProps = {
   photos: readonly Photo[];
   onClose: () => void;
   onChange: (photo: Photo) => void;
+  fullscreen?: boolean;
+  onFullscreenChange?: (fullscreen: boolean) => void;
   deleteUrl?: string;
   deletePending?: boolean;
   onDelete?: (photo: Photo) => void;
@@ -59,6 +61,8 @@ export default function PhotoViewer({
   photos,
   onClose,
   onChange,
+  fullscreen = false,
+  onFullscreenChange,
   deleteUrl,
   deletePending = false,
   onDelete,
@@ -106,6 +110,7 @@ export default function PhotoViewer({
   const layout = layerLayouts[memoryVariation(photo.id) % layerLayouts.length];
   const poem = layered || showingDay ? poemFor?.(photo) : undefined;
   const canSwipeUpTrash = Boolean(onSwipeUpTrash && photo.source !== 'demo' && !showingDay);
+  const immersive = Boolean(fullscreen && !showingDay);
 
   useEffect(() => {
     if (privacyCover || showingDay) return;
@@ -120,6 +125,7 @@ export default function PhotoViewer({
 
   const viewerPhoto = () => stage.current?.querySelector<HTMLElement>('.photo-viewer__transfer-art');
   const openDay = onOpenDay && (() => {
+    onFullscreenChange?.(false);
     flight.current = capturePhotoFlight(viewerPhoto());
     onOpenDay();
   });
@@ -153,6 +159,7 @@ export default function PhotoViewer({
     onGoBack: () => onChange(photos[index - 1]), onGoForward: () => onChange(photos[index + 1]),
     onPinchClose: openDay, allowZoom: allowLayers,
     canSwipeUpTrash, onSwipeUpTrash: triggerShredCurrent, onHaptic,
+    onTap: () => { if (!showingDay && !shredding) onFullscreenChange?.(!fullscreen); },
   });
   useLayoutEffect(() => {
     const previous = flight.current;
@@ -174,7 +181,7 @@ export default function PhotoViewer({
   const canResolveAddress = !resolvedAddress && addressEnabled && Boolean(onResolveAddress);
 
   return (
-    <section ref={root} className={'photo-viewer' + (onOpenDay ? ' photo-viewer--memories' : '') + (showingDay ? ' photo-viewer--day-open' : '')}
+    <section ref={root} className={'photo-viewer' + (onOpenDay ? ' photo-viewer--memories' : '') + (showingDay ? ' photo-viewer--day-open' : '') + (immersive ? ' photo-viewer--immersive' : '')}
       data-layered={layered || undefined}
       data-zoomable={allowLayers || undefined}
       role="dialog" aria-modal="true" aria-label={showingDay ? '这一天的照片' : '照片大图预览'}
@@ -277,7 +284,12 @@ export default function PhotoViewer({
       >
         {canSwipeUpTrash && (
           <span className="photo-viewer__trash-hint" aria-hidden="true">
-            <ArrowUp size={15}/><span>松手碎纸移入待清理</span>
+            <svg className="photo-viewer__shredder-icon" viewBox="0 0 28 28" width="26" height="26" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M8.5 8.5V4.5a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v4" opacity=".82"/>
+              <rect x="4" y="8.5" width="20" height="8" rx="2.4"/>
+              <circle cx="20.4" cy="12.5" r="1.1" fill="currentColor" stroke="none"/>
+              <path d="M8.5 16.5l-.8 6.8M12.2 16.5l-.2 7.8M15.8 16.5l.4 7.4M19.5 16.5l1 6.4" className="photo-viewer__shredder-teeth"/>
+            </svg>
           </span>
         )}
         {layered && companion && <PhotoViewerLayers key={photo.id} photo={photo} companion={companion} layout={layout}/>}
