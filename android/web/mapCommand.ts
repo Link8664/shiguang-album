@@ -1,4 +1,6 @@
-let nextMapSequence = 0;
+// Seed from wall-clock ms so an in-place WebView OTA reload always issues
+// strictly larger instance/sequence IDs than the surviving native map objects.
+let nextMapSequence = Date.now() * 100;
 
 export function newMapInstance() {
   return ++nextMapSequence;

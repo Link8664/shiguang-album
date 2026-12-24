@@ -13,7 +13,7 @@ declare global {
 type ReplayVideo = { id: number; status: 'recording' | 'finalizing' | 'ready' | 'error'; message?: string };
 type ReplayPhase = 'run' | 'hold' | 'finish' | 'discard';
 type Current = { path: string; id: number; privacy: string; phase?: ReplayPhase; started: boolean; unusable: boolean };
-let sequence = 0;
+let sequence = Date.now() * 100;
 
 function command(current: Current, phase: ReplayPhase) {
   if (current.phase === phase) return;

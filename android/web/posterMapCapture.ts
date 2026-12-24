@@ -77,8 +77,8 @@ const CAPTURE_TIMEOUT_MS = 52_000;
 const POLL_INTERVAL_MS = 200;
 const PHONE_PATH = /^\/phone\/[A-Za-z0-9_-]+\/$/;
 
-let lastGeneration = 0;
-let lastRequestId = 0;
+let lastGeneration = Date.now() * 100;
+let lastRequestId = Date.now() * 100;
 
 const nextPositiveSequence = (current: number, label: string) => {
   if (current >= Number.MAX_SAFE_INTEGER) throw new RangeError(`${label}序列已耗尽`);
