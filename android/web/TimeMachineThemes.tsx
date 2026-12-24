@@ -8,6 +8,7 @@ import { formatPhotoDate } from '../../src/lib/photos';
 import type { MemoryCoverDetails } from './MemoryCover';
 import { captureDay } from './photoDay';
 import type { CardHapticCue } from './haptics';
+import { VellumPageCurl } from './VellumPageCurl';
 import './timeMachineThemes.css';
 
 export function useStageSwipe({
@@ -170,12 +171,35 @@ export function VintageAlbumStage({
   onHaptic,
 }: CustomThemeStageProps) {
   const [flipping, setFlipping] = useState<'next' | 'prev' | null>(null);
-  const [vellumOpen, setVellumOpen] = useState(true);
+  const [vellumEnabled, setVellumEnabled] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('shiguang-vintage-vellum') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [flipSeq, setFlipSeq] = useState(0);
+  const [peeledKey, setPeeledKey] = useState<string | null>(null);
   const flipTimer = useRef(0);
   useEffect(() => () => window.clearTimeout(flipTimer.current), []);
 
+  const currentPhotoKey = photo ? `${photo.id}:${flipSeq}` : '';
+  const currentPeeled = !vellumEnabled || peeledKey === currentPhotoKey;
+
+  const toggleVellumMode = () => {
+    onHaptic?.('card-swipe');
+    setVellumEnabled(prev => {
+      const next = !prev;
+      try { window.localStorage.setItem('shiguang-vintage-vellum', next ? '1' : '0'); } catch { /* ignore */ }
+      return next;
+    });
+    setPeeledKey(null);
+  };
+
   const triggerFlip = (dir: 'next' | 'prev', action: () => void) => {
     setFlipping(dir);
+    setFlipSeq(n => n + 1);
+    setPeeledKey(null);
     window.clearTimeout(flipTimer.current);
     flipTimer.current = window.setTimeout(() => setFlipping(null), 280);
     action();
@@ -185,9 +209,9 @@ export function VintageAlbumStage({
     enabled: photos.length > 1,
     onPrev: () => triggerFlip('prev', () => { onHaptic?.('card-swipe'); onMove(-1); }),
     onNext: () => {
-      if (!vellumOpen) {
+      if (!currentPeeled && currentPhotoKey) {
         onHaptic?.('card-swipe');
-        setVellumOpen(true);
+        setPeeledKey(currentPhotoKey);
         return;
       }
       triggerFlip('next', () => { onHaptic?.('card-swipe'); onMove(1); });
@@ -215,13 +239,13 @@ export function VintageAlbumStage({
           <div className="vt-topbar__right">
             <button
               type="button"
-              className={`vt-vellum-toggle${vellumOpen ? '' : ' is-covered'}`}
-              aria-pressed={!vellumOpen}
-              aria-label={vellumOpen ? '盖上硫酸纸保护膜' : '掀开硫酸纸保护膜'}
-              onClick={() => { onHaptic?.('card-swipe'); setVellumOpen(v => !v); }}
+              className={`vt-vellum-toggle${vellumEnabled ? ' is-covered' : ''}`}
+              aria-pressed={vellumEnabled}
+              aria-label={vellumEnabled ? '关闭硫酸纸保护膜模式' : '开启硫酸纸保护膜模式'}
+              onClick={toggleVellumMode}
             >
-              {vellumOpen ? <Eye size={14} /> : <EyeOff size={14} />}
-              <span>{vellumOpen ? '硫酸纸' : '已覆盖'}</span>
+              {vellumEnabled ? <EyeOff size={14} /> : <Eye size={14} />}
+              <span>{vellumEnabled ? '硫酸纸·开' : '硫酸纸'}</span>
             </button>
             <button
               type="button"
@@ -271,26 +295,21 @@ export function VintageAlbumStage({
                   <img src={photo.src || photo.thumbnail} alt={photo.title} decoding="async" draggable="false" />
                 </button>
 
-                {/* Delicate physical glassine vellum overlay with curled corner, sheen & cast shadow */}
-                <div className={`vt-vellum-shadow${vellumOpen ? ' is-lifted' : ''}`} aria-hidden="true" />
-                <button
-                  type="button"
-                  className={`vt-vellum-sheet${vellumOpen ? ' is-lifted' : ''}`}
-                  aria-label="轻触或左滑掀开硫酸纸查看照片"
-                  tabIndex={vellumOpen ? -1 : 0}
-                  onClick={() => { onHaptic?.('card-swipe'); setVellumOpen(true); }}
-                >
-                  <span className="vt-vellum-sheet__sheen" aria-hidden="true" />
-                  <span className="vt-vellum-sheet__label">轻触掀开硫酸纸</span>
-                  <span className="vt-vellum-sheet__curl" aria-hidden="true" />
-                </button>
-
                 <div className="vt-postmark" aria-hidden="true">
                   <span className="vt-postmark__ring">
                     <b>{postmarkCity}</b>
                     <em>{stampDate(photo)}</em>
                   </span>
                 </div>
+
+                {/* Real 60fps geometric corner-peel glassine vellum sheet */}
+                <VellumPageCurl
+                  photoKey={currentPhotoKey}
+                  peeled={currentPeeled}
+                  onPeelComplete={() => setPeeledKey(currentPhotoKey)}
+                  onSwipePrev={photos.length > 1 ? () => triggerFlip('prev', () => onMove(-1)) : undefined}
+                  onHaptic={() => onHaptic?.('card-swipe')}
+                />
               </div>
 
               <div className="vt-caption">
