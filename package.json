@@ -9,6 +9,7 @@
     "apk:debug": "bash android/build.sh debug",
     "build:android-web": "tsc -b && node android/build-web.mjs",
     "build:ios-web": "tsc -b && node ios/build-web.mjs",
+    "ota:pack": "node scripts/package-web-ota.mjs",
     "dev": "vite --host 0.0.0.0",
     "build": "tsc -b && vite build && node scripts/build-worker.mjs",
     "build:web": "tsc -b && vite build",

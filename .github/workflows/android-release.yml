@@ -127,13 +127,24 @@ jobs:
         shell: bash
         env:
           VERSION: ${{ steps.meta.outputs.version }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          NOTES: ${{ steps.meta.outputs.notes }}
           EXPECTED_SHA1: ${{ secrets.ANDROID_CERT_SHA1 }}
         run: |
           set -euo pipefail
           npm run apk
 
+          node scripts/package-web-ota.mjs \
+            --version "$VERSION" \
+            --tag "$TAG" \
+            --apk-tag "$TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --notes "$NOTES"
+
           APK_OUT="android/build/Shiguang-${VERSION}-signed.apk"
           SRC_OUT="android/build/Shiguang-${VERSION}-source.zip"
+          OTA_ZIP="android/build/web-bundle.zip"
+          OTA_MANIFEST="android/build/ota-manifest.json"
           cp -f "android/build/Shiguang-${VERSION}.apk" "$APK_OUT"
           git archive --format=zip --prefix="shiguang-android-${VERSION}/" HEAD -o "$SRC_OUT"
 
@@ -151,6 +162,7 @@ jobs:
 
           APK_SHA256="$(shasum -a 256 "$APK_OUT" | cut -d ' ' -f 1)"
           SRC_SHA256="$(shasum -a 256 "$SRC_OUT" | cut -d ' ' -f 1)"
+          OTA_SHA256="$(shasum -a 256 "$OTA_ZIP" | cut -d ' ' -f 1)"
           APK_SIZE="$(ls -lh "$APK_OUT" | awk '{print $5}')"
           SRC_SIZE="$(ls -lh "$SRC_OUT" | awk '{print $5}')"
 
@@ -162,6 +174,9 @@ jobs:
           echo "src_name=Shiguang-${VERSION}-source.zip" >> "$GITHUB_OUTPUT"
           echo "src_sha256=${SRC_SHA256}" >> "$GITHUB_OUTPUT"
           echo "src_size=${SRC_SIZE}" >> "$GITHUB_OUTPUT"
+          echo "ota_zip=${OTA_ZIP}" >> "$GITHUB_OUTPUT"
+          echo "ota_manifest=${OTA_MANIFEST}" >> "$GITHUB_OUTPUT"
+          echo "ota_sha256=${OTA_SHA256}" >> "$GITHUB_OUTPUT"
 
       - name: Publish GitHub Release
         id: release
@@ -177,6 +192,9 @@ jobs:
           SRC_PATH: ${{ steps.build.outputs.src_path }}
           SRC_NAME: ${{ steps.build.outputs.src_name }}
           SRC_SHA256: ${{ steps.build.outputs.src_sha256 }}
+          OTA_ZIP: ${{ steps.build.outputs.ota_zip }}
+          OTA_MANIFEST: ${{ steps.build.outputs.ota_manifest }}
+          OTA_SHA256: ${{ steps.build.outputs.ota_sha256 }}
         run: |
           set -euo pipefail
           BODY_FILE="$(mktemp)"
@@ -184,20 +202,22 @@ jobs:
           cat > "$BODY_FILE" <<EOF
           ${NOTES}
 
-          请登录有权限的 GitHub 账号下载。签名 APK 可覆盖安装此前的拾光安卓版本。
+          请登录有权限的 GitHub 账号下载。签名 APK 可覆盖安装此前的拾光安卓版本，已安装支持热更新的旧版本也可在设置内直接拉取 \`web-bundle.zip\`。
 
           - \`${APK_NAME}\` SHA-256: \`${APK_SHA256}\`
+          - \`web-bundle.zip\` SHA-256: \`${OTA_SHA256}\`
           - \`${SRC_NAME}\` SHA-256: \`${SRC_SHA256}\`
           EOF
 
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$APK_PATH" "$SRC_PATH" --clobber
-            gh release edit "$TAG" --title "拾光 Android ${VERSION}" --notes-file "$BODY_FILE" --draft=false
+            gh release upload "$TAG" "$APK_PATH" "$SRC_PATH" "$OTA_ZIP" "$OTA_MANIFEST" --clobber
+            gh release edit "$TAG" --title "拾光 Android ${VERSION}" --notes-file "$BODY_FILE" --latest --draft=false
           else
-            gh release create "$TAG" "$APK_PATH" "$SRC_PATH" \
+            gh release create "$TAG" "$APK_PATH" "$SRC_PATH" "$OTA_ZIP" "$OTA_MANIFEST" \
               --target "$GITHUB_SHA" \
               --title "拾光 Android ${VERSION}" \
-              --notes-file "$BODY_FILE"
+              --notes-file "$BODY_FILE" \
+              --latest
           fi
 
           RELEASE_URL="$(gh release view "$TAG" --json url --jq .url)"

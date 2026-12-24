@@ -124,6 +124,13 @@ public final class MainActivity extends Activity {
     private PosterExportBridge posterExport;
     private ReplayRecorder replayRecorder;
     private HapticFeedback haptics;
+    private WebOtaManager webOta;
+    private final Handler otaWatchdog = new Handler(Looper.getMainLooper());
+    private final Runnable otaBootTimeout = () -> {
+        if (webOta != null && webOta.rollbackUnconfirmedOnTimeout()) {
+            reloadWebBundle();
+        }
+    };
     private long replaySequence;
     private boolean activityResumed;
     private int pendingWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID;
@@ -316,7 +323,24 @@ public final class MainActivity extends Activity {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                     android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::back);
         }
+        webOta = new WebOtaManager(this, payload -> nativeEvent("album-ota-status", payload.toString()));
+        loadWebBundle();
+    }
+
+    private void loadWebBundle() {
+        otaWatchdog.removeCallbacks(otaBootTimeout);
+        if (webOta != null && webOta.beginBoot()) {
+            otaWatchdog.postDelayed(otaBootTimeout, 8000L);
+        }
         browser.loadUrl(LOCAL + "/");
+    }
+
+    private void reloadWebBundle() {
+        runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed() || browser == null) return;
+            browser.clearCache(true);
+            loadWebBundle();
+        });
     }
 
     @Override public void onConfigurationChanged(Configuration configuration) {
@@ -1072,6 +1096,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected synchronized void onDestroy() {
+        otaWatchdog.removeCallbacks(otaBootTimeout);
         if (haptics != null) haptics.cancelTrail();
         if (widgetAppOps != null) widgetAppOps.stopWatchingMode(widgetPermissionListener);
         Session old = session;
@@ -1278,7 +1303,7 @@ public final class MainActivity extends Activity {
             try {
                 if (request.isForMainFrame()) {
                     if (!url.equals(LOCAL + "/")) return failure(403);
-                    String html = new String(asset("index.html"), StandardCharsets.UTF_8);
+                    String html = new String(webAsset("index.html"), StandardCharsets.UTF_8);
                     return response("text/html", bytes(html.replace("__DEVICE_PATH__", active.path)
                             .replace("__DEVICE_PLATFORM__", "android")
                             .replace("__COLOR_SCHEME__", systemTheme())), MAIN_CSP);
@@ -1309,16 +1334,16 @@ public final class MainActivity extends Activity {
                         return response("font/otf", asset(path), null);
                     }
                     if (path.matches("assets/memory-poetry-[A-Za-z0-9_-]+\\.json")) {
-                        return response("application/json", getAssets().open(path), null);
+                        return response("application/json", openBundledAssetWithFallback(path, "memory-poetry-", ".json"), null);
                     }
                     if (path.matches("assets/memory-serif-[A-Za-z0-9_-]+\\.woff")) {
-                        return response("font/woff", getAssets().open(path), null);
+                        return response("font/woff", openBundledAssetWithFallback(path, "memory-serif-", ".woff"), null);
                     }
                     if (path.matches("assets/verse-serif-[A-Za-z0-9_-]+\\.woff2")) {
-                        return response("font/woff2", getAssets().open(path), null);
+                        return response("font/woff2", openBundledAssetWithFallback(path, "verse-serif-", ".woff2"), null);
                     }
                     if (!path.matches("assets/[A-Za-z0-9_.-]+\\.(js|css)")) return failure(404);
-                    return response(path.endsWith(".js") ? "text/javascript" : "text/css", asset(path), null);
+                    return response(path.endsWith(".js") ? "text/javascript" : "text/css", webAsset(path), null);
                 }
                 return failure(403);
             } catch (SecurityException e) { return failure(403); }
@@ -1799,6 +1824,7 @@ public final class MainActivity extends Activity {
     }
 
     private WebResourceResponse media(Session active, String route) throws Exception {
+        if (route.startsWith("ota-")) return otaMedia(route);
         if (route.startsWith("road-")) return roadMedia(active, route);
         if (route.equals("weather-status")) return json(weather.status().toString());
         if (route.equals("weather-log")) return json(weather.diagnostics().toString());
@@ -2114,6 +2140,92 @@ public final class MainActivity extends Activity {
                     .put("enabled", PhotoAddressLookup.available()).toString());
         }
         return failure(404);
+    }
+
+    private WebResourceResponse otaMedia(String route) {
+        WebOtaManager ota = webOta;
+        if (ota == null) return failure(404);
+        if ("ota-status".equals(route)) {
+            return json(ota.statusJson().toString());
+        }
+        if ("ota-ready".equals(route)) {
+            otaWatchdog.removeCallbacks(otaBootTimeout);
+            ota.confirmBootReady();
+            return json(ota.statusJson().toString());
+        }
+        if ("ota-check".equals(route)) {
+            ota.checkForUpdate(false);
+            return json(ota.statusJson().toString());
+        }
+        if ("ota-check-silent".equals(route)) {
+            ota.checkForUpdate(true);
+            return json(ota.statusJson().toString());
+        }
+        if ("ota-download".equals(route)) {
+            ota.downloadAndInstallLatest();
+            return json(ota.statusJson().toString());
+        }
+        if ("ota-reload".equals(route)) {
+            reloadWebBundle();
+            return json("{\"ok\":true}");
+        }
+        if ("ota-rollback".equals(route)) {
+            ota.rollbackToBuiltIn();
+            reloadWebBundle();
+            return json("{\"ok\":true}");
+        }
+        if ("ota-open-apk".equals(route)) {
+            String targetUrl = ota.latestApkReleaseUrl();
+            runOnUiThread(() -> {
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)));
+                } catch (Exception ignored) { }
+            });
+            return json("{\"ok\":true}");
+        }
+        if ("ota-mirror".equals(route) || route.startsWith("ota-mirror/")) {
+            String mirror = "";
+            if (route.startsWith("ota-mirror/")) {
+                String encoded = route.substring("ota-mirror/".length());
+                if (encoded.length() > 512 || !encoded.matches("[A-Za-z0-9_-]*={0,2}")) return failure(400);
+                if (!encoded.isEmpty()) {
+                    mirror = new String(Base64.decode(encoded, Base64.URL_SAFE | Base64.NO_WRAP), StandardCharsets.UTF_8);
+                }
+            }
+            if (!ota.setMirrorPrefix(mirror)) return failure(400);
+            return json(ota.statusJson().toString());
+        }
+        return failure(404);
+    }
+
+    private byte[] webAsset(String path) throws IOException {
+        WebOtaManager ota = webOta;
+        if (ota != null) {
+            byte[] override = ota.readActiveAsset(path);
+            if (override != null) return override;
+        }
+        return asset(path);
+    }
+
+    /**
+     * Opens a large built-in hashed asset (fonts, poetry corpus). If an OTA bundle references
+     * a different build hash than what is packaged in an older APK, falls back cleanly by prefix/suffix
+     * so cross-version Web OTA updates never 404 on static fonts or poetry data.
+     */
+    private InputStream openBundledAssetWithFallback(String path, String prefix, String suffix) throws IOException {
+        try {
+            return getAssets().open(path);
+        } catch (IOException missingExact) {
+            String[] names = getAssets().list("assets");
+            if (names != null) {
+                for (String name : names) {
+                    if (name.startsWith(prefix) && name.endsWith(suffix)) {
+                        return getAssets().open("assets/" + name);
+                    }
+                }
+            }
+            throw missingExact;
+        }
     }
 
     private byte[] asset(String path) throws IOException {

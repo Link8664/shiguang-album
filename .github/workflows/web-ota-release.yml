@@ -1,0 +1,121 @@
+name: Web OTA Hot Update
+
+on:
+  push:
+    tags:
+      - 'ota-*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '热更新版本号（例如 1.0.65.1，留空则使用当前版本 + 运行号）'
+        required: false
+        default: ''
+      notes:
+        description: '热更新说明（留空则使用最近提交说明）'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  web-ota:
+    name: Build & Publish Fast Web OTA Bundle
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Build Android mobile WebView bundle
+        run: npm run build:android-web
+
+      - name: Package Web OTA bundle & manifest
+        id: ota
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_NOTES: ${{ inputs.notes }}
+        run: |
+          set -euo pipefail
+          NATIVE_VER="$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' android/AndroidManifest.xml | head -n 1)"
+          NATIVE_CODE="$(sed -n 's/.*android:versionCode="\([0-9]*\)".*/\1/p' android/AndroidManifest.xml | head -n 1)"
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            TAG="${GITHUB_REF_NAME}"
+            OTA_VER="${TAG#ota-}"
+            OTA_VER="${OTA_VER#v}"
+          elif [[ -n "${INPUT_VERSION}" ]]; then
+            OTA_VER="${INPUT_VERSION#v}"
+            OTA_VER="${OTA_VER#ota-}"
+            TAG="ota-${OTA_VER}"
+          else
+            OTA_VER="${NATIVE_VER}.${GITHUB_RUN_NUMBER}"
+            TAG="ota-${OTA_VER}"
+          fi
+
+          NOTES="${INPUT_NOTES}"
+          if [[ -z "$NOTES" ]]; then
+            NOTES="$(git log -1 --pretty=%B)"
+          fi
+
+          node scripts/package-web-ota.mjs \
+            --version "$OTA_VER" \
+            --build "$NATIVE_CODE" \
+            --tag "$TAG" \
+            --apk-tag "v${NATIVE_VER}" \
+            --repo "$GITHUB_REPOSITORY" \
+            --notes "$NOTES"
+
+          OTA_SHA256="$(shasum -a 256 android/build/web-bundle.zip | cut -d ' ' -f 1)"
+          echo "version=${OTA_VER}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "sha256=${OTA_SHA256}" >> "$GITHUB_OUTPUT"
+          {
+            echo "notes<<EOF_NOTES"
+            printf '%s\n' "$NOTES"
+            echo "EOF_NOTES"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Publish Web OTA GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.ota.outputs.version }}
+          TAG: ${{ steps.ota.outputs.tag }}
+          SHA256: ${{ steps.ota.outputs.sha256 }}
+          NOTES: ${{ steps.ota.outputs.notes }}
+        run: |
+          set -euo pipefail
+          BODY_FILE="$(mktemp)"
+          trap 'rm -f "$BODY_FILE"' EXIT
+          cat > "$BODY_FILE" <<EOF
+          ${NOTES}
+
+          本发布为纯 Web 热更新包（约 600 KB），已在手机端「设置 → 应用更新与热更新」中支持一键热更新，无需重新安装 APK。
+
+          - \`web-bundle.zip\` SHA-256: \`${SHA256}\`
+          EOF
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" android/build/web-bundle.zip android/build/ota-manifest.json --clobber
+            gh release edit "$TAG" --title "拾光热更新 ${VERSION}" --notes-file "$BODY_FILE" --latest --draft=false
+          else
+            gh release create "$TAG" android/build/web-bundle.zip android/build/ota-manifest.json \
+              --target "$GITHUB_SHA" \
+              --title "拾光热更新 ${VERSION}" \
+              --notes-file "$BODY_FILE" \
+              --latest
+          fi

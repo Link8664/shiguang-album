@@ -698,3 +698,139 @@ body { background:#f5f6f1 }
   .trail-status { animation:none; }
   .day-photo,.trail-status .trail-preview,.trail-controls .trail-control { transition:none; }
 }
+
+/* Web OTA update panel inside Settings */
+.ota-panel {
+  margin-top: 10px;
+  padding: 12px 13px;
+  border-radius: 12px;
+  border: 1px solid var(--app-line);
+  background: var(--app-surface-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ota-panel__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.ota-panel__header strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--app-ink);
+}
+.ota-panel__header small {
+  display: block;
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--app-muted);
+}
+.ota-panel__check-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--app-line);
+  background: var(--app-surface);
+  color: var(--app-ink);
+  font-size: 12.5px;
+  font-weight: 500;
+  flex-shrink: 0;
+}
+.ota-panel__check-btn:disabled { opacity: .6; }
+.ota-panel__check-btn .is-spinning { animation: ota-spin 900ms linear infinite; }
+@keyframes ota-spin { to { transform: rotate(360deg); } }
+.ota-panel__msg {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--app-muted);
+}
+.ota-panel__msg--ota_available,
+.ota-panel__msg--ready_to_reload { color: var(--app-accent); font-weight: 500; }
+.ota-panel__msg--error,
+.ota-panel__msg--rolled_back { color: #b9382c; }
+.ota-panel__notes {
+  margin: 0;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: var(--app-surface);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--app-muted);
+  white-space: pre-wrap;
+}
+.ota-panel__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ota-panel__primary,
+.ota-panel__secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 13px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.ota-panel__primary {
+  border: none;
+  background: var(--app-accent);
+  color: var(--app-accent-ink, #fff);
+  flex: 1 1 auto;
+}
+.ota-panel__secondary {
+  border: 1px solid var(--app-line);
+  background: transparent;
+  color: var(--app-muted);
+}
+.ota-panel__mirror-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  align-self: flex-start;
+  padding: 2px 0;
+  border: none;
+  background: transparent;
+  color: var(--app-muted);
+  font-size: 12px;
+}
+.ota-panel__mirror-toggle svg { transition: transform 180ms ease; }
+.ota-panel__mirror-toggle svg.is-open { transform: rotate(180deg); }
+.ota-panel__mirror-box {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.ota-panel__mirror-box input {
+  flex: 1 1 160px;
+  min-width: 0;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--app-line);
+  background: var(--app-surface);
+  color: var(--app-ink);
+  font-size: 12px;
+}
+.ota-panel__mirror-box button {
+  padding: 7px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--app-line);
+  background: var(--app-surface);
+  color: var(--app-ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+.ota-panel__mirror-box small {
+  width: 100%;
+  font-size: 11.5px;
+  color: var(--app-muted);
+}

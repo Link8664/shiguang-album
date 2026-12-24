@@ -1,0 +1,5 @@
+{
+  "minNativeVersionCode": 66,
+  "minNativeApiLevel": 1,
+  "note": "仅在修改 android/src 原生桥接协议或 AndroidManifest 能力且 Web 前端强依赖新原生能力时递增 minNativeVersionCode / minNativeApiLevel；纯 UI 与逻辑迭代保持不变即可跨版本热更新。"
+}

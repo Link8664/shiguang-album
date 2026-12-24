@@ -98,6 +98,7 @@ import type { TrailMapContext, TrailWeatherKind } from './TrailMapContext';
 import { dateForDevice, MAP_TEXT_STORAGE_KEY, mapCelebrationLanguage, mapTextLanguage, mapTextReadouts, readMapTextPreferences, type MapTextPreferences } from './mapText';
 import { restoreNativePreferences } from './nativePreferences';
 import ChoiceSelect, { closeChoiceSelect } from './ChoiceSelect';
+import { OtaUpdatePanel, type OtaStatus } from './OtaUpdatePanel';
 import '../../src/styles.css';
 import './mobile.css';
 import './theme.css';
@@ -268,6 +269,36 @@ function App() {
   const [tidy, setTidy] = useState<CardTidyState>(() => loadCardTidyState());
   const [pendingTrash, setPendingTrash] = useState<Photo[]>([]);
   const [tidySheet, setTidySheet] = useState<'queue' | 'stats' | null>(null);
+  const [otaStatus, setOtaStatus] = useState<OtaStatus | null>(null);
+
+  useEffect(() => {
+    if (isiOS || !path) return;
+    let alive = true;
+    let checkTimer = 0;
+    const onOtaEvent = (event: Event) => {
+      const detail = (event as CustomEvent<OtaStatus>).detail;
+      if (alive && detail && typeof detail === 'object') setOtaStatus(detail);
+    };
+    window.addEventListener('album-ota-status', onOtaEvent);
+    void fetch(path + 'ota-ready', { cache: 'no-store' })
+      .then(res => (res.ok ? res.json() : null))
+      .then((data: OtaStatus | null) => {
+        if (!alive || !data || typeof data !== 'object') return;
+        setOtaStatus(data);
+        const sixHours = 6 * 60 * 60 * 1000;
+        if (!data.lastCheck || Date.now() - data.lastCheck > sixHours) {
+          checkTimer = window.setTimeout(() => {
+            void fetch(path + 'ota-check-silent', { cache: 'no-store' }).catch(() => {});
+          }, 4000);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+      window.clearTimeout(checkTimer);
+      window.removeEventListener('album-ota-status', onOtaEvent);
+    };
+  }, [path]);
   const [trashBusy, setTrashBusy] = useState(false);
   const [tidyNotice, setTidyNotice] = useState('');
   const [lastTidied, setLastTidied] = useState<Photo | null>(null);
@@ -2486,6 +2517,7 @@ function App() {
         <a className="native-setting-row" href={path + 'settings'}>{t('setting.photoPerm')} <ChevronRight size={18}/></a>
         <a className="native-setting-row" href={path + 'address-settings'}>{t('setting.addressConsent')} <span className="settings-row-status">{access?.addressConsent ? '已授权' : '未授权'}<ChevronRight size={18}/></span></a>
         <a className="native-setting-row" href={path + 'weather-source'}>{t('setting.weatherSource')} <ChevronRight size={18}/></a>
+        {!isiOS && <OtaUpdatePanel path={path} status={otaStatus} onStatus={setOtaStatus}/>}
         <MapDiagnostics path={path} direct={mapConfigured} entries={mapLog} providerLabel={mapProviderLabel}/>
       </div>
     </details>
