@@ -89,6 +89,7 @@ const traditional: Record<string, string> = {
   腊: '臘', 妇: '婦', 树: '樹', 费: '費', 权: '權', 儿: '兒', 党: '黨', 军: '軍', 师: '師',
   万: '萬', 圣: '聖', 诞: '誕', 学: '學', 亲: '親', 残: '殘', 云: '雲', 阴: '陰', 雾: '霧', 冻: '凍',
   阵: '陣', 气: '氣', 温: '溫', 农: '農', 历: '曆', 闰: '閏',
+  惊: '驚', 蛰: '蟄', 满: '滿', 种: '種', 处: '處',
   广: '廣', 东: '東', 苏: '蘇', 宁: '寧', 辽: '遼', 滨: '濱', 陕: '陝', 贵: '貴', 内: '內', 壮: '壯',
   维: '維', 尔: '爾', 区: '區', 门: '門', 台: '臺', 湾: '灣',
   乌: '烏', 齐: '齊', 兰: '蘭', 银: '銀', 郑: '鄭', 济: '濟', 长: '長',
@@ -97,7 +98,9 @@ const traditional: Record<string, string> = {
 };
 
 export function mapTextLanguage(text: string, language: MapTextLanguage) {
-  return language === 'zh-Hant' ? Array.from(text, char => traditional[char] ?? char).join('') : text;
+  if (language !== 'zh-Hant') return text;
+  const normalized = text.replace(/谷雨/g, '穀雨');
+  return Array.from(normalized, char => traditional[char] ?? char).join('');
 }
 
 export function mapCelebrationLanguage(item: Celebration, language: MapTextLanguage): Celebration {

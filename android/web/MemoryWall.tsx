@@ -7,13 +7,15 @@ import PhotoMemoryArtwork from './PhotoMemoryArtwork';
 import { captureDay } from './photoDay';
 import { memoryVariation, type MemoryGroup, type MemoryKind } from './randomMemories';
 import MemoryWallRow from './MemoryWallRow';
+import { useLocale } from './i18n';
+import { tx, type ExtraI18nKey } from './i18nExtra';
 
 export type MemoryWallFilter = 'all' | MemoryKind;
-const memoryWallFilters: { value: MemoryWallFilter; label: string }[] = [
-  { value: 'all', label: '全部' },
-  { value: 'day', label: '日期' },
-  { value: 'city', label: '城市' },
-  { value: 'region', label: '省份' },
+const memoryWallFilters: { value: MemoryWallFilter; key: ExtraI18nKey }[] = [
+  { value: 'all', key: 'wall.all' },
+  { value: 'day', key: 'wall.day' },
+  { value: 'city', key: 'wall.city' },
+  { value: 'region', key: 'wall.region' },
 ];
 const pageSize = 24;
 const rowSize = (total: number) => Math.max(2, Math.min(6, Math.ceil(total / 3)));
@@ -121,6 +123,7 @@ export function MemoryWall({ groups, filter, anchor, seed, hidden, blocked, redu
   onMap: () => void;
   onSettings: () => void;
 }) {
+  const { locale } = useLocale();
   const [menu, setMenu] = useState(false);
   const [paused, setPaused] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -147,24 +150,24 @@ export function MemoryWall({ groups, filter, anchor, seed, hidden, blocked, redu
       if (menu && event.key === 'Escape') { event.preventDefault(); closeMenu(); }
     }}>
       <button type="button" ref={trigger} className="memory-wall-menu__trigger" aria-expanded={menu}
-        aria-label={menu ? '收起回忆墙菜单' : '打开回忆墙菜单'} data-close-memory-wall-menu={menu || undefined}
+        aria-label={tx(locale, 'home.menu')} data-close-memory-wall-menu={menu || undefined}
         onClick={() => setMenu(!menu)}>{menu ? <X size={19}/> : <Ellipsis size={23}/>}</button>
       <div className="memory-wall-menu__panel" inert={!menu}>
         <div className="memory-wall-menu__bar">
-          <button type="button" data-back-random-home aria-label="返回抽取照片" onClick={onBack}><ArrowLeft size={19}/></button>
-          <h1>回忆墙</h1>
-          {ordered.length > 1 && !reducedMotion && <button type="button" aria-label={paused ? '继续流动' : '暂停流动'}
+          <button type="button" data-back-random-home aria-label={tx(locale, 'chooser.backToPhotos')} onClick={onBack}><ArrowLeft size={19}/></button>
+          <h1>{tx(locale, 'wall.title')}</h1>
+          {ordered.length > 1 && !reducedMotion && <button type="button" aria-label={paused ? 'Play' : 'Pause'}
             onClick={() => { setPaused(!paused); closeMenu(); }}>{paused ? <Play size={17}/> : <Pause size={17}/>}</button>}
-          <button type="button" aria-label="地图相册" onClick={onMap}><MapIcon size={18}/></button>
-          <button type="button" aria-label="设置" onClick={() => { setMenu(false); onSettings(); }}><Settings size={18}/></button>
+          <button type="button" aria-label={tx(locale, 'home.map')} onClick={onMap}><MapIcon size={18}/></button>
+          <button type="button" aria-label={tx(locale, 'chooser.openSettings')} onClick={() => { setMenu(false); onSettings(); }}><Settings size={18}/></button>
         </div>
-        <nav className="memory-wall__filters" aria-label="回忆分组">
+        <nav className="memory-wall__filters" aria-label={tx(locale, 'wall.title')}>
           {memoryWallFilters.map(option => <button type="button" key={option.value} aria-pressed={filter === option.value}
-            onClick={() => { onFilter(option.value); closeMenu(); }}>{option.label}</button>)}
+            onClick={() => { onFilter(option.value); closeMenu(); }}>{tx(locale, option.key)}</button>)}
         </nav>
       </div>
     </div>}
-    <WallScroll key={filter} items={ordered} hidden={hidden} animation label="回忆墙" onNear={readWeather}
+    <WallScroll key={filter} items={ordered} hidden={hidden} animation label={tx(locale, 'wall.title')} onNear={readWeather}
       onInteract={menu ? () => setMenu(false) : undefined}>{(limit, near) =>
     ordered.length ? <div className="memory-wall__sheets">{wallRows(ordered, limit).map((row, index) =>
       <MemoryWallRow key={row[0].id} index={index} count={row.length} stopped={Boolean(paused || menu || blocked || hidden || reducedMotion)}>
@@ -182,10 +185,10 @@ export function MemoryWall({ groups, filter, anchor, seed, hidden, blocked, redu
             previewEdge={near.has(group.id) ? (wide ? 1152 : 640) : undefined} eager={index < 3 && column < 2}/>;
           return copy ? <div key={group.id} {...attrs}>{art}</div>
             : <button type="button" key={group.id} {...attrs}
-              aria-label={`${memoryGroupTitle(group)}，${group.photos.length} 张照片`}>{art}</button>;
+              aria-label={`${memoryGroupTitle(group)}, ${tx(locale, 'home.photosCountFull', { n: group.photos.length })}`}>{art}</button>;
         })}
       </MemoryWallRow>)}</div>
-      : <p className="memory-wall__empty" role="status">{filter === 'day' ? '当前相册没有符合条件的拍摄日期' : '当前相册暂无可归组的地点'}</p>
+      : <p className="memory-wall__empty" role="status">{filter === 'day' ? tx(locale, 'wall.emptyDay') : tx(locale, 'wall.emptyPlace')}</p>
     }</WallScroll>
   </>;
 }

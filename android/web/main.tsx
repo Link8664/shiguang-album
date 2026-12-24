@@ -75,6 +75,7 @@ import {
   type ColorSchemeMode, type Skin,
 } from './skin';
 import { localeOptions, useLocale, type LocalePreference } from './i18n';
+import { localizeFestivalName, tx, type ExtraI18nKey } from './i18nExtra';
 import { InfoTipButton, InfoTipPopover } from './SettingInfoTip';
 import { usePageSwipe } from './usePageSwipe';
 import BubbleSettings from './BubbleSettings.tsx';
@@ -91,7 +92,7 @@ import TripConnections from './TripConnections';
 import { readPlaybackRouteMode, usePlaybackRoutes, type PlaybackRouteMode } from './usePlaybackRoutes';
 import { ROAD_MOVE_LIMITS, readRoadMoveLimit, roadMotionDuration } from './routeMotion';
 import { contextDay, contextWeatherTarget, photoCelebrations, celebrationLabel, mapCelebrationLabel, trailCelebrations, weatherStatusLabel } from './weatherDisplay';
-import { calendarText, FESTIVAL_SELECTION_KEY, readFestivalSelection } from './photoContext';
+import { calendarText, FESTIVAL_SELECTION_KEY, isSolarTermLocale, readFestivalSelection } from './photoContext';
 import { usePhotoWeather } from './usePhotoWeather';
 import { useBirthdayDates } from './useBirthdayDates';
 import type { TrailMapContext, TrailWeatherKind } from './TrailMapContext';
@@ -234,10 +235,32 @@ function App() {
       return next;
     });
   };
+  const { preference: localePref, locale, setPreference: setLocalePref, t } = useLocale();
   const mapProvider = access?.mapProvider ?? (isiOS ? 'apple' : 'amap');
-  const mapProviderLabel = mapProvider === 'amap' ? '高德地图'
-    : mapProvider === 'google' ? '谷歌地图'
-    : mapProvider === 'apple' ? '苹果地图' : '离线地图';
+  const mapProviderLabel = mapProvider === 'amap' ? tx(locale, 'map.provider.amap')
+    : mapProvider === 'google' ? tx(locale, 'map.provider.google')
+    : mapProvider === 'apple' ? tx(locale, 'map.provider.apple') : tx(locale, 'map.provider.offline');
+  const localizedMapStyleOptions = MAP_STYLE_OPTIONS.map(opt => ({
+    value: opt.value,
+    label: tx(locale, `map.style.${opt.value}` as ExtraI18nKey),
+  }));
+  const localizedGoogleElements = GOOGLE_MAP_ELEMENT_ITEMS.map(item => ({
+    key: item.key,
+    label: tx(locale, `map.el.${item.key}` as ExtraI18nKey),
+  }));
+  const localizedRandomLocationChoices = randomLocationChoices.map(opt => ({
+    value: opt.value,
+    label: tx(locale, `random.loc.${opt.value}` as ExtraI18nKey),
+  }));
+  const localizedRandomCountChoices = randomCountChoices.map(opt => ({
+    value: opt.value,
+    label: tx(locale, `random.cnt.${opt.value}` as ExtraI18nKey),
+  }));
+  const localizedRouteOptions = routeOptions.map(opt => ({
+    value: opt.value,
+    label: opt.value === 'car' ? tx(locale, 'route.car')
+      : opt.value === 'foot' ? tx(locale, 'route.foot') : tx(locale, 'route.photo'),
+  }));
   const mapStyleAvailable = online && mapConfigured && mapProvider !== 'offline';
   const chooseMapStyle = (value: string) => {
     const style = readMapStyle(value);
@@ -263,7 +286,6 @@ function App() {
   const [skinTransition, setSkinTransition] = useState<{ skin: Skin; key: number } | null>(null);
   const [colorSchemeMode, setColorSchemeMode] = useState<ColorSchemeMode>(readColorSchemeMode);
   const [resolvedDark, setResolvedDark] = useState(() => root.dataset.colorScheme === 'dark');
-  const { preference: localePref, locale, setPreference: setLocalePref, t } = useLocale();
   const [openInfoTip, setOpenInfoTip] = useState<string | null>(null);
   const toggleInfoTip = (id: string) => setOpenInfoTip(cur => cur === id ? null : id);
   const [tidy, setTidy] = useState<CardTidyState>(() => loadCardTidyState());
@@ -1651,13 +1673,30 @@ function App() {
   }, [birthdayEnabled, preview, mapContextPhoto, routeBirthdayYears]);
   const birthdayData = useBirthdayDates(path, birthdayEnabled, activePage, birthdayYears, birthdayRefresh);
   const birthdays = birthdayData.dates;
+  const allowSolarTerms = isSolarTermLocale(locale);
   const festivalFilter = showFestivals && (festivalSelection ?? true);
+  const formatCelebrationItem = (item: { id: string; label: string }) => {
+    if (item.id.startsWith('birthday:')) return item;
+    if (locale === 'zh-CN' || locale === 'zh-TW') {
+      const targetLang = locale === 'zh-TW' ? 'zh-Hant' : mapText.language;
+      return mapCelebrationLanguage(item, targetLang);
+    }
+    return { ...item, label: localizeFestivalName(item.label, locale) };
+  };
   const milestones = useMemo(() => tripStops && (showFestivals || birthdayEnabled)
-    ? trailCelebrations(tripStops, festivalFilter, birthdays) : [], [tripStops, showFestivals, festivalFilter, birthdayEnabled, birthdays]);
-  const localizedCelebrations = (photo: Photo) => photoCelebrations(photo, festivalFilter, birthdays)
-    .map(item => mapCelebrationLanguage(item, mapText.language));
+    ? trailCelebrations(tripStops, festivalFilter, birthdays, allowSolarTerms).map(m => ({
+      ...m,
+      label: m.label.split(' · ').map(part => localizeFestivalName(part, locale)).join(' · '),
+    })) : [], [tripStops, showFestivals, festivalFilter, birthdayEnabled, birthdays, allowSolarTerms, locale]);
+  const localizedCelebrations = (photo: Photo) => photoCelebrations(photo, festivalFilter, birthdays, allowSolarTerms)
+    .map(formatCelebrationItem);
   const mapCelebration = mapContextPhoto
-    ? mapCelebrationLabel(photoCelebrations(mapContextPhoto, festivalFilter, birthdays), mapText.language) : undefined;
+    ? (allowSolarTerms
+      ? mapCelebrationLabel(photoCelebrations(mapContextPhoto, festivalFilter, birthdays, true), locale === 'zh-TW' ? 'zh-Hant' : mapText.language)
+      : celebrationLabel(photoCelebrations(mapContextPhoto, festivalFilter, birthdays, false)
+        .filter(item => !item.id.startsWith('holiday-break:'))
+        .map(formatCelebrationItem)))
+    : undefined;
   const mapWeatherState = photoWeather.stateFor(mapContextPhoto);
   const mapWeather = mapWeatherVisible ? mapWeatherState.display : undefined;
   const weatherActivationUrl = isiOS && access?.allowed && access.location && !weatherEnabled ? path + 'weather-toggle' : undefined;
@@ -1678,7 +1717,8 @@ function App() {
     weatherOpacity: mapWeatherOpacity / 100,
     festivalSelection: festivalSelection ?? true,
     nativeMapDark,
-  }), [mapText, weatherEnabled, mapWeatherVisible, showFestivals, mapWeatherOpacity, festivalSelection, nativeMapDark]);
+    includeSolarTerms: allowSolarTerms,
+  }), [mapText, weatherEnabled, mapWeatherVisible, showFestivals, mapWeatherOpacity, festivalSelection, nativeMapDark, allowSolarTerms]);
   const displayDay = displayStop ? contextDay(displayStop.photo)?.date : undefined;
   const localDay = displayDay && displayDay !== displayStop?.photo.takenAt.slice(0, 10) ? displayDay : undefined;
   const displayCelebration = displayStop ? celebrationLabel(localizedCelebrations(displayStop.photo)) : undefined;
@@ -2046,49 +2086,49 @@ function App() {
         <span className="album-cover">{cover && (activePrivacyCover ? <PrivacyCoverArtwork cover={activePrivacyCover}/>
           : <img loading="lazy" decoding="async" alt="" src={cover}/>)}
           {album?.id === item.id && !geoAlbumId && <Check size={18}/>}</span>
-        <span>{albumName(item)}</span><small>{item.count.toLocaleString()} 张</small>
+        <span>{albumName(item)}</span><small>{tx(locale, 'common.photosCount', { n: item.count.toLocaleString() })}</small>
       </button>
       <button type="button" className="album-pin-button" aria-pressed={isPinned}
-        aria-label={isPinned ? `取消默认相册 ${albumName(item)}` : `将${albumName(item)}设为启动默认相册`}
-        title={isPinned ? '当前默认相册（点击改为记住上次浏览）' : '设为启动默认相册'}
+        aria-label={albumName(item)}
+        title={isPinned ? tx(locale, 'chooser.defaultBadge') : tx(locale, 'chooser.pinFixed')}
         onClick={() => updateDefaultAlbum(isPinned ? { mode: 'last', albumId: 'all' } : { mode: 'fixed', albumId: item.id })}>
-        <Pin size={13}/>{isPinned && <span>默认</span>}
+        <Pin size={13}/>{isPinned && <span>{tx(locale, 'chooser.defaultBadge')}</span>}
       </button>
     </div>;
   };
   const allDefaultChoices = [...(albums ?? []), ...samples];
   const albumControls = <>
-    {(!access || (access.allowed && !albums)) && !error && <p role="status">正在打开相册…</p>}
+    {(!access || (access.allowed && !albums)) && !error && <p role="status">{tx(locale, 'chooser.openLoading')}</p>}
     {access && !access.allowed && <div className="intro-card">
-      <Images size={30}/><h2>重温走过的每一程</h2>
-      <p>授权后直接打开所有照片。照片只在本机读取，显示拍摄地点需要照片位置权限。</p>
-      <a className="authorize" href={path + 'request'}>允许访问照片</a>
-      {denied && <p>尚未获得照片权限。可重试，或<a href={path + 'settings'}>前往系统设置</a>。</p>}
+      <Images size={30}/><h2>{tx(locale, 'chooser.introTitle')}</h2>
+      <p>{tx(locale, 'chooser.introDesc')}</p>
+      <a className="authorize" href={path + 'request'}>{tx(locale, 'chooser.allowPhotos')}</a>
+      {denied && <p>{tx(locale, 'chooser.deniedPrefix')}<a href={path + 'settings'}>{tx(locale, 'chooser.systemSettings')}</a></p>}
     </div>}
-    {!album && error && <p role="alert">{error} <button onClick={() => setReload(v => v + 1)}>重试</button></p>}
+    {!album && error && <p role="alert">{error} <button onClick={() => setReload(v => v + 1)}>{tx(locale, 'common.retry')}</button></p>}
     {access?.allowed && albums && <>
       <div className="access-line">
-        <a href={path + 'refresh'}>刷新相册</a>
-        {access.partial ? <a href={path + 'request'}>更改已选照片</a> : <a href={path + 'settings'}>管理权限</a>}
+        <a href={path + 'refresh'}>{tx(locale, 'chooser.refresh')}</a>
+        {access.partial ? <a href={path + 'request'}>{tx(locale, 'chooser.changeSelected')}</a> : <a href={path + 'settings'}>{tx(locale, 'chooser.permissions')}</a>}
       </div>
       <div className="default-album-bar">
-        <span>启动时打开</span>
-        <div className="default-album-pills" role="group" aria-label="启动默认相册方式">
-          <button type="button" aria-pressed={defaultAlbumPref.mode === 'last'} onClick={() => updateDefaultAlbum({ mode: 'last', albumId: defaultAlbumPref.albumId })}>记住上次</button>
+        <span>{tx(locale, 'chooser.startupLabel')}</span>
+        <div className="default-album-pills" role="group" aria-label={tx(locale, 'chooser.startupLabel')}>
+          <button type="button" aria-pressed={defaultAlbumPref.mode === 'last'} onClick={() => updateDefaultAlbum({ mode: 'last', albumId: defaultAlbumPref.albumId })}>{tx(locale, 'chooser.rememberLast')}</button>
           <button type="button" aria-pressed={defaultAlbumPref.mode === 'fixed'} onClick={() => updateDefaultAlbum({ mode: 'fixed', albumId: album?.id || defaultAlbumPref.albumId || 'all' })}>
-            {defaultAlbumPref.mode === 'fixed' ? `固定：${albumName(allDefaultChoices.find(a => a.id === defaultAlbumPref.albumId) ?? { id: 'all', name: '所有照片', count: 0 })}` : '固定相册'}
+            {defaultAlbumPref.mode === 'fixed' ? tx(locale, 'chooser.pinned', { name: albumName(allDefaultChoices.find(a => a.id === defaultAlbumPref.albumId) ?? { id: 'all', name: tx(locale, 'common.allPhotos'), count: 0 }) }) : tx(locale, 'chooser.pinFixed')}
           </button>
         </div>
       </div>
-      {access.partial && <p>仅显示已授权的照片</p>}
-      {!access.location && <p>未获照片位置权限。<a href={path + 'request'}>申请位置权限</a></p>}
-      {albums.length ? <div className="album-group">{albums.map(listItem)}</div> : <p>没有可访问的照片</p>}
+      {access.partial && <p>{tx(locale, 'chooser.partialNotice')}</p>}
+      {!access.location && <p>{tx(locale, 'chooser.noLocation')}<a href={path + 'request'}>{tx(locale, 'chooser.requestLocation')}</a></p>}
+      {albums.length ? <div className="album-group">{albums.map(listItem)}</div> : <p>{tx(locale, 'chooser.noPhotos')}</p>}
     </>}
-    {access && (!access.allowed || albums) && <><h2>示例相册</h2><div className="album-group">{samples.map(listItem)}</div></>}
+    {access && (!access.allowed || albums) && <><h2>{tx(locale, 'chooser.sampleAlbums')}</h2><div className="album-group">{samples.map(listItem)}</div></>}
   </>;
-  const chooser = (albumPickerOpen || !album) && <section className="chooser album-picker-panel" aria-label="选择相册" inert={panel || cacheOpen || roadOpen}>
-    <header><AlbumMark className="settings-brand-mark"/><strong>{album ? '选择相册' : '拾光'}</strong>
-      <button className="icon-button" aria-label={album ? '返回照片' : '进入设置'} onClick={() => album ? setAlbumPickerOpen(false) : openSettings()}>{album ? <X/> : <Settings/>}</button>
+  const chooser = (albumPickerOpen || !album) && <section className="chooser album-picker-panel" aria-label={tx(locale, 'chooser.title')} inert={panel || cacheOpen || roadOpen}>
+    <header><AlbumMark className="settings-brand-mark"/><strong>{album ? tx(locale, 'chooser.title') : tx(locale, 'app.name')}</strong>
+      <button className="icon-button" aria-label={album ? tx(locale, 'chooser.backToPhotos') : tx(locale, 'chooser.openSettings')} onClick={() => album ? setAlbumPickerOpen(false) : openSettings()}>{album ? <X/> : <Settings/>}</button>
     </header>
     {albumControls}
   </section>;
@@ -2158,7 +2198,7 @@ function App() {
           <div className="default-album-setting">
             <span className="setting-label-wrap">{t('setting.defaultAlbum')} {tipBtn('tip.defaultAlbum')}</span>
             <ChoiceSelect id="default-album-select" label={t('setting.defaultAlbum')} value={defaultAlbumPref.mode === 'last' ? '__last__' : defaultAlbumPref.albumId}
-              options={[{ value: '__last__', label: t('setting.defaultAlbum.last') }, ...allDefaultChoices.map(item => ({ value: item.id, label: `${albumName(item)}（${item.count.toLocaleString()} 张）` }))]}
+              options={[{ value: '__last__', label: t('setting.defaultAlbum.last') }, ...allDefaultChoices.map(item => ({ value: item.id, label: `${albumName(item)} (${tx(locale, 'common.photosCount', { n: item.count.toLocaleString() })})` }))]}
               onOpenChange={setChoiceOpen} onChange={value => {
                 if (value === '__last__') updateDefaultAlbum({ mode: 'last', albumId: defaultAlbumPref.albumId });
                 else updateDefaultAlbum({ mode: 'fixed', albumId: value });
@@ -2201,33 +2241,36 @@ function App() {
               <ChoiceSelect label={t('setting.mapProvider')} value={online ? mapProvider : 'offline'} onOpenChange={setChoiceOpen}
                 options={access.mapProviders.map(provider => ({
                   value: provider,
-                  label: provider === 'offline' ? '离线地图' : provider === 'apple' ? '苹果地图' : provider === 'google' ? '谷歌地图' : '高德地图',
+                  label: provider === 'offline' ? tx(locale, 'map.provider.offline')
+                    : provider === 'apple' ? tx(locale, 'map.provider.apple')
+                    : provider === 'google' ? tx(locale, 'map.provider.google')
+                    : tx(locale, 'map.provider.amap'),
                   disabled: (provider === 'amap' && !access.amapConfigured) || (provider === 'google' && !access.googleConfigured),
                 }))}
                 onChange={value => {
                   stopPlayback(); clearArea(); setMapError('');
                   void fetch(path + 'map-preference/' + value, { cache: 'no-store' }).then(response => {
                     if (response.ok) setReload(current => current + 1);
-                    else setMapError('地图尚未完成配置');
-                  }).catch(() => setMapError('地图切换失败'));
+                    else setMapError(tx(locale, 'map.notConfigured'));
+                  }).catch(() => setMapError(tx(locale, 'map.switchFailed')));
                 }}/>
             </div>
             {tipBox('tip.mapProvider')}
-            {access.mapProviders.includes('amap') && <p><a href={path + 'map-settings'}>{access.amapConfigured ? '高德地图授权密钥' : (isiOS ? '配置高德地图（备用）' : '配置高德地图')}</a></p>}
-            {access.mapProviders.includes('google') && <p><a href={path + 'google-map-settings'}>{access.googleConfigured ? '谷歌地图 API Key' : '配置谷歌地图'}</a></p>}
+            {access.mapProviders.includes('amap') && <p><a href={path + 'map-settings'}>{access.amapConfigured ? tx(locale, 'map.amapKey') : (isiOS ? tx(locale, 'map.amapConfigBackup') : tx(locale, 'map.amapConfig'))}</a></p>}
+            {access.mapProviders.includes('google') && <p><a href={path + 'google-map-settings'}>{access.googleConfigured ? tx(locale, 'map.googleKey') : tx(locale, 'map.googleConfig')}</a></p>}
           </> : <>
-            <label><span className="setting-label-wrap">使用高德地图 {tipBtn('tip.mapProvider')}</span><input type="checkbox" checked={online} disabled={!mapConfigured} onChange={event => {
+            <label><span className="setting-label-wrap">{tx(locale, 'map.useAmap')} {tipBtn('tip.mapProvider')}</span><input type="checkbox" checked={online} disabled={!mapConfigured} onChange={event => {
               const enabled = event.target.checked;
               setOnline(enabled); stopPlayback(); clearArea(); setMapError('');
               void fetch(path + 'map-preference/' + (enabled ? 'online' : 'offline'), { cache: 'no-store' }).catch(() => {});
             }}/></label>
             {tipBox('tip.mapProvider')}
-            <p><a href={path + 'map-settings'}>{mapConfigured ? '高德地图授权密钥' : '配置高德地图'}</a></p>
+            <p><a href={path + 'map-settings'}>{mapConfigured ? tx(locale, 'map.amapKey') : tx(locale, 'map.amapConfig')}</a></p>
           </>}
           {mapStyleAvailable && <>
             <div className="map-style-setting">
               <span className="setting-label-wrap">{t('setting.mapStyle')} {tipBtn('tip.mapStyle')}</span>
-              <ChoiceSelect label={t('setting.mapStyle')} value={mapStyle} options={MAP_STYLE_OPTIONS}
+              <ChoiceSelect label={t('setting.mapStyle')} value={mapStyle} options={localizedMapStyleOptions}
                 onOpenChange={setChoiceOpen} onChange={chooseMapStyle}/>
             </div>
             {tipBox('tip.mapStyle')}
@@ -2236,15 +2279,15 @@ function App() {
             <span className="setting-label-wrap">{t('setting.googleElements')} {tipBtn('tip.googleElements')}</span>
             {tipBox('tip.googleElements')}
             <div className="random-home-settings__marks" role="group" aria-label={t('setting.googleElements')}>
-              {GOOGLE_MAP_ELEMENT_ITEMS.map(({ key, label }) => <button key={key} type="button"
+              {localizedGoogleElements.map(({ key, label }) => <button key={key} type="button"
                 aria-pressed={googleMapElements[key]} onClick={() => updateGoogleMapElement(key)}>{label}</button>)}
             </div>
           </div>}
           {mapError && <p role="alert">{mapError}</p>}
           {coordinateProgress && coordinateProgress.total > 0 && <div className="settings-progress">
-            <span>照片位置整理</span><strong>{coordinateProgress.resolved.toLocaleString()} / {coordinateProgress.total.toLocaleString()}</strong>
+            <span>{tx(locale, 'map.coordProgress')}</span><strong>{coordinateProgress.resolved.toLocaleString()} / {coordinateProgress.total.toLocaleString()}</strong>
             <progress value={coordinateProgress.resolved} max={coordinateProgress.total}/>
-            <small>已定位 {coordinateProgress.located.toLocaleString()} 张</small>
+            <small>{tx(locale, 'map.coordLocated', { n: coordinateProgress.located.toLocaleString() })}</small>
           </div>}
         </div>}
         <div className="setting-block">
@@ -2281,7 +2324,7 @@ function App() {
         <div className="setting-block">
           <div className="default-album-setting">
             <span className="setting-label-wrap">{t('setting.randomLocation')} {tipBtn('tip.randomLocation')}</span>
-            <ChoiceSelect label={t('setting.randomLocation')} value={randomPreferences.location} options={randomLocationChoices} onOpenChange={setChoiceOpen}
+            <ChoiceSelect label={t('setting.randomLocation')} value={randomPreferences.location} options={localizedRandomLocationChoices} onOpenChange={setChoiceOpen}
               onChange={value => {
                 const option = randomLocationChoices.find(choice => choice.value === value);
                 if (option) setRandomPreferences({ ...randomPreferences, location: option.value });
@@ -2292,7 +2335,7 @@ function App() {
         <div className="setting-block">
           <div className="default-album-setting">
             <span className="setting-label-wrap">{t('setting.randomCount')} {tipBtn('tip.randomCount')}</span>
-            <ChoiceSelect label={t('setting.randomCount')} value={randomPreferences.count} options={randomCountChoices} onOpenChange={setChoiceOpen}
+            <ChoiceSelect label={t('setting.randomCount')} value={randomPreferences.count} options={localizedRandomCountChoices} onOpenChange={setChoiceOpen}
               onChange={value => {
                 const option = randomCountChoices.find(choice => choice.value === value);
                 if (option) setRandomPreferences({ ...randomPreferences, count: option.value });
@@ -2304,7 +2347,11 @@ function App() {
           <div className="default-album-setting">
             <span className="setting-label-wrap">{t('setting.coverMarks')} {tipBtn('tip.coverMarks')}</span>
             <div className="random-home-settings__marks" role="group" aria-label={t('setting.coverMarks')}>
-              {([{ key: 'place', label: '地点' }, { key: 'season', label: '季节' }, { key: 'weather', label: '天气' }] as const)
+              {([
+                { key: 'place', label: tx(locale, 'cover.place') },
+                { key: 'season', label: tx(locale, 'cover.season') },
+                { key: 'weather', label: tx(locale, 'cover.weather') },
+              ] as const)
                 .map(({ key, label }) => <button key={key} type="button" aria-pressed={randomPreferences[key]}
                   onClick={() => setRandomPreferences({ ...randomPreferences, [key]: !randomPreferences[key] })}>{label}</button>)}
             </div>
@@ -2342,7 +2389,7 @@ function App() {
         <div className="setting-block">
           <div className="native-setting-row context-route-setting">
             <span className="setting-label-wrap">{t('setting.routeMode')} {tipBtn('tip.routeMode')}</span>
-            <ChoiceSelect label={t('setting.routeMode')} value={routeMode} options={routeOptions} onOpenChange={setChoiceOpen}
+            <ChoiceSelect label={t('setting.routeMode')} value={routeMode} options={localizedRouteOptions} onOpenChange={setChoiceOpen}
               onChange={value => choosePlaybackRoute(readPlaybackRouteMode(value))}/>
           </div>
           {tipBox('tip.routeMode')}
@@ -2359,7 +2406,7 @@ function App() {
         <div className="native-setting-row context-route-setting">
           <span>{t('setting.roadMoveLimit')}</span>
           <ChoiceSelect label={t('setting.roadMoveLimit')} value={String(roadMoveLimit)} disabled={!roadFollowing} onOpenChange={setChoiceOpen}
-            options={ROAD_MOVE_LIMITS.map(limit => ({ value: String(limit), label: `${limit / 1000} 秒` }))} onChange={value => {
+            options={ROAD_MOVE_LIMITS.map(limit => ({ value: String(limit), label: tx(locale, 'common.seconds', { n: limit / 1000 }) }))} onChange={value => {
               const limit = readRoadMoveLimit(value);
               setRoadMoveLimit(limit); localStorage.setItem('shiguang-road-move-limit', String(limit));
             }}/>
@@ -2422,7 +2469,7 @@ function App() {
         </div>
         <button className="native-setting-row settings-entry" type="button" onClick={() => setFestivalPicker(true)}>
           <span>{t('setting.festivalPicker')}</span>
-          <span className="settings-row-status">{festivalSelection ? `已选 ${festivalSelection.size} 项` : '全部'}<ChevronRight size={18}/></span>
+          <span className="settings-row-status">{festivalSelection ? tx(locale, 'common.selectedCount', { n: festivalSelection.size }) : tx(locale, 'common.all')}<ChevronRight size={18}/></span>
         </button>
         <div className="setting-block">
           <a className="native-setting-row" href={path + 'birthday-toggle'} role="switch" aria-checked={Boolean(access?.birthdayEnabled)}>
@@ -2444,7 +2491,7 @@ function App() {
             setMapWeatherVisible(event.target.checked); localStorage.setItem('shiguang-hide-map-weather', String(!event.target.checked));
           }}/>
         </label>
-        {mapWeatherVisible && weatherActivationUrl && <p className="context-settings-note">开启历史天气后，地图将自动显示拍摄时的天气。</p>}
+        {mapWeatherVisible && weatherActivationUrl && <p className="context-settings-note">{tx(locale, 'weather.activateNote')}</p>}
         {mapWeatherVisible && <div className="setting-block">
           <label className="native-setting-row">
             <span className="setting-label-wrap">{t('setting.weatherEffects')} {tipBtn('tip.weatherEffects')}</span>
@@ -2454,7 +2501,7 @@ function App() {
           </label>
           {tipBox('tip.weatherEffects')}
         </div>}
-        {birthdayEnabled && birthdayData.unavailable && <p className="context-settings-note" role="status">部分生日暂未读取，返回应用后会重试。</p>}
+        {birthdayEnabled && birthdayData.unavailable && <p className="context-settings-note" role="status">{tx(locale, 'birthday.unavailableNote')}</p>}
       </div>
     </details>
 
@@ -2493,8 +2540,8 @@ function App() {
           }}>
             <span className="setting-label-wrap"><BarChart3 size={18}/> {t('setting.photoTidy')} {tipBtn('tip.photoTidy')}</span>
             <span className="settings-row-status">
-              {pendingTrash.length > 0 ? `待清理 ${pendingTrash.length} 张`
-                : tidy.stats.trashed > 0 ? `已清理 ${tidy.stats.trashed} 张` : ''}
+              {pendingTrash.length > 0 ? tx(locale, 'tidy.pending', { n: pendingTrash.length })
+                : tidy.stats.trashed > 0 ? tx(locale, 'tidy.cleaned', { n: tidy.stats.trashed }) : ''}
               <ChevronRight size={18}/>
             </span>
           </button>
@@ -2515,7 +2562,7 @@ function App() {
           {tipBox('tip.guide')}
         </div>
         <a className="native-setting-row" href={path + 'settings'}>{t('setting.photoPerm')} <ChevronRight size={18}/></a>
-        <a className="native-setting-row" href={path + 'address-settings'}>{t('setting.addressConsent')} <span className="settings-row-status">{access?.addressConsent ? '已授权' : '未授权'}<ChevronRight size={18}/></span></a>
+        <a className="native-setting-row" href={path + 'address-settings'}>{t('setting.addressConsent')} <span className="settings-row-status">{access?.addressConsent ? tx(locale, 'common.granted') : tx(locale, 'common.notGranted')}<ChevronRight size={18}/></span></a>
         <a className="native-setting-row" href={path + 'weather-source'}>{t('setting.weatherSource')} <ChevronRight size={18}/></a>
         {!isiOS && <OtaUpdatePanel path={path} status={otaStatus} onStatus={setOtaStatus}/>}
         <MapDiagnostics path={path} direct={mapConfigured} entries={mapLog} providerLabel={mapProviderLabel}/>
@@ -2627,43 +2674,43 @@ function App() {
       milestones={milestones} currentDate={displayDay}
       onPreview={previewSeek} onCommit={seekTo} onCancel={() => setSeekDraft(null)}/>}
     {playback?.status === 'finished' && replay.video?.status === 'ready' && <div className="replay-video-actions">
-      <button type="button" disabled={Boolean(replay.exporting)} onClick={() => setReplayReview('save')}><Download size={16}/>保存回放视频</button>
-      <button type="button" disabled={Boolean(replay.exporting)} onClick={() => setReplayReview('share')}><Share2 size={16}/>分享回放视频</button>
+      <button type="button" disabled={Boolean(replay.exporting)} onClick={() => setReplayReview('save')}><Download size={16}/>{tx(locale, 'playback.saveVideo')}</button>
+      <button type="button" disabled={Boolean(replay.exporting)} onClick={() => setReplayReview('share')}><Share2 size={16}/>{tx(locale, 'playback.shareVideo')}</button>
     </div>}
     {(replay.notice || replay.video?.status === 'finalizing' || replay.video?.status === 'error') &&
-      <small className="replay-video-notice" role="status">{replay.notice || replay.video?.message || '正在封装回放视频…'}</small>}
+      <small className="replay-video-notice" role="status">{replay.notice || replay.video?.message || tx(locale, 'playback.finalizingVideo')}</small>}
     {playback && routeMode !== 'photo' && missingPlaybackTiles.length > 0 && !roadMatching &&
       <div className="trail-road-notice" role="status">
-        <span>缺少 {missingPlaybackTiles.length} 个离线路网区域，相关路段暂用照片连线</span>
-        <button type="button" onClick={() => openRoadNetwork(missingPlaybackTiles)}>批量下载路网</button>
+        <span>{tx(locale, 'playback.missingRoads', { n: missingPlaybackTiles.length })}</span>
+        <button type="button" onClick={() => openRoadNetwork(missingPlaybackTiles)}>{tx(locale, 'playback.batchDownloadRoads')}</button>
       </div>}
     <div className="trail-controls">
       {playback?.status === 'loading' && <button type="button" className="trail-play-now"
-        onClick={() => startTrail(false)} title="播放当前已解析位置的照片"
-        disabled={!canPlayNow || (online && !mapReady)}>立即播放</button>}
+        onClick={() => startTrail(false)} title={tx(locale, 'playback.playNow')}
+        disabled={!canPlayNow || (online && !mapReady)}>{tx(locale, 'playback.playNow')}</button>}
       {activeStop && <>
         <button type="button" className="trail-control trail-play"
-          aria-label={playback?.status === 'playing' ? '暂停轨迹' : '播放轨迹'} onClick={togglePlayback}>
+          aria-label={playback?.status === 'playing' ? 'Pause' : 'Play'} onClick={togglePlayback}>
           {playback?.status === 'playing' ? <Pause size={20}/> : <Play size={20}/>}
         </button>
-        <button type="button" className="trail-control trail-speed" aria-label={'播放速度 ' + playbackSpeed + '倍'}
+        <button type="button" className="trail-control trail-speed" aria-label={playbackSpeed + 'x'}
           aria-haspopup="dialog" onClick={() => setSpeedPicker(true)}>{playbackSpeed}×</button>
-        <button type="button" className="trail-control" aria-label={mapExpanded ? '展开相册' : '全屏地图'}
+        <button type="button" className="trail-control" aria-label={mapExpanded ? tx(locale, 'chooser.backToPhotos') : tx(locale, 'home.map')}
           aria-pressed={mapExpanded} onClick={() => setMapExpanded(value => !value)}>
           {mapExpanded ? <Minimize2 size={19}/> : <Maximize2 size={19}/>}
         </button>
-        <button type="button" className="trail-control" aria-label="回放选项" aria-haspopup="dialog"
+        <button type="button" className="trail-control" aria-label={tx(locale, 'playback.optionsTitle')} aria-haspopup="dialog"
           onClick={() => setPlaybackOptionsOpen(true)}><MoreHorizontal size={21}/></button>
       </>}
-      <button type="button" className="trail-control trail-exit" aria-label="退出轨迹" onClick={dayOnMap ? returnToDay : stopPlayback}><X size={19}/></button>
+      <button type="button" className="trail-control trail-exit" aria-label={tx(locale, 'common.close')} onClick={dayOnMap ? returnToDay : stopPlayback}><X size={19}/></button>
     </div>
   </section>;
 
-  const playbackOptions = playbackOptionsOpen && activeStop && <AlbumBottomSheet title="回放选项" onClose={() => setPlaybackOptionsOpen(false)}>
+  const playbackOptions = playbackOptionsOpen && activeStop && <AlbumBottomSheet title={tx(locale, 'playback.optionsTitle')} onClose={() => setPlaybackOptionsOpen(false)}>
     <div className="playback-option-route">
       <div className="playback-option-row">
-        <span>路线方式</span>
-        <ChoiceSelect label="主页面轨迹路线" value={routeMode} options={routeOptions} onOpenChange={setChoiceOpen}
+        <span>{tx(locale, 'playback.routeMode')}</span>
+        <ChoiceSelect label={tx(locale, 'playback.routeMode')} value={routeMode} options={localizedRouteOptions} onOpenChange={setChoiceOpen}
           onChange={value => choosePlaybackRoute(readPlaybackRouteMode(value))}/>
       </div>
       {routeNotice && <small role="status">{routeNotice}</small>}
@@ -2671,10 +2718,10 @@ function App() {
         || playbackRoutes.plan?.edges.some(edge => edge.kind === 'local')) &&
         <button type="button" className="playback-option-link" onClick={() => {
           setPlaybackOptionsOpen(false); openRoadNetwork(missingPlaybackTiles);
-        }}>离线路网</button>}
+        }}>{tx(locale, 'playback.offlineRoads')}</button>}
     </div>
     {online && <label className="playback-option-row">
-      <span>底图就绪再移动</span><input type="checkbox" checked={waitForPlaybackMap} onChange={event => {
+      <span>{tx(locale, 'playback.waitForMap')}</span><input type="checkbox" checked={waitForPlaybackMap} onChange={event => {
         setWaitForPlaybackMap(event.target.checked);
         localStorage.setItem('shiguang-playback-wait-for-map', String(event.target.checked));
         // The current frame may have been acknowledged under the old setting.
@@ -2686,65 +2733,65 @@ function App() {
       }}/>
     </label>}
     <label className="playback-option-row">
-      <span>按照片分布自动取景</span><input type="checkbox" checked={adaptiveCamera}
+      <span>{tx(locale, 'playback.adaptiveCamera')}</span><input type="checkbox" checked={adaptiveCamera}
         onChange={event => toggleAdaptiveCamera(event.target.checked)}/>
     </label>
     <label className="playback-option-row">
-      <span>跨地点缩放转场</span><input type="checkbox" checked={cameraMotion} onChange={event => {
+      <span>{tx(locale, 'playback.cameraMotion')}</span><input type="checkbox" checked={cameraMotion} onChange={event => {
         setCameraMotion(event.target.checked); localStorage.setItem('shiguang-camera-motion', String(event.target.checked));
       }}/>
     </label>
     <label className="playback-option-row">
-      <span>照片气泡</span><input type="checkbox" checked={showTrailPhoto}
+      <span>{tx(locale, 'playback.photoBubble')}</span><input type="checkbox" checked={showTrailPhoto}
         onChange={event => toggleTrailPhoto(event.target.checked)}/>
     </label>
     {showTrailPhoto && <details className="playback-bubble-settings">
-      <summary>气泡大小与形状</summary><BubbleSettings value={bubbleStyle} onChange={chooseBubbleStyle}/>
+      <summary>{tx(locale, 'playback.bubbleStyle')}</summary><BubbleSettings value={bubbleStyle} onChange={chooseBubbleStyle}/>
     </details>}
     <label className="playback-option-row">
-      <span>隐私演示</span><input type="checkbox" checked={privacyEnabled}
+      <span>{tx(locale, 'playback.privacyDemo')}</span><input type="checkbox" checked={privacyEnabled}
         onChange={event => togglePrivacy(event.target.checked)}/>
     </label>
     <button className="playback-option-row" type="button" onClick={() => {
       setPlaybackOptionsOpen(false); openPrivacyCover();
-    }}><span>演示封面</span><ChevronRight size={18}/></button>
+    }}><span>{tx(locale, 'playback.privacyCover')}</span><ChevronRight size={18}/></button>
     <label className="playback-option-row">
-      <span>轨迹线</span><input type="checkbox" checked={showTrailLine} onChange={event => {
+      <span>{tx(locale, 'playback.trailLine')}</span><input type="checkbox" checked={showTrailLine} onChange={event => {
         setShowTrailLine(event.target.checked);
         localStorage.setItem('shiguang-hide-trail', String(!event.target.checked));
       }}/>
     </label>
     <label className="playback-option-row">
-      <span>轨迹移动触感反馈</span><input type="checkbox" checked={hapticTrail}
+      <span>{tx(locale, 'playback.hapticTrail')}</span><input type="checkbox" checked={hapticTrail}
         onChange={event => setHapticTrail(event.target.checked, true)}/>
     </label>
     <button className="playback-option-row" type="button" onClick={() => {
       setPlaybackOptionsOpen(false); setTrailStyleOpen(true);
-    }}><span>轨迹线样式</span><ChevronRight size={18}/></button>
+    }}><span>{tx(locale, 'playback.trailStyle')}</span><ChevronRight size={18}/></button>
     <label className="playback-option-row">
-      <span>显示省市地名</span><input type="checkbox" checked={mapText.placeEnabled}
+      <span>{tx(locale, 'playback.showPlace')}</span><input type="checkbox" checked={mapText.placeEnabled}
         onChange={event => setMapText({ ...mapText, placeEnabled: event.target.checked })}/>
     </label>
     <label className="playback-option-row">
-      <span>显示日出日落</span><input type="checkbox" checked={mapText.sunEnabled}
+      <span>{tx(locale, 'playback.showSun')}</span><input type="checkbox" checked={mapText.sunEnabled}
         onChange={event => setMapText({ ...mapText, sunEnabled: event.target.checked })}/>
     </label>
-    {replay.supported && <label className="playback-option-row"><span>回放时同步生成视频</span>
+    {replay.supported && <label className="playback-option-row"><span>{tx(locale, 'playback.recordVideo')}</span>
       <input type="checkbox" checked={recordPlayback} onChange={event => toggleRecording(event.target.checked)}/>
     </label>}
     <button className="playback-option-row" type="button" onClick={() => {
       setPlaybackOptionsOpen(false); setMapTextSettingsOpen(true);
-    }}><span>地图文字样式</span><ChevronRight size={18}/></button>
+    }}><span>{tx(locale, 'playback.mapTextStyle')}</span><ChevronRight size={18}/></button>
     <button className="playback-option-row" type="button" onClick={() => {
       setPlaybackOptionsOpen(false); openTrailIcons();
-    }}><span><TrailIconPreview icon={trailIcon} photoUrl={avatarUrl}/> 更换回放图标</span><ChevronRight size={18}/></button>
+    }}><span><TrailIconPreview icon={trailIcon} photoUrl={avatarUrl}/> {tx(locale, 'playback.trailIcon')}</span><ChevronRight size={18}/></button>
     {playback?.edges?.some(edge => edge.kind === 'transfer') && <button className="playback-option-row" type="button"
       onClick={() => { setPlaybackOptionsOpen(false); setConnectionsOpen(true); }}>
-      <span><Train size={18}/> 跨城交通方式</span><ChevronRight size={18}/>
+      <span><Train size={18}/> {tx(locale, 'playback.connections')}</span><ChevronRight size={18}/>
     </button>}
     <button className="playback-option-row" type="button" onClick={() => {
       setPlaybackOptionsOpen(false); shareCurrent();
-    }}><span><Share2 size={18}/> 分享轨迹</span><ChevronRight size={18}/></button>
+    }}><span><Share2 size={18}/> {tx(locale, 'playback.shareTrail')}</span><ChevronRight size={18}/></button>
   </AlbumBottomSheet>;
 
   const leaveRandomHome = (after?: () => void) => {
@@ -2890,65 +2937,65 @@ function App() {
             <OfflinePhotoMap {...mapProps} cameraTarget={dayOnMap ? dayReview?.mapTarget?.place : offlineTarget ?? undefined}
               onCameraReady={area => { if (!dayOnMap && !playbackScopeLocked.current && target?.filterViewport) setBounds(area); }}/>
             <div className="offline-map-tools">
-              <button type="button" className="offline-map-button" aria-label="选择相册" onClick={() => setAlbumPickerOpen(true)}><Images size={20}/></button>
+              <button type="button" className="offline-map-button" aria-label={tx(locale, 'chooser.title')} onClick={() => setAlbumPickerOpen(true)}><Images size={20}/></button>
               {coordinateProgress && <CoordinateProgress progress={coordinateProgress} converting={loading} onInspect={inspectProgress}/>}
-              <button className="map-discovery-button" type="button" onClick={openDiscovery} aria-label="打开回忆与地点相册">历年今日<ChevronRight size={13}/></button>
-              <button className="offline-map-button" aria-label="搜索地名" onClick={openSearch}><Search size={20}/></button>
-              <button type="button" className="offline-map-button map-share-button" aria-label="制作分享海报" onClick={shareCurrent} disabled={loading || !shown.length}><Share2 size={20}/></button>
-              <button className="offline-map-button" aria-label="设置" onClick={openSettings}><Settings size={20}/></button>
+              <button className="map-discovery-button" type="button" onClick={openDiscovery} aria-label={tx(locale, 'home.onThisDay')}>{tx(locale, 'home.onThisDay')}<ChevronRight size={13}/></button>
+              <button className="offline-map-button" aria-label="Search" onClick={openSearch}><Search size={20}/></button>
+              <button type="button" className="offline-map-button map-share-button" aria-label={tx(locale, 'playback.shareTrail')} onClick={shareCurrent} disabled={loading || !shown.length}><Share2 size={20}/></button>
+              <button className="offline-map-button" aria-label={tx(locale, 'chooser.openSettings')} onClick={openSettings}><Settings size={20}/></button>
             </div>
           </>}
           {!dayOnMap && anniversaryModel && anniversary && <AnniversaryMapYearSelector model={anniversaryModel} value={anniversary.year}
             onChange={switchAnniversaryYear} onReset={resetFilters} onOpenDiscovery={openDiscovery}/>}
           {dayReview?.view === 'map' && <button type="button" className="photo-day-map-back" onClick={returnToDay}>
-            <ArrowLeft size={16}/>返回这一天
+            <ArrowLeft size={16}/>{tx(locale, 'home.backToDay')}
           </button>}
         </div>
         <section className={'photo-sheet' + (showRandomHomeEntry ? ' photo-sheet--random-home' : '')}
           aria-label={geoAlbumId ? geoAlbum?.name ?? geoAlbumName : albumName(album)}>
-          <SheetHandle text={privacyEnabled ? `${title} · 隐私演示` : title} percent={mapHeight} setPercent={setMapHeight} expanded={mapExpanded}
+          <SheetHandle text={privacyEnabled ? `${title} · ${tx(locale, 'home.privacyDemo')}` : title} percent={mapHeight} setPercent={setMapHeight} expanded={mapExpanded}
             setExpanded={setMapExpanded}/>
-          {showRandomHomeEntry && <button type="button" className="map-random-home-toggle" aria-label="随机卡片墙" title="打开随机卡片墙"
-            onClick={() => { follow.reset(); setRandomHomeExiting(false); setRandomHome(true); }}><Shuffle size={15}/><span>卡片</span></button>}
+          {showRandomHomeEntry && <button type="button" className="map-random-home-toggle" aria-label={tx(locale, 'home.cards')} title={tx(locale, 'home.cards')}
+            onClick={() => { follow.reset(); setRandomHomeExiting(false); setRandomHome(true); }}><Shuffle size={15}/><span>{tx(locale, 'home.cards')}</span></button>}
           {!dayOnMap && !activeStop && !mapExpanded && <button className="track-toggle" type="button" disabled={loading || (usingWeatherFilter && weatherIndex.pending)}
-            aria-label="播放轨迹" onClick={togglePlayback}><Play size={18}/></button>}
+            aria-label={tx(locale, 'home.trail')} onClick={togglePlayback}><Play size={18}/></button>}
           {!dayOnMap && !mapExpanded && <button className="weather-filter-toggle" type="button" aria-pressed={usingWeatherFilter}
-            aria-label="按天气筛选" title={usingWeatherFilter ? weatherFilter.map(kind => WEATHER_FILTER_LABELS[kind]).join('、') : '按天气筛选'}
+            aria-label={tx(locale, 'cover.weather')} title={usingWeatherFilter ? weatherFilter.map(kind => WEATHER_FILTER_LABELS[kind]).join('、') : tx(locale, 'cover.weather')}
             aria-haspopup="dialog" disabled={loading} onClick={() => { follow.reset(); weatherIndex.retry(); setWeatherFilterOpen(true); }}>
             <CloudSun size={18}/>
           </button>}
-          {!dayOnMap && !mapExpanded && <button className="calendar-toggle" aria-label="选择起止日期" aria-expanded={calendarOpen} onClick={() => {
+          {!dayOnMap && !mapExpanded && <button className="calendar-toggle" aria-label={tx(locale, 'home.date')} aria-expanded={calendarOpen} onClick={() => {
             follow.reset(); setCalendarOpen(true);
           }}><CalendarDays size={18}/></button>}
-          {!dayOnMap && !mapExpanded && (place || bounds || target?.filterViewport || range || geoAlbumId) && <button className="area-reset" aria-label="清除筛选" onClick={() => {
+          {!dayOnMap && !mapExpanded && (place || bounds || target?.filterViewport || range || geoAlbumId) && <button className="area-reset" aria-label={tx(locale, 'common.clear')} onClick={() => {
             if (place || bounds || target?.filterViewport) clearArea();
             else if (range) resetFilters();
             else { resetFilters(); setGeoAlbumId(undefined); }
-          }}><X size={15}/><span>{targetLabel || (place ? '附近' : bounds ? '地图范围' : range ? '日期' : geoAlbum?.name ?? geoAlbumName)}</span></button>}
+          }}><X size={15}/><span>{targetLabel || (place ? tx(locale, 'home.nearby') : bounds ? tx(locale, 'home.mapBounds') : range ? tx(locale, 'home.date') : geoAlbum?.name ?? geoAlbumName)}</span></button>}
           {isiOS && !mapExpanded && mapWeatherVisible && !loading && mapWeatherNeedsActivation && <a className="weather-main-status weather-main-status--action" href={weatherActivationUrl}>
-            <CloudSun size={17} aria-hidden="true"/><span>开启历史天气</span><small>同步拍摄时的天气</small><ChevronRight size={16} aria-hidden="true"/>
+            <CloudSun size={17} aria-hidden="true"/><span>{tx(locale, 'home.enableWeather')}</span><small>{tx(locale, 'home.syncWeather')}</small><ChevronRight size={16} aria-hidden="true"/>
           </a>}
           {isiOS && !mapExpanded && !playback && mapWeatherStatus && <button className="weather-main-status" type="button" onClick={() => setCacheOpen(true)}>
-            <CloudSun size={17} aria-hidden="true"/><span role="status">{mapWeatherStatus}</span><small>缓存进度</small><ChevronRight size={16} aria-hidden="true"/>
+            <CloudSun size={17} aria-hidden="true"/><span role="status">{mapWeatherStatus}</span><small>{tx(locale, 'home.cacheProgress')}</small><ChevronRight size={16} aria-hidden="true"/>
           </button>}
           {(error || mapError || positionError) && <div className="phone-note" role="status">
-            <span>{error || mapError || '读取拍摄地点失败'}</span>
+            <span>{error || mapError || tx(locale, 'home.locError')}</span>
             <button onClick={() => {
               if (error) { setError(''); setAlbum({ ...album }); setLoading(true); }
               else if (mapError) {
                 setMapError('');
                 if (isiOS || access?.mapProviders) void fetch(path + 'map-preference/retry', {cache:'no-store'}).then(response => {
                   if (response.ok) setReload(current => current + 1);
-                  else setMapError('地图切换失败');
-                }).catch(() => setMapError('地图切换失败'));
+                  else setMapError(tx(locale, 'map.switchFailed'));
+                }).catch(() => setMapError(tx(locale, 'map.switchFailed')));
                 else setOnline(mapConfigured);
               }
               else { setPositionError(false); reader.current?.retry(); }
-            }}>重试</button>
-            <button onClick={() => { setError(''); setMapError(''); setPositionError(false); }}>关闭</button>
+            }}>{tx(locale, 'common.retry')}</button>
+            <button onClick={() => { setError(''); setMapError(''); setPositionError(false); }}>{tx(locale, 'common.close')}</button>
           </div>}
           {coldStatusPill}
-          <section key={scope} className="gallery-section" ref={gallery} aria-label="照片列表" inert={mapExpanded} aria-hidden={mapExpanded || undefined}>
+          <section key={scope} className="gallery-section" ref={gallery} aria-label={tx(locale, 'app.name')} inert={mapExpanded} aria-hidden={mapExpanded || undefined}>
             {!loading && <DayGrid photos={shown} onOpen={openPhoto} scrollRoot={gallery}
               collapsed={mapExpanded}
               onUserScroll={() => { lastScrollAt.current = Date.now(); setScrolled(true); }} onVisiblePhotosChange={setVisible}
@@ -2963,8 +3010,8 @@ function App() {
                 follow.follow(passedPhoto ?? finalPhoto, finalPhoto);
               }}/>}
             {!loading && !shown.length && !scanning && !error && <p className="blank-library">{usingWeatherFilter
-              ? (weatherIndex.pending ? '正在读取天气记录…' : weatherIndex.error || '当前范围没有符合天气条件的照片')
-              : place || bounds ? '这片区域没有已定位的照片' : '这段时间没有照片'}</p>}
+              ? (weatherIndex.pending ? tx(locale, 'home.weatherLoading') : weatherIndex.error || tx(locale, 'home.weatherEmpty'))
+              : place || bounds ? tx(locale, 'home.areaEmpty') : tx(locale, 'home.rangeEmpty')}</p>}
           </section>
         </section>
       </div>
@@ -2977,8 +3024,8 @@ function App() {
       excludedIds={excludedTidyIds}
       filter={`${randomPreferences.location}:${randomPreferences.count}:${access?.location}`}
       detailsFor={randomCoverDetails} poemFor={poemFor} showPlace={randomPreferences.place} hidden={!randomHomeVisible} onWeather={setRandomWeatherPhotos}
-      emptyLabel={loading ? '正在打开相册…' : randomWaitingForPositions ? '正在读取拍摄位置…'
-        : randomSource.length ? '当前相册没有符合筛选的照片' : '当前相册还没有照片'}
+      emptyLabel={loading ? tx(locale, 'chooser.openLoading') : randomWaitingForPositions ? tx(locale, 'home.emptyPositions')
+        : randomSource.length ? tx(locale, 'home.emptyFiltered') : tx(locale, 'home.emptyNoPhotos')}
       blocked={Boolean(opened || panel || shareSource || discoveryOpen || albumPickerOpen || tidySheet)}
       onPhoto={(photo, scope) => { setRandomPreviewPhotos(scope); openPhoto(photo); }}
       onHaptic={cue => triggerCardHaptic(path, hapticCards, cue)}
@@ -3070,23 +3117,23 @@ function App() {
         setPendingTrash(current => current.filter(item => item.id !== photo.id));
         setLastTidied(current => current?.id === photo.id ? null : current);
         updateTidy(current => recordCardHidden(current, [photo.id]));
-        setTidyNotice('已仅从卡片推荐中隐藏，原图已保留');
+        setTidyNotice(tx(locale, 'tidy.noticeHiddenOne'));
       }}
       onHideAllPending={() => {
         const ids = pendingTrash.map(p => p.id);
         setPendingTrash([]);
         setLastTidied(null);
         if (ids.length) updateTidy(current => recordCardHidden(current, ids));
-        setTidyNotice(`已将 ${ids.length} 张移出卡片推荐（未删除原图）`);
+        setTidyNotice(tx(locale, 'tidy.noticeHiddenMany', { n: ids.length }));
       }}
       onCommitTrash={() => { setTrashBusy(true); setTidyNotice(''); }}
       onRestoreAllHidden={() => {
         updateTidy(current => restoreAllHiddenCards(current));
-        setTidyNotice('已恢复全部移出推荐的照片');
+        setTidyNotice(tx(locale, 'tidy.noticeRestoredHidden'));
       }}
       onResetStats={() => {
         updateTidy(current => ({ hiddenIds: current.hiddenIds, stats: emptyCardTidyState().stats }));
-        setTidyNotice('已重置整理统计数据');
+        setTidyNotice(tx(locale, 'tidy.noticeReset'));
       }}
       onPreview={photo => { setTidySheet(null); setPanel(false); openPhoto(photo); }}
       onClose={() => setTidySheet(null)}/>}
@@ -3096,8 +3143,8 @@ function App() {
     {trailStyleDialog}
     {weatherFilterOpen && <WeatherFilterDialog value={weatherFilter} photos={weatherFilterCandidates} index={weatherIndex.index}
       pending={weatherIndex.pending} error={weatherIndex.error} canRead={weatherEnabled}
-      permissionAction={access?.location ? { href: path + 'weather-toggle', label: '开启历史天气' }
-        : { href: path + 'request', label: '申请照片位置权限' }}
+      permissionAction={access?.location ? { href: path + 'weather-toggle', label: tx(locale, 'home.enableWeather') }
+        : { href: path + 'request', label: tx(locale, 'chooser.requestLocation') }}
       onRetry={weatherIndex.retry} onApply={applyWeatherFilter} onClose={() => setWeatherFilterOpen(false)}/>}
     {playbackOptions}
     {replayReview && replay.video?.status === 'ready' && <ExportPrivacyReview action={replayReview}
@@ -3125,8 +3172,8 @@ function App() {
         setScrolled(false);
       }}/>}
     {(pendingDelete || deletedNotice || locateNotice || progressNotice) && <div className="android-snackbar" role="status">
-      <span>{pendingDelete ? '请确认系统删除' : progressNotice ? '已完成 ' + progressNotice.percent + '% 坐标转换处理' : deletedNotice || locateNotice}</span>
-      {!pendingDelete && <button onClick={() => {setDeletedNotice('');setLocateNotice('');setProgressNotice(undefined);}}>关闭</button>}
+      <span>{pendingDelete ? tx(locale, 'home.confirmDelete') : progressNotice ? tx(locale, 'home.coordPercent', { p: progressNotice.percent }) : deletedNotice || locateNotice}</span>
+      {!pendingDelete && <button onClick={() => {setDeletedNotice('');setLocateNotice('');setProgressNotice(undefined);}}>{tx(locale, 'common.close')}</button>}
     </div>}
     {welcome}
     <ThemeTransitionOverlay transition={skinTransition} onDone={() => setSkinTransition(null)}/>

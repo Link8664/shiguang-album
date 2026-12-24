@@ -55,11 +55,17 @@ export function uniqueWeatherTargets(photos: readonly Photo[], limit = Infinity)
 
 export type BirthdayDates = ReadonlyMap<string, readonly string[]>;
 
-export function photoCelebrations(photo: Photo, festivals: FestivalFilter, birthdays: BirthdayDates): Celebration[] {
+export function photoCelebrations(
+  photo: Photo,
+  festivals: FestivalFilter,
+  birthdays: BirthdayDates,
+  includeSolarTerms = true,
+): Celebration[] {
   const date = contextDay(photo)?.date;
   if (!date) return [];
   if (festivals !== false && !festivalCache.has(date)) festivalCache.set(date, festivalsForDate(date));
-  const holidays = (festivalCache.get(date) ?? []).filter(festival => festivalSelected(festival, festivals));
+  const holidays = (festivalCache.get(date) ?? [])
+    .filter(festival => festivalSelected(festival, festivals, includeSolarTerms));
   const birthdayLabels = photo.source === 'local' ? birthdays.get(date) : undefined;
   return [...holidays, ...(birthdayLabels ?? []).map(label => ({ id: `birthday:${label}`, label }))];
 }
@@ -76,14 +82,19 @@ export function mapCelebrationLabel(celebrations: readonly Celebration[], langua
 }
 
 /** A timeline milestone points to the first photo of its calendar day. */
-export function trailCelebrations(stops: readonly TrailStop[], festivals: FestivalFilter, birthdays: BirthdayDates): TrailMilestone[] {
+export function trailCelebrations(
+  stops: readonly TrailStop[],
+  festivals: FestivalFilter,
+  birthdays: BirthdayDates,
+  includeSolarTerms = true,
+): TrailMilestone[] {
   const seen = new Set<string>();
   const result: TrailMilestone[] = [];
   for (let step = 0; step < stops.length; step++) {
     const stop = stops[step];
     const date = contextDay(stop.photo)?.date;
     if (!date || seen.has(date)) continue;
-    const label = celebrationLabel(photoCelebrations(stop.photo, festivals, birthdays));
+    const label = celebrationLabel(photoCelebrations(stop.photo, festivals, birthdays, includeSolarTerms));
     if (!label) continue;
     seen.add(date);
     result.push({ step, date, label });

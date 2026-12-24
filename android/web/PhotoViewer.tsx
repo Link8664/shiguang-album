@@ -17,6 +17,8 @@ import PaperShredderOverlay, { type ShredderPayload } from './PaperShredderOverl
 import type { CardHapticCue } from './haptics';
 import type { Skin } from './skin';
 import { photoSceneCode, usesThemedQuote } from './themeQuotes';
+import { useLocale } from './i18n';
+import { tx } from './i18nExtra';
 import './photoViewer.css';
 
 type PhotoViewerProps = {
@@ -95,6 +97,7 @@ export default function PhotoViewer({
   onOpenDay,
   day,
 }: PhotoViewerProps) {
+  const { locale } = useLocale();
   const privacyCover = useContext(PrivacyCoverContext);
   const index = photos.findIndex(item => item.id === photo.id);
   const root = useRef<HTMLElement>(null);
@@ -180,7 +183,7 @@ export default function PhotoViewer({
   }, [showingDay, photo.id, layered]);
 
   const resolvedAddress = address?.trim();
-  const rawLocation = photo.location.trim() || '无位置信息';
+  const rawLocation = photo.location.trim() || tx(locale, 'viewer.noLocation');
   const emphasizePlace = Boolean(onOpenDay && !resolvedAddress && approximateAddress && !photo.positionEstimated);
   const canResolveAddress = !resolvedAddress && addressEnabled && Boolean(onResolveAddress);
   const sceneCode = photoSceneCode(skin, photo);
@@ -192,7 +195,7 @@ export default function PhotoViewer({
       data-skin-viewer={skin}
       data-layered={layered || undefined}
       data-zoomable={allowLayers || undefined}
-      role="dialog" aria-modal="true" aria-label={showingDay ? '这一天的照片' : '照片大图预览'}
+      role="dialog" aria-modal="true" aria-label={showingDay ? tx(locale, 'viewer.viewDay') : tx(locale, 'app.name')}
       onKeyDown={event => {
         if (event.key === 'Escape') {
           event.preventDefault();
@@ -213,7 +216,7 @@ export default function PhotoViewer({
         <img src={photo.thumbnail} alt="" decoding="async"/>
       </div>}
       <header className="photo-viewer__topbar" inert={showingDay}>
-        <button className="photo-viewer__icon" type="button" onClick={onClose} aria-label="关闭照片预览">
+        <button className="photo-viewer__icon" type="button" onClick={onClose} aria-label={tx(locale, 'common.close')}>
           <X aria-hidden="true" />
         </button>
         <div className="photo-viewer__top-center">
@@ -226,7 +229,7 @@ export default function PhotoViewer({
               try { localStorage.setItem(layersKey, String(next)); } catch { /* ignore */ }
               return next;
             });
-          }}><Layers3 size={15} strokeWidth={1.75}/>{showLayers ? '叠影 开' : '叠影'}</button>}
+          }}><Layers3 size={15} strokeWidth={1.75}/>{showLayers ? tx(locale, 'viewer.layersOn') : tx(locale, 'viewer.layers')}</button>}
         </div>
         {onOpenTidy || onRemoveFromGeoAlbum || (photo.source !== 'demo' && (deleteUrl || onDelete)) ? (
           <span className="photo-viewer__top-actions">
@@ -235,8 +238,8 @@ export default function PhotoViewer({
                 className={`photo-viewer__icon photo-viewer__tidy-btn${pendingTidyCount > 0 ? ' has-pending' : ''}`}
                 type="button"
                 onClick={onOpenTidy}
-                aria-label={pendingTidyCount > 0 ? `待清理 ${pendingTidyCount} 张照片与统计` : '整理队列与清理统计'}
-                title="整理队列与清理统计"
+                aria-label={tx(locale, 'tidy.title')}
+                title={tx(locale, 'tidy.title')}
               >
                 <BarChart3 size={20} aria-hidden="true" />
                 {pendingTidyCount > 0 && <em className="photo-viewer__tidy-badge">{pendingTidyCount}</em>}
@@ -267,8 +270,8 @@ export default function PhotoViewer({
                   }
                   onDelete?.(photo);
                 }}
-                aria-label="将照片移到系统垃圾箱"
-                title="移到系统垃圾箱"
+                aria-label={tx(locale, 'tidy.moveToTrash', { n: 1 })}
+                title={tx(locale, 'tidy.moveToTrash', { n: 1 })}
               >
                 <Trash2 aria-hidden="true" />
               </a>
@@ -278,8 +281,8 @@ export default function PhotoViewer({
                 type="button"
                 onClick={() => onDelete(photo)}
                 disabled={deletePending}
-                aria-label="将照片移到系统垃圾箱"
-                title="移到系统垃圾箱"
+                aria-label={tx(locale, 'tidy.moveToTrash', { n: 1 })}
+                title={tx(locale, 'tidy.moveToTrash', { n: 1 })}
               >
                 <Trash2 aria-hidden="true" />
               </button>
@@ -331,9 +334,9 @@ export default function PhotoViewer({
             onPointerUp={event => event.stopPropagation()}
             onClick={event => event.stopPropagation()}
           >
-            <span>已粉碎移入待清理（{pendingTidyCount}）</span>
-            <button type="button" onClick={() => onUndoTidied(lastTidied)}>撤销</button>
-            {onOpenTidy && <button type="button" className="is-accent" onClick={onOpenTidy}>去清理</button>}
+            <span>{tx(locale, 'viewer.shredQueued', { n: pendingTidyCount })}</span>
+            <button type="button" onClick={() => onUndoTidied(lastTidied)}>{tx(locale, 'viewer.undo')}</button>
+            {onOpenTidy && <button type="button" className="is-accent" onClick={onOpenTidy}>{tx(locale, 'viewer.cleanNow')}</button>}
           </div>
         )}
       </div>
@@ -349,7 +352,7 @@ export default function PhotoViewer({
         </div>
         <div className="photo-viewer__location">
           <MapPin aria-hidden="true" />
-          <span>{photo.positionEstimated && <small className="photo-viewer__estimate-badge">推测位置</small>}
+          <span>{photo.positionEstimated && <small className="photo-viewer__estimate-badge">{tx(locale, 'viewer.estimated')}</small>}
             {resolvedAddress || ((emphasizePlace || photo.positionEstimated) && approximateAddress) || rawLocation}
             {!resolvedAddress && !photo.positionEstimated && approximateAddress && <small className="photo-viewer__approximate">
               {emphasizePlace ? rawLocation : approximateAddress}
@@ -360,24 +363,24 @@ export default function PhotoViewer({
               if (!resolvingAddress) onResolveAddress?.();
             }}>
               {resolvingAddress && <LoaderCircle className="photo-viewer__spinner" aria-hidden="true" />}
-              {resolvingAddress ? '查询中' : '查看地址'}
+              {resolvingAddress ? tx(locale, 'viewer.resolving') : tx(locale, 'viewer.viewAddress')}
             </a>
           )}
         </div>
         {estimateStatus && <small className="photo-viewer__estimate-status" role="status">{estimateStatus}</small>}
         {addressError && <p className="photo-viewer__address-error" role="status">{addressError}</p>}
         {(celebrations.length > 0 || weather || weatherStatus || weatherActivationUrl) && <div className="photo-viewer-context">
-          {contextDate && contextDate !== photo.takenAt.slice(0, 10) && <small className="photo-context-date">拍摄地日期 {contextDate}</small>}
+          {contextDate && contextDate !== photo.takenAt.slice(0, 10) && <small className="photo-context-date">{tx(locale, 'viewer.captureDate', { d: contextDate })}</small>}
           {celebrations.length > 0 && <div className="photo-context-celebrations">
             {celebrations.slice(0, 4).map(item => <span className="photo-context-chip" key={item.id}>{item.label}</span>)}
             {celebrations.length > 4 && <span className="photo-context-chip" title={celebrations.slice(4).map(item => item.label).join('、')}>+{celebrations.length - 4}</span>}
           </div>}
           {weather && <WeatherReading weather={weather}/>}
           {weatherStatus && <small className="photo-context-date" role="status">{weatherStatus}</small>}
-          {weatherActivationUrl && <a className="photo-weather-activation" href={weatherActivationUrl}><CloudSun size={16} aria-hidden="true"/>开启历史天气</a>}
+          {weatherActivationUrl && <a className="photo-weather-activation" href={weatherActivationUrl}><CloudSun size={16} aria-hidden="true"/>{tx(locale, 'viewer.enableWeather')}</a>}
         </div>}
         {openDay && <button type="button" ref={openDayButton} className="photo-viewer__day-button" onClick={openDay}>
-          <CalendarDays size={19}/><span>看这一天</span><ChevronRight size={17}/>
+          <CalendarDays size={19}/><span>{tx(locale, 'viewer.viewDay')}</span><ChevronRight size={17}/>
         </button>}
       </footer>
       {day && <PhotoDayView {...day} key={day.date} anchor={photo} anchorRef={anchorTile} backRef={dayBack}

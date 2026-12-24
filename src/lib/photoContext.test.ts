@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Photo } from '../data.ts';
-import { festivalsForDate, photoDay, weatherTarget } from '../../android/web/photoContext.ts';
+import {
+  SOLAR_TERMS, festivalGroupsForLocale, festivalSelected, festivalsForDate, isSolarTermLocale, photoDay, weatherTarget,
+} from '../../android/web/photoContext.ts';
 
 type PhotoOptions = Partial<Photo> & { capturedAtMs?: number };
 
@@ -106,3 +108,45 @@ test('文件时间、无 GPS、无真实瞬时值及 demo 均不会伪造天气�
   assert.equal(weatherTarget(demo), undefined);
   assert.ok(labels(photoDay(demo)!.date).includes('春节'));
 });
+
+test('二十四节气完整识别，仅简中与繁中展示，且清明不重复', () => {
+  assert.equal(SOLAR_TERMS.length, 24);
+  assert.ok(labels('2026-02-04').includes('立春'));
+  assert.ok(labels('2026-03-05').includes('惊蛰'));
+  assert.ok(labels('2026-04-20').includes('谷雨'));
+  assert.ok(labels('2026-06-21').includes('夏至'));
+  assert.ok(labels('2026-08-23').includes('处暑'));
+  assert.ok(labels('2026-12-22').includes('冬至'));
+
+  // 2025-02-03 既是春节假期又是立春，两者共存
+  const both = labels('2025-02-03');
+  assert.ok(both.includes('春节假期'));
+  assert.ok(both.includes('立春'));
+
+  // 清明只生成清明节，不重复生成“清明”
+  const qingming = labels('2024-04-04');
+  assert.ok(qingming.includes('清明节'));
+  assert.ok(!qingming.includes('清明'));
+
+  // 非中繁语言隐藏二十四节气（清明节作为法定节假日仍保留）
+  assert.equal(isSolarTermLocale('zh-CN'), true);
+  assert.equal(isSolarTermLocale('zh-TW'), true);
+  assert.equal(isSolarTermLocale('en'), false);
+  assert.equal(isSolarTermLocale('ja'), false);
+  assert.equal(isSolarTermLocale('ko'), false);
+
+  const solsticeNonZh = festivalsForDate('2026-06-21', { includeSolarTerms: false }).map(item => item.label);
+  assert.ok(!solsticeNonZh.includes('夏至'));
+  assert.ok(solsticeNonZh.includes('父亲节'));
+  assert.deepEqual(festivalsForDate('2026-03-05', { includeSolarTerms: false }), []);
+  assert.ok(festivalsForDate('2024-04-04', { includeSolarTerms: false }).some(item => item.label === '清明节'));
+  assert.equal(festivalSelected({ id: 'solar-term:立春', label: '立春' }, true, false), false);
+  assert.equal(festivalSelected({ id: 'solar-term:立春', label: '立春' }, true, true), true);
+
+  assert.ok(festivalGroupsForLocale('zh-CN').some(g => g.id === 'solar-terms' && g.names.length === 24));
+  assert.ok(festivalGroupsForLocale('zh-TW').some(g => g.id === 'solar-terms' && g.names.length === 24));
+  assert.ok(!festivalGroupsForLocale('en').some(g => g.id === 'solar-terms'));
+  assert.ok(!festivalGroupsForLocale('ja').some(g => g.id === 'solar-terms'));
+  assert.ok(!festivalGroupsForLocale('ko').some(g => g.id === 'solar-terms'));
+});
+

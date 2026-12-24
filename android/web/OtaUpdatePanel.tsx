@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Download, RefreshCw, RotateCcw, ExternalLink, ChevronDown } from 'lucide-react';
+import { useLocale } from './i18n';
+import { tx } from './i18nExtra';
 
 export type OtaRemoteInfo = {
   bundleVersion: string;
@@ -63,6 +65,7 @@ export function OtaUpdatePanel({
   status: OtaStatus | null;
   onStatus: (next: OtaStatus) => void;
 }) {
+  const { locale } = useLocale();
   const [mirrorOpen, setMirrorOpen] = useState(false);
   const [mirrorInput, setMirrorInput] = useState(status?.mirrorPrefix || '');
   const [mirrorFeedback, setMirrorFeedback] = useState('');
@@ -90,28 +93,28 @@ export function OtaUpdatePanel({
   const saveMirror = async () => {
     const trimmed = mirrorInput.trim();
     if (trimmed && !trimmed.startsWith('https://')) {
-      setMirrorFeedback('仅支持 https:// 开头的镜像地址');
+      setMirrorFeedback(tx(locale, 'ota.mirrorHttpsOnly'));
       return;
     }
     const route = trimmed ? `ota-mirror/${encodeBase64Url(trimmed)}` : 'ota-mirror';
     const data = await callRoute(route);
     if (data) {
-      setMirrorFeedback(trimmed ? '镜像地址已保存' : '已恢复直连 GitHub');
+      setMirrorFeedback(trimmed ? tx(locale, 'ota.mirrorSaved') : tx(locale, 'ota.mirrorCleared'));
     } else {
-      setMirrorFeedback('镜像地址格式无效');
+      setMirrorFeedback(tx(locale, 'ota.mirrorInvalid'));
     }
   };
 
   const bundleSizeLabel = formatBytes(status.remote?.bundleSize);
   const versionSummary = status.usingOta
-    ? `热更 ${status.activeVersion}（内核 ${status.nativeVersionName}）`
-    : `${status.nativeVersionName}（内置）`;
+    ? tx(locale, 'ota.verOta', { active: status.activeVersion, native: status.nativeVersionName })
+    : tx(locale, 'ota.verBuiltIn', { native: status.nativeVersionName });
 
   return (
     <div className="ota-panel">
       <div className="ota-panel__header">
         <div>
-          <strong>应用更新与热更新</strong>
+          <strong>{tx(locale, 'ota.title')}</strong>
           <small>{versionSummary}</small>
         </div>
         <button
@@ -121,7 +124,7 @@ export function OtaUpdatePanel({
           onClick={() => void callRoute('ota-check')}
         >
           <RefreshCw size={14} className={status.working ? 'is-spinning' : ''} />
-          <span>{status.working ? '处理中' : '检查更新'}</span>
+          <span>{status.working ? tx(locale, 'ota.working') : tx(locale, 'ota.check')}</span>
         </button>
       </div>
 
@@ -144,7 +147,7 @@ export function OtaUpdatePanel({
             onClick={() => void callRoute('ota-download')}
           >
             <Download size={15} />
-            <span>下载热更新{bundleSizeLabel ? ` (${bundleSizeLabel})` : ''}</span>
+            <span>{tx(locale, 'ota.download')}{bundleSizeLabel ? ` (${bundleSizeLabel})` : ''}</span>
           </button>
         )}
 
@@ -155,7 +158,7 @@ export function OtaUpdatePanel({
             onClick={() => void callRoute('ota-reload')}
           >
             <RefreshCw size={15} />
-            <span>立即刷新生效</span>
+            <span>{tx(locale, 'ota.reload')}</span>
           </button>
         )}
 
@@ -166,7 +169,7 @@ export function OtaUpdatePanel({
             onClick={() => void callRoute('ota-open-apk')}
           >
             <ExternalLink size={15} />
-            <span>前往下载新版 APK</span>
+            <span>{tx(locale, 'ota.openApk')}</span>
           </button>
         )}
 
@@ -178,7 +181,7 @@ export function OtaUpdatePanel({
             onClick={() => void callRoute('ota-rollback')}
           >
             <RotateCcw size={14} />
-            <span>恢复内置版</span>
+            <span>{tx(locale, 'ota.rollback')}</span>
           </button>
         )}
       </div>
@@ -189,7 +192,7 @@ export function OtaUpdatePanel({
         aria-expanded={mirrorOpen}
         onClick={() => { setMirrorOpen(v => !v); setMirrorFeedback(''); }}
       >
-        <span>{status.mirrorPrefix ? '已配置下载镜像' : '网络加速镜像（可选）'}</span>
+        <span>{status.mirrorPrefix ? tx(locale, 'ota.mirrorConfigured') : tx(locale, 'ota.mirrorOptional')}</span>
         <ChevronDown size={14} className={mirrorOpen ? 'is-open' : ''} />
       </button>
 
@@ -198,10 +201,10 @@ export function OtaUpdatePanel({
           <input
             type="url"
             value={mirrorInput}
-            placeholder="https://gh-proxy.com/（留空直连 GitHub）"
+            placeholder={tx(locale, 'ota.mirrorPlaceholder')}
             onChange={e => { setMirrorInput(e.target.value); setMirrorFeedback(''); }}
           />
-          <button type="button" onClick={() => void saveMirror()}>保存</button>
+          <button type="button" onClick={() => void saveMirror()}>{tx(locale, 'common.save')}</button>
           {mirrorFeedback && <small>{mirrorFeedback}</small>}
         </div>
       )}

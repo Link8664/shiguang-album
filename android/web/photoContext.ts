@@ -52,18 +52,48 @@ const lookupZone = tzLookupModule as (lat: number, lng: number) => string;
 
 export const FESTIVAL_SELECTION_KEY = 'shiguang-selected-festivals';
 
-const statutory = new Set(lunar.HolidayUtil.NAMES.filter(name => name !== '国庆中秋'));
-const traditional = new Set([...Object.values(lunar.LunarUtil.FESTIVAL), '除夕'].filter(name => !statutory.has(name)));
-const other = new Set([...Object.values(lunar.SolarUtil.FESTIVAL), ...Object.values(lunar.SolarUtil.WEEK_FESTIVAL)]
-  .filter(name => !statutory.has(name) && !traditional.has(name)));
-
-export const FESTIVAL_GROUPS = [
-  { title: '法定节假日', names: [...statutory] },
-  { title: '传统节日', names: [...traditional] },
-  { title: '纪念日与其他节日', names: [...other] },
+export const SOLAR_TERMS = [
+  '立春', '雨水', '惊蛰', '春分', '清明', '谷雨',
+  '立夏', '小满', '芒种', '夏至', '小暑', '大暑',
+  '立秋', '处暑', '白露', '秋分', '寒露', '霜降',
+  '立冬', '小雪', '大雪', '冬至', '小寒', '大寒',
 ] as const;
 
-export const FESTIVAL_NAMES = FESTIVAL_GROUPS.flatMap(group => group.names);
+export function isSolarTermLocale(locale?: string): boolean {
+  return locale === 'zh-CN' || locale === 'zh-TW';
+}
+
+const statutory = new Set(lunar.HolidayUtil.NAMES.filter(name => name !== '国庆中秋'));
+const traditional = new Set([...Object.values(lunar.LunarUtil.FESTIVAL), '除夕'].filter(name => !statutory.has(name)));
+const solarTermSet = new Set<string>(SOLAR_TERMS);
+const other = new Set([...Object.values(lunar.SolarUtil.FESTIVAL), ...Object.values(lunar.SolarUtil.WEEK_FESTIVAL)]
+  .filter(name => !statutory.has(name) && !traditional.has(name) && !solarTermSet.has(name)));
+
+export type FestivalGroupId = 'statutory' | 'traditional' | 'solar-terms' | 'other';
+export type FestivalGroup = {
+  readonly id: FestivalGroupId;
+  readonly title: string;
+  readonly names: readonly string[];
+  readonly zhOnly?: boolean;
+};
+
+export const FESTIVAL_GROUPS: readonly FestivalGroup[] = [
+  { id: 'statutory', title: '法定节假日', names: [...statutory] },
+  { id: 'traditional', title: '传统节日', names: [...traditional] },
+  { id: 'solar-terms', title: '二十四节气', names: [...SOLAR_TERMS], zhOnly: true },
+  { id: 'other', title: '纪念日与其他节日', names: [...other] },
+];
+
+export function festivalGroupsForLocale(locale?: string): readonly FestivalGroup[] {
+  const allowSolarTerms = locale === undefined ? true : isSolarTermLocale(locale);
+  return allowSolarTerms ? FESTIVAL_GROUPS : FESTIVAL_GROUPS.filter(group => !group.zhOnly);
+}
+
+export function festivalNamesForLocale(locale?: string): string[] {
+  return festivalGroupsForLocale(locale).flatMap(group => [...group.names]);
+}
+
+export const FESTIVAL_NAMES = FESTIVAL_GROUPS.flatMap(group => [...group.names]);
 const supportedFestivals = new Set(FESTIVAL_NAMES);
 
 export type FestivalFilter = boolean | ReadonlySet<string>;
@@ -78,10 +108,14 @@ export function readFestivalSelection(value: string | null): ReadonlySet<string>
   }
 }
 
-export function festivalSelected(festival: Celebration, filter: FestivalFilter) {
+export function festivalSelected(festival: Celebration, filter: FestivalFilter, includeSolarTerms = true) {
+  if (!includeSolarTerms && festival.id.startsWith('solar-term:') && festival.label !== '清明节') {
+    return false;
+  }
   if (typeof filter === 'boolean') return filter;
   const name = festival.label.replace(/假期$/, '');
   if (name === '国庆中秋') return filter.has('国庆节') || filter.has('中秋节');
+  if (name === '清明节') return filter.has('清明节') || (includeSolarTerms && filter.has('清明'));
   return filter.has(name);
 }
 
@@ -186,10 +220,11 @@ export function photoDay(photo: Photo): { date: string; zone?: string; time?: nu
   return time === undefined ? { date } : { date, time };
 }
 
-/** Offline solar, Chinese-lunar and published statutory-holiday recognition. */
-export function festivalsForDate(date: string): Celebration[] {
+/** Offline solar, Chinese-lunar, 24 Solar Terms and published statutory-holiday recognition. */
+export function festivalsForDate(date: string, options?: { includeSolarTerms?: boolean }): Celebration[] {
   const parsed = parseDate(date);
   if (!parsed) return [];
+  const includeSolarTerms = options?.includeSolarTerms !== false;
 
   let solar: SolarDate;
   try {
@@ -214,13 +249,18 @@ export function festivalsForDate(date: string): Celebration[] {
   if (lunarDate.getMonth() > 0) {
     for (const label of lunarDate.getFestivals()) add('lunar', label);
   }
-  if (lunarDate.getJieQi() === '清明') add('solar-term', '清明节');
+  const jieQi = lunarDate.getJieQi();
+  if (jieQi === '清明') add('solar-term', '清明节');
 
   const holiday = lunar.HolidayUtil.getHoliday(parsed.year, parsed.month, parsed.day);
   if (holiday && !holiday.isWork() && result.length === 0) {
     const isFestivalDay = holiday.getTarget() === date;
     const label = isFestivalDay ? holiday.getName() : `${holiday.getName()}假期`;
     add(isFestivalDay ? 'holiday' : 'holiday-break', label);
+  }
+
+  if (includeSolarTerms && jieQi && jieQi !== '清明' && solarTermSet.has(jieQi)) {
+    add('solar-term', jieQi);
   }
 
   return result;

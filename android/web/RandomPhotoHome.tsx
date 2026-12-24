@@ -16,16 +16,14 @@ import GameBoyConsole from './GameBoyConsole';
 import {
   DeLoreanStage, NixieDivergenceStage, PolaroidCameraStage, PortalGunStage, VintageAlbumStage,
 } from './TimeMachineThemes';
+import { useLocale } from './i18n';
+import { tx } from './i18nExtra';
 import './randomPhotoHome.css';
 import './memoryWall.css';
 
 type Deck = { source: readonly Photo[]; filter: string; order: Photo[]; index: number };
 const previewEdges = [640, 896, 1152, 1440];
 const emptyExcluded = new Set<string>();
-
-function photoDateLabel(photo: Photo) {
-  return captureDay(photo) ? formatPhotoDate(photo) : '日期待确认';
-}
 
 export default function RandomPhotoHome({ source, catalog, filter, skin, detailsFor, poemFor, showPlace, emptyLabel, hidden, exiting, blocked, reducedMotion,
   excludedIds = emptyExcluded, onPhoto, onMap, onTrail, onHaptic, onSettings, onWeather, onCardReviewed }: {
@@ -50,6 +48,8 @@ export default function RandomPhotoHome({ source, catalog, filter, skin, details
   onWeather: (photos: readonly Photo[]) => void;
   onCardReviewed?: () => void;
 }) {
+  const { locale } = useLocale();
+  const photoDateLabel = (photo: Photo) => captureDay(photo) ? formatPhotoDate(photo) : tx(locale, 'home.datePending');
   const [activeAction, setActiveAction] = useState<string>('');
   const actionTimer = useRef(0);
   const flashAction = (key: string) => {
@@ -196,10 +196,10 @@ export default function RandomPhotoHome({ source, catalog, filter, skin, details
     {(!wall || activeGroup) && !gbConsole && !customStage && <header className="random-photo-home__header">
       <div className="random-photo-home__heading">
         {activeGroup && <button type="button" data-back-random-home className="random-photo-home__settings"
-          aria-label="返回回忆墙" onClick={back}><ArrowLeft size={21} strokeWidth={1.7}/></button>}
+          aria-label={tx(locale, 'wall.title')} onClick={back}><ArrowLeft size={21} strokeWidth={1.7}/></button>}
         <div>
-          <h1>{activeGroup ? memoryGroupTitle(activeGroup) : '拾光'}</h1>
-          {activeGroup && <span className="memory-wall__group-size">{activeGroup.photos.length.toLocaleString()} 张照片</span>}
+          <h1>{activeGroup ? memoryGroupTitle(activeGroup) : tx(locale, 'app.name')}</h1>
+          {activeGroup && <span className="memory-wall__group-size">{tx(locale, 'home.photosCountFull', { n: activeGroup.photos.length.toLocaleString() })}</span>}
         </div>
       </div>
       {activeGroup && (poem || (skin && skin !== 'warm' && skin !== 'vintage')) && (
@@ -207,13 +207,13 @@ export default function RandomPhotoHome({ source, catalog, filter, skin, details
       )}
       <div className="random-photo-home__tools">
         {activeGroup && onTrail && activeGroup.photos[0] && <button type="button" className="random-photo-home__trail-pill"
-          aria-label="在地图中播放足迹" onClick={() => onTrail(activeGroup.photos[0])}>
-          <Route size={16} strokeWidth={1.75} aria-hidden="true"/><span>足迹</span>
+          aria-label={tx(locale, 'home.trail')} onClick={() => onTrail(activeGroup.photos[0])}>
+          <Route size={16} strokeWidth={1.75} aria-hidden="true"/><span>{tx(locale, 'home.trail')}</span>
         </button>}
-        {wall && <button type="button" className="random-photo-home__settings" aria-label="地图相册" onClick={() => onMap(activeGroup?.photos[0] ?? selected)}>
+        {wall && <button type="button" className="random-photo-home__settings" aria-label={tx(locale, 'home.map')} onClick={() => onMap(activeGroup?.photos[0] ?? selected)}>
           <Map size={20} strokeWidth={1.65}/>
         </button>}
-        <button type="button" className="random-photo-home__settings" aria-label="设置" onClick={onSettings}>
+        <button type="button" className="random-photo-home__settings" aria-label={tx(locale, 'chooser.openSettings')} onClick={onSettings}>
           <Settings size={21} strokeWidth={1.65}/>
         </button>
       </div>
@@ -263,14 +263,14 @@ export default function RandomPhotoHome({ source, catalog, filter, skin, details
           requestAnimationFrame(() => stage.current?.querySelector<HTMLButtonElement>('[data-slot="front"]')?.focus({ preventScroll: true }));
         }}>
         {selected ? <>
-          <span className="random-photo-home__pull" aria-hidden="true"><ArrowDown size={16}/><span>松手换一组</span></span>
+          <span className="random-photo-home__pull" aria-hidden="true"><ArrowDown size={16}/><span>{tx(locale, 'home.pullRefresh')}</span></span>
           <div className="random-photo-home__collection" data-count={cards.length}
-            role="group" aria-label="随机照片，可左右滑动、下拉换一组或双指捏合">
+            role="group" aria-label={tx(locale, 'app.name')}>
             {cards.map(({ photo, slot }) => {
               const details = detailsFor(photo);
               const label = [details.city, details.season, details.weather?.label].filter(Boolean).join(' · ');
               return <button type="button" key={photo.id} className="random-photo-home__photo" data-slot={slot} data-photo-id={photo.id}
-                aria-label={`查看 ${photoDateLabel(photo)} 的照片`} aria-description={label || undefined} onClick={() => onPhoto(photo, visibleOrder)}>
+                aria-label={photoDateLabel(photo)} aria-description={label || undefined} onClick={() => onPhoto(photo, visibleOrder)}>
                 <MemoryCover photo={photo} details={details} showPlace={showPlace} eager featured={slot === 'front'}
                   previewEdge={slot === 'depth' ? undefined : slot === 'front' ? previewEdge : Math.min(previewEdge, 896)}/>
               </button>;
@@ -281,29 +281,29 @@ export default function RandomPhotoHome({ source, catalog, filter, skin, details
           </p>
         </> : <p className="random-photo-home__empty" role="status">{emptyLabel}</p>}
       </div>
-      <footer className="random-photo-home__actions" aria-label="视图切换">
-        <button type="button" aria-label="地图相册" data-active={activeAction === 'map' || undefined}
+      <footer className="random-photo-home__actions" aria-label={tx(locale, 'app.name')}>
+        <button type="button" aria-label={tx(locale, 'home.map')} data-active={activeAction === 'map' || undefined}
           onClick={() => { flashAction('map'); onMap(selected); }}>
           <Map size={20} strokeWidth={1.75} aria-hidden="true"/>
-          <span>地图</span>
+          <span>{tx(locale, 'home.map')}</span>
         </button>
-        {onTrail && selected && <button type="button" className="random-photo-home__trail" aria-label="播放地图足迹"
+        {onTrail && selected && <button type="button" className="random-photo-home__trail" aria-label={tx(locale, 'home.trail')}
           data-active={activeAction === 'trail' || undefined}
           onClick={() => { flashAction('trail'); onTrail(selected); }}>
           <Route size={20} strokeWidth={1.75} aria-hidden="true"/>
-          <span>足迹</span>
+          <span>{tx(locale, 'home.trail')}</span>
         </button>}
-        {groups.length > 0 && <button type="button" aria-label="回忆墙" ref={wallButton}
+        {groups.length > 0 && <button type="button" aria-label={tx(locale, 'home.wall')} ref={wallButton}
           data-active={activeAction === 'wall' || undefined}
           onClick={() => { flashAction('wall'); onHaptic?.('pinch-open'); openWall(); }}>
           <Images size={20} strokeWidth={1.75} aria-hidden="true"/>
-          <span>回忆墙</span>
+          <span>{tx(locale, 'home.wall')}</span>
         </button>}
-        {visibleOrder.length > 1 && <button type="button" className="random-photo-home__shuffle" aria-label="换一组"
+        {visibleOrder.length > 1 && <button type="button" className="random-photo-home__shuffle" aria-label={tx(locale, 'home.shuffle')}
           data-active={activeAction === 'shuffle' || undefined}
           onClick={() => { flashAction('shuffle'); onHaptic?.('card-refresh'); move(3, false); }}>
           <Shuffle size={20} strokeWidth={1.75} aria-hidden="true"/>
-          <span>换一组</span>
+          <span>{tx(locale, 'home.shuffle')}</span>
         </button>}
       </footer>
     </>}

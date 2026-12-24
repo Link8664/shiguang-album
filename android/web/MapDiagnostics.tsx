@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { read } from './library';
+import { useLocale } from './i18n';
+import { tx } from './i18nExtra';
 
 export type MapLogEntry = [time: number, message: string];
 
@@ -9,20 +11,22 @@ export function appendMapLog(entries: MapLogEntry[], message: string): MapLogEnt
   return match ? entries : [...entries.slice(-19), [now, message]];
 }
 
-export default function MapDiagnostics({ path, direct, entries, providerLabel = '高德地图' }: {
+export default function MapDiagnostics({ path, direct, entries, providerLabel }: {
   path: string;
   direct: boolean;
   entries: MapLogEntry[];
   providerLabel?: string;
 }) {
+  const { locale } = useLocale();
+  const resolvedProvider = providerLabel || tx(locale, 'map.provider.amap');
   const [expanded, setExpanded] = useState(false);
   const [revision, setRevision] = useState(0);
   const [nativeEntries, setNativeEntries] = useState<MapLogEntry[]>([]);
   const [error, setError] = useState(false);
   const [copyStatus, setCopyStatus] = useState('');
   const allEntries = useMemo(() => [...entries, ...nativeEntries].sort(([a], [b]) => a - b), [entries, nativeEntries]);
-  const mode = direct ? `可使用${providerLabel}` : '离线地图';
-  const log = allEntries.map(([time, message]) => `[${new Date(time).toLocaleTimeString('zh-CN')}] ${message}`).join('\n');
+  const mode = direct ? tx(locale, 'diag.modeDirect', { provider: resolvedProvider }) : tx(locale, 'map.provider.offline');
+  const log = allEntries.map(([time, message]) => `[${new Date(time).toLocaleTimeString(locale)}] ${message}`).join('\n');
 
   useEffect(() => {
     if (!expanded) return;
@@ -38,20 +42,20 @@ export default function MapDiagnostics({ path, direct, entries, providerLabel = 
   }, [expanded, revision, path, entries]);
 
   return <details className="map-diagnostics" onToggle={event => setExpanded(event.currentTarget.open)}>
-    <summary>地图故障诊断</summary>
+    <summary>{tx(locale, 'diag.title')}</summary>
     {expanded && <>
-      <p>{mode} · 日志仅保存在本次 App 会话</p>
-      {log ? <textarea aria-label="地图诊断日志" readOnly value={log} rows={7}/>
-        : <p>{direct ? `开启${providerLabel}并返回相册后，这里会显示加载记录。` : '本次会话暂无地图日志。'}</p>}
-      {error && <p role="status">暂时无法读取地图日志。</p>}
+      <p>{tx(locale, 'diag.sessionNote', { mode })}</p>
+      {log ? <textarea aria-label={tx(locale, 'diag.title')} readOnly value={log} rows={7}/>
+        : <p>{direct ? tx(locale, 'diag.emptyDirect', { provider: resolvedProvider }) : tx(locale, 'diag.emptyOffline')}</p>}
+      {error && <p role="status">{tx(locale, 'diag.readError')}</p>}
       <div className="diagnostic-actions">
-        <button type="button" onClick={() => setRevision(n => n + 1)}>刷新日志</button>
+        <button type="button" onClick={() => setRevision(n => n + 1)}>{tx(locale, 'diag.refresh')}</button>
         {log && <button type="button" onClick={async () => {
           try {
             await navigator.clipboard.writeText(mode + '\n' + log);
-            setCopyStatus('已复制日志');
-          } catch { setCopyStatus('长按日志文字可选择并复制'); }
-        }}>复制日志</button>}
+            setCopyStatus(tx(locale, 'diag.copied'));
+          } catch { setCopyStatus(tx(locale, 'diag.copyHint')); }
+        }}>{tx(locale, 'diag.copy')}</button>}
         {copyStatus && <span role="status">{copyStatus}</span>}
       </div>
     </>}

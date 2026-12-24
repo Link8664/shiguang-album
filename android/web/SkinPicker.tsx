@@ -1,6 +1,7 @@
 import { Check, Monitor, Moon, Sun } from 'lucide-react';
 import { COLOR_SCHEME_MODES, SKINS, type ColorSchemeMode, type Skin } from './skin';
 import { schemeLabel, skinLabel, translate, type ResolvedLocale } from './i18n';
+import { skinBadge, skinDescription } from './i18nExtra';
 import { InfoTipButton, InfoTipPopover } from './SettingInfoTip';
 import './skin.css';
 
@@ -91,7 +92,6 @@ export default function SkinPicker({
   onToggleTip?: (id: string) => void;
 }) {
   const toggle = (id: string) => onToggleTip?.(id);
-  const activeOption = SKINS.find(item => item.value === value) ?? SKINS[0];
 
   return (
     <div className="skin-picker">
@@ -107,8 +107,8 @@ export default function SkinPicker({
             />
           )}
         </span>
-        <span className="skin-picker__active-pill" title={activeOption.description}>
-          {activeOption.badge}
+        <span className="skin-picker__active-pill" title={skinDescription(locale, value)}>
+          {skinBadge(locale, value)}
         </span>
       </div>
       <InfoTipPopover id="tip.skin" activeId={activeTip} text={translate(locale, 'tip.skin')} onDismiss={() => toggle('tip.skin')}/>
@@ -123,7 +123,7 @@ export default function SkinPicker({
               role="radio"
               aria-checked={selected}
               className={`skin-card skin-card--${option.value}${selected ? ' is-active' : ''}`}
-              title={option.description}
+              title={skinDescription(locale, option.value)}
               onClick={event => {
                 event.currentTarget.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
                 onChange(option.value);

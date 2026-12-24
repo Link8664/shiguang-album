@@ -12,6 +12,8 @@ import type { PrivacyCover } from './privacyCover';
 import { DEFAULT_TRAIL_STYLE, TRAIL_COLORS } from './trailStyle';
 import type { GoogleMapElements, MapStyle } from './mapStyle.ts';
 import CoordinateProgress, { type PhotoProgress } from './CoordinateProgress';
+import { useLocale } from './i18n';
+import { tx } from './i18nExtra';
 
 type Lookup = { keyword: string; request: number };
 const TRAIL_FRAME_RETRY_MS = 30_000;
@@ -69,6 +71,7 @@ export default function NativePhotoMap({ path, photos, contextPhotos, selection,
   onInspectProgress: (percent: number) => void;
   onTrailFrame: (route: number, step: number, seek: number) => void;
 }) {
+  const { locale } = useLocale();
   const host = useRef<HTMLElement>(null);
   const toolsRef = useRef<HTMLDivElement>(null);
   const pullStartY = useRef<number | null>(null);
@@ -470,28 +473,27 @@ export default function NativePhotoMap({ path, photos, contextPhotos, selection,
         <button
           type="button"
           className="native-map-tools__handle"
-          aria-label="下滑或轻点展开地图菜单栏"
+          aria-label={tx(locale, 'home.menu')}
           onClick={() => setToolsCollapsed(false)}
         >
           <span className="native-map-tools__pill" aria-hidden="true" />
           <ChevronDown size={13} aria-hidden="true" />
-          <span>菜单</span>
+          <span>{tx(locale, 'home.menu')}</span>
         </button>
       ) : (
         <>
-          <button onClick={onAlbums} aria-label="选择相册"><Images size={19}/></button>
-          <a className="native-locate" href={locateDeviceUrl} role="button" aria-label="定位到当前位置" aria-disabled={locating}
+          <button onClick={onAlbums} aria-label={tx(locale, 'chooser.title')}><Images size={19}/></button>
+          <a className="native-locate" href={locateDeviceUrl} role="button" aria-label={tx(locale, 'home.nearby')} aria-disabled={locating}
             onClick={event => { if (locating) event.preventDefault(); else onLocateDevice?.(); }}><LocateFixed size={19}/></a>
           {progress && <CoordinateProgress progress={progress} converting={loading || !ready || converting} onInspect={onInspectProgress} />}
-          <button className="map-discovery-button" type="button" onClick={onDiscovery} aria-label="打开回忆与地点相册">历年今日<ChevronRight size={13}/></button>
-          <button onClick={onSearch} aria-label="搜索地名"><Search size={19}/></button>
-          <button className="map-share-button" type="button" aria-label="制作分享海报" onClick={onShare} disabled={!shareAvailable}><Share2 size={19}/></button>
-          <button onClick={onMenu} aria-label="设置"><Settings size={19}/></button>
+          <button className="map-discovery-button" type="button" onClick={onDiscovery} aria-label={tx(locale, 'home.onThisDay')}>{tx(locale, 'home.onThisDay')}<ChevronRight size={13}/></button>
+          <button onClick={onSearch} aria-label="Search"><Search size={19}/></button>
+          <button className="map-share-button" type="button" aria-label={tx(locale, 'playback.shareTrail')} onClick={onShare} disabled={!shareAvailable}><Share2 size={19}/></button>
+          <button onClick={onMenu} aria-label={tx(locale, 'chooser.openSettings')}><Settings size={19}/></button>
           <button
             type="button"
             className="native-map-tools__collapse"
-            aria-label="收起地图菜单栏"
-            title="收起菜单栏（顶部下滑可再次呼出）"
+            aria-label={tx(locale, 'common.close')}
             onClick={() => setToolsCollapsed(true)}
           >
             <ChevronUp size={16}/>

@@ -1,39 +1,34 @@
 import type { BubbleShape, BubbleSize, BubbleStyle } from './bubbleSettings.ts';
+import { useLocale } from './i18n';
+import { tx, type ExtraI18nKey } from './i18nExtra';
 import './bubbleSettings.css';
 
-const shapes: { value: BubbleShape; label: string }[] = [
-  { value: 'circle', label: '圆形' },
-  { value: 'rounded', label: '圆角' },
-  { value: 'square', label: '方形' },
-];
-
-const sizes: { value: BubbleSize; label: string }[] = [
-  { value: 'small', label: '小' },
-  { value: 'medium', label: '中' },
-  { value: 'large', label: '大' },
-  { value: 'xlarge', label: '特大' },
-  { value: 'scenic', label: '风景' },
-];
+const shapes: BubbleShape[] = ['circle', 'rounded', 'square'];
+const sizes: BubbleSize[] = ['small', 'medium', 'large', 'xlarge', 'scenic'];
 
 export default function BubbleSettings({ value, onChange }: {
   value: BubbleStyle;
   onChange: (style: BubbleStyle) => void;
 }) {
+  const { locale } = useLocale();
+  const shapeLabel = (shape: BubbleShape) => tx(locale, `bubble.shape.${shape}` as ExtraI18nKey);
+  const sizeLabel = (size: BubbleSize) => tx(locale, `bubble.size.${size}` as ExtraI18nKey);
+
   return <fieldset className="bubble-settings">
-    <legend>照片气泡</legend>
+    <legend>{tx(locale, 'bubble.legend')}</legend>
     <div className="bubble-settings__row">
       <div role="img" className={`bubble-settings__preview bubble-settings__preview--${value.shape} bubble-settings__preview--${value.size}`}
-        aria-label={`${shapes.find(item => item.value === value.shape)?.label}${sizes.find(item => item.value === value.size)?.label}照片气泡示例`}>
+        aria-label={`${shapeLabel(value.shape)} ${sizeLabel(value.size)} ${tx(locale, 'bubble.legend')}`}>
         <img src="/demo-photos/kyoto-street.webp" alt="" />
       </div>
       <div className="bubble-settings__choices">
-        <div className="bubble-settings__group" aria-label="气泡形状">
-          {shapes.map(option => <button key={option.value} type="button" aria-pressed={value.shape === option.value}
-            onClick={() => onChange({ ...value, shape: option.value })}>{option.label}</button>)}
+        <div className="bubble-settings__group" aria-label={tx(locale, 'bubble.legend')}>
+          {shapes.map(shape => <button key={shape} type="button" aria-pressed={value.shape === shape}
+            onClick={() => onChange({ ...value, shape })}>{shapeLabel(shape)}</button>)}
         </div>
-        <div className="bubble-settings__group bubble-settings__group--size" aria-label="气泡大小">
-          {sizes.map(option => <button key={option.value} type="button" aria-pressed={value.size === option.value}
-            onClick={() => onChange({ ...value, size: option.value })}>{option.label}</button>)}
+        <div className="bubble-settings__group bubble-settings__group--size" aria-label={tx(locale, 'bubble.legend')}>
+          {sizes.map(size => <button key={size} type="button" aria-pressed={value.size === size}
+            onClick={() => onChange({ ...value, size })}>{sizeLabel(size)}</button>)}
         </div>
       </div>
     </div>

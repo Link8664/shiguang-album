@@ -15,6 +15,7 @@ export type ShareReadoutSettings = {
   weatherOpacity: number;
   festivalSelection: FestivalFilter;
   nativeMapDark: boolean;
+  includeSolarTerms?: boolean;
 };
 
 const noBirthdays: BirthdayDates = new Map();
@@ -22,6 +23,7 @@ const noBirthdays: BirthdayDates = new Map();
 export function prepareShareReadouts(settings: ShareReadoutSettings, layers: ShareReadoutLayers,
   cachedWeather?: ReadonlyMap<string, TrailWeather>, cityIndex?: CityIndex) {
   const preferences = { ...settings.preferences, dateEnabled: layers.date, placeEnabled: layers.place, sunEnabled: layers.sun };
+  const includeSolarTerms = settings.includeSolarTerms ?? true;
   const readouts = new Map<string, { text: ReturnType<typeof mapTextReadouts>; weatherKind?: TrailWeather['kind'] }>();
   const calendars = new Map<string, ReturnType<typeof calendarText>>();
   return {
@@ -35,7 +37,7 @@ export function prepareShareReadouts(settings: ShareReadoutSettings, layers: Sha
       const day = layers.date ? contextDay(photo)?.date : undefined;
       if (day && !calendars.has(day)) calendars.set(day, calendarText(day));
       const holiday = layers.holiday
-        ? mapCelebrationLabel(photoCelebrations(photo, settings.festivalSelection, noBirthdays), preferences.language) : undefined;
+        ? mapCelebrationLabel(photoCelebrations(photo, settings.festivalSelection, noBirthdays, includeSolarTerms), preferences.language) : undefined;
       const place = layers.place && cityIndex ? playbackPlace(cityIndex, photo) : undefined;
       const sunlight = layers.sun ? captureLightReadout(captureLight(photo)) : undefined;
       const frame = { text: mapTextReadouts(preferences, { date: day ? calendars.get(day) : undefined, holiday, weather, place, sunlight }),

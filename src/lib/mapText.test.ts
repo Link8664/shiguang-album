@@ -82,3 +82,13 @@ test('日出日落沿用旧显示开关，并能独立保存地图样式和图�
   });
   assert.ok(readout.sunArc && readout.sunArc.marker[1] < readout.sunArc.horizon);
 });
+
+test('繁体准确转换二十四节气字形，且不影响普通地名中的谷字', () => {
+  assert.equal(mapTextLanguage('惊蛰', 'zh-Hant'), '驚蟄');
+  assert.equal(mapTextLanguage('谷雨', 'zh-Hant'), '穀雨');
+  assert.equal(mapTextLanguage('小满', 'zh-Hant'), '小滿');
+  assert.equal(mapTextLanguage('芒种', 'zh-Hant'), '芒種');
+  assert.equal(mapTextLanguage('处暑', 'zh-Hant'), '處暑');
+  assert.equal(mapTextLanguage('山谷 · 曼谷', 'zh-Hant'), '山谷 · 曼谷');
+});
+
