@@ -463,9 +463,9 @@ export function VellumPageCurl({
 
     ctx.globalAlpha = fadeOut;
     const veilGrad = ctx.createLinearGradient(0, 0, w, h);
-    veilGrad.addColorStop(0, 'rgba(252, 248, 240, 0.40)');
-    veilGrad.addColorStop(0.55, 'rgba(248, 243, 232, 0.34)');
-    veilGrad.addColorStop(1, 'rgba(244, 238, 224, 0.30)');
+    veilGrad.addColorStop(0, 'rgba(252, 249, 242, 0.24)');
+    veilGrad.addColorStop(0.55, 'rgba(249, 245, 236, 0.19)');
+    veilGrad.addColorStop(1, 'rgba(246, 241, 230, 0.15)');
     ctx.fillStyle = veilGrad;
     ctx.fillRect(0, 0, w, h);
 
@@ -473,14 +473,14 @@ export function VellumPageCurl({
       patternRef.current = createGlassinePattern(ctx);
     }
     if (patternRef.current) {
-      ctx.globalAlpha = 0.65 * fadeOut;
+      ctx.globalAlpha = 0.42 * fadeOut;
       ctx.fillStyle = patternRef.current;
       ctx.fillRect(0, 0, w, h);
     }
 
     ctx.globalAlpha = fadeOut;
-    ctx.strokeStyle = 'rgba(255, 253, 248, 0.54)';
-    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = 'rgba(255, 253, 248, 0.44)';
+    ctx.lineWidth = 1;
     ctx.strokeRect(2.5, 2.5, w - 5, h - 5);
     ctx.restore();
 
@@ -512,8 +512,8 @@ export function VellumPageCurl({
     }
     ctx.clip('evenodd');
 
-    ctx.shadowColor = `rgba(34, 20, 8, ${(0.20 * fadeOut).toFixed(3)})`;
-    ctx.shadowBlur = Math.min(18, 7 + g.curlDist * 0.045);
+    ctx.shadowColor = `rgba(34, 20, 8, ${(0.16 * fadeOut).toFixed(3)})`;
+    ctx.shadowBlur = Math.min(16, 6 + g.curlDist * 0.04);
     ctx.shadowOffsetX = g.nx * 3;
     ctx.shadowOffsetY = g.ny * 4;
     traceFlapPath(ctx, g);
@@ -533,34 +533,34 @@ export function VellumPageCurl({
       g.mx + g.nx * flapDepth,
       g.my + g.ny * flapDepth
     );
-    // Double-sided translucent tracing paper: subtle bend shade -> silky glassy highlight -> clear translucent tip
-    curlGrad.addColorStop(0.0, 'rgba(170, 152, 128, 0.28)');
-    curlGrad.addColorStop(0.10, 'rgba(248, 243, 234, 0.38)');
-    curlGrad.addColorStop(0.22, 'rgba(255, 254, 250, 0.62)');
-    curlGrad.addColorStop(0.38, 'rgba(252, 248, 240, 0.38)');
-    curlGrad.addColorStop(0.72, 'rgba(248, 243, 232, 0.25)');
-    curlGrad.addColorStop(0.94, 'rgba(244, 238, 226, 0.20)');
-    curlGrad.addColorStop(1.0, 'rgba(255, 253, 248, 0.48)');
+    // Crisp high-transparency glassine: subtle bend tint -> silky specular ridge -> clear translucent edge
+    curlGrad.addColorStop(0.0, 'rgba(170, 152, 128, 0.18)');
+    curlGrad.addColorStop(0.10, 'rgba(248, 244, 236, 0.26)');
+    curlGrad.addColorStop(0.22, 'rgba(255, 254, 250, 0.48)');
+    curlGrad.addColorStop(0.38, 'rgba(252, 249, 242, 0.24)');
+    curlGrad.addColorStop(0.72, 'rgba(248, 244, 235, 0.16)');
+    curlGrad.addColorStop(0.94, 'rgba(244, 239, 229, 0.12)');
+    curlGrad.addColorStop(1.0, 'rgba(255, 253, 248, 0.36)');
     ctx.fillStyle = curlGrad;
     ctx.fillRect(-w, -h, w * 3, h * 3);
 
     if (patternRef.current) {
-      ctx.globalAlpha = 0.42 * fadeOut;
+      ctx.globalAlpha = 0.28 * fadeOut;
       ctx.fillStyle = patternRef.current;
       ctx.fillRect(-w, -h, w * 3, h * 3);
       ctx.globalAlpha = fadeOut;
     }
 
     // Soft curved cylindrical highlight band right along the Bezier spine d -> i
-    const spineW = Math.min(20, Math.max(7, flapDepth * 0.26));
+    const spineW = Math.min(18, Math.max(6, flapDepth * 0.24));
     const spineGrad = ctx.createLinearGradient(
       g.mx,
       g.my,
       g.mx + g.nx * spineW,
       g.my + g.ny * spineW
     );
-    spineGrad.addColorStop(0, 'rgba(130, 102, 68, 0.14)');
-    spineGrad.addColorStop(0.45, 'rgba(255, 255, 255, 0.50)');
+    spineGrad.addColorStop(0, 'rgba(130, 102, 68, 0.10)');
+    spineGrad.addColorStop(0.45, 'rgba(255, 255, 255, 0.42)');
     spineGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
     ctx.fillStyle = spineGrad;
     ctx.fillRect(-w, -h, w * 3, h * 3);
@@ -570,7 +570,7 @@ export function VellumPageCurl({
     ctx.save();
     ctx.globalAlpha = fadeOut;
     traceFlapPath(ctx, g);
-    ctx.strokeStyle = 'rgba(255, 253, 248, 0.72)';
+    ctx.strokeStyle = 'rgba(255, 253, 248, 0.62)';
     ctx.lineWidth = 1;
     ctx.stroke();
     ctx.restore();

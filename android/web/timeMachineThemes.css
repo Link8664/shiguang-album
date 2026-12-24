@@ -275,8 +275,8 @@
   inset: 0;
   border-radius: 4px;
   pointer-events: none;
-  backdrop-filter: blur(4.2px) saturate(.84);
-  -webkit-backdrop-filter: blur(4.2px) saturate(.84);
+  backdrop-filter: blur(1.6px) saturate(.92);
+  -webkit-backdrop-filter: blur(1.6px) saturate(.92);
   will-change: clip-path, opacity;
 }
 .vt-vellum-curl__flap-frost {
@@ -284,8 +284,8 @@
   inset: 0;
   border-radius: 4px;
   pointer-events: none;
-  backdrop-filter: blur(3.4px) brightness(1.05);
-  -webkit-backdrop-filter: blur(3.4px) brightness(1.05);
+  backdrop-filter: blur(1.8px) brightness(1.03);
+  -webkit-backdrop-filter: blur(1.8px) brightness(1.03);
   will-change: clip-path, opacity;
 }
 .vt-vellum-curl__canvas {

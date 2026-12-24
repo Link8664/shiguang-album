@@ -350,8 +350,8 @@ body { background:#f5f6f1 }
 .is-map-expanded .gallery-section { flex:0 0 0; height:0; min-height:0; overflow:hidden; visibility:hidden; padding:0; }
 .settings-brand-mark { width:32px; height:32px; display:block; flex:none; }
 .chooser { padding-inline:16px; }
-.chooser header { height:64px; font-weight:500; }
-.chooser header strong { font-size:20px; letter-spacing:0; font-weight:550; }
+.chooser header { height:calc(56px + var(--app-safe-top)); min-height:calc(56px + var(--app-safe-top)); padding-bottom:4px; font-weight:500; }
+.chooser header strong { font-size:19px; letter-spacing:0; font-weight:600; }
 .chooser header .settings-back { margin-left:0; }
 .settings-page { z-index:2050; }
 .discovery-wrapper { display:contents; }

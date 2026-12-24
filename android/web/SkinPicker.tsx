@@ -133,7 +133,7 @@ export default function SkinPicker({
               <strong className="skin-card__name">{skinLabel(locale, option.value)}</strong>
               {selected && (
                 <span className="skin-card__check" aria-hidden="true">
-                  <Check size={10} strokeWidth={3} />
+                  <Check size={8} strokeWidth={3} />
                 </span>
               )}
             </button>

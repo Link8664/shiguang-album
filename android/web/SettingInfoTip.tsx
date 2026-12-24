@@ -24,7 +24,7 @@ export function InfoTipButton({
         onToggle(id);
       }}
     >
-      <Info size={13} strokeWidth={2.2}/>
+      <Info size={13} strokeWidth={1.75}/>
     </button>
   );
 }
