@@ -245,7 +245,7 @@ export function VintageAlbumStage({
               onClick={toggleVellumMode}
             >
               {vellumEnabled ? <EyeOff size={14} /> : <Eye size={14} />}
-              <span>{vellumEnabled ? '硫酸纸·开' : '硫酸纸'}</span>
+              <span>硫酸纸</span>
             </button>
             <button
               type="button"

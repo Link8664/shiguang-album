@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 
 type Point = { x: number; y: number };
+type AnchorCorner = 'br' | 'tr';
 
 export type VellumPageCurlProps = {
   /** Unique key per photo so flipping to a new photo resets to a fresh glassine sheet */
@@ -16,69 +17,265 @@ export type VellumPageCurlProps = {
   onHaptic?: () => void;
 };
 
+type BezierCurlGeometry = {
+  mode: 'bezier' | 'vertical';
+  w: number;
+  h: number;
+  a: Point;
+  f: Point;
+  // Bezier key points (WeRead / iReader classic model)
+  c: Point;
+  e: Point;
+  b: Point;
+  d: Point;
+  j: Point;
+  hPt: Point;
+  k: Point;
+  i: Point;
+  // Control points for split halves of the two quadratic Beziers
+  ceMid: Point;
+  ebMid: Point;
+  jhMid: Point;
+  hkMid: Point;
+  // Unit normal pointing from revealed photo (f-side) across crease d->i toward remaining sheet (a-side)
+  nx: number;
+  ny: number;
+  // Midpoint on roll crest d->i
+  mx: number;
+  my: number;
+  // Curl width / depth
+  curlDist: number;
+};
+
+function intersectLines(p1: Point, p2: Point, p3: Point, p4: Point): Point {
+  const denom = (p1.x - p2.x) * (p3.y - p4.y) - (p1.y - p2.y) * (p3.x - p4.x);
+  if (Math.abs(denom) < 1e-4) {
+    return { x: (p1.x + p2.x) * 0.5, y: (p1.y + p2.y) * 0.5 };
+  }
+  const t = ((p1.x - p3.x) * (p3.y - p4.y) - (p1.y - p3.y) * (p3.x - p4.x)) / denom;
+  return {
+    x: p1.x + t * (p2.x - p1.x),
+    y: p1.y + t * (p2.y - p1.y),
+  };
+}
+
+function evalQuad(p0: Point, p1: Point, p2: Point, t: number): Point {
+  const u = 1 - t;
+  return {
+    x: u * u * p0.x + 2 * u * t * p1.x + t * t * p2.x,
+    y: u * u * p0.y + 2 * u * t * p1.y + t * t * p2.y,
+  };
+}
+
 /**
- * Clip a convex polygon against half-plane: dot(P - M, n) * sign >= 0
- * where sign = +1 keeps the stay side (d >= 0) and sign = -1 keeps the peeled side (d <= 0).
+ * Classic WeRead / iReader Bezier page-curl geometry.
+ * Given active corner f = (w, h) or (w, 0) and moving touch/tip point a = (ax, ay),
+ * computes smooth C1-continuous Bezier roll edges (c-e-b and j-h-k) and roll crest (d->i).
  */
-function clipHalfPlane(poly: Point[], mx: number, my: number, nx: number, ny: number, sign: 1 | -1): Point[] {
-  const out: Point[] = [];
-  const len = poly.length;
-  if (len === 0) return out;
-  const evalDist = (p: Point) => ((p.x - mx) * nx + (p.y - my) * ny) * sign;
+function computeBezierCurl(ax: number, ay: number, w: number, h: number, corner: AnchorCorner): BezierCurlGeometry {
+  const fx = w;
+  const fy = corner === 'tr' ? 0 : h;
 
-  for (let i = 0; i < len; i += 1) {
-    const a = poly[i];
-    const b = poly[(i + 1) % len];
-    const da = evalDist(a);
-    const db = evalDist(b);
-    const aIn = da >= -1e-4;
-    const bIn = db >= -1e-4;
+  // Prevent exact coincidence with corner
+  const safeAx = Math.min(w - 2, ax);
+  const dyCorner = fy - ay;
+  const dxCorner = fx - safeAx;
 
-    if (aIn && bIn) {
-      out.push(b);
-    } else if (aIn && !bIn) {
-      const t = da / (da - db);
-      out.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
-    } else if (!aIn && bIn) {
-      const t = da / (da - db);
-      out.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
-      out.push(b);
-    }
+  // Near-horizontal middle-edge pull -> smooth pure vertical-axis cylinder curl (just like WeRead mid-page turn)
+  if (Math.abs(dyCorner) < 4) {
+    const foldX = Math.max(-w * 0.25, Math.min(w, (safeAx + fx) * 0.5));
+    const flapX = Math.max(-w * 0.6, safeAx);
+    const topP: Point = { x: foldX, y: 0 };
+    const botP: Point = { x: foldX, y: h };
+    const aPt: Point = { x: flapX, y: corner === 'tr' ? 0 : h };
+    return {
+      mode: 'vertical',
+      w,
+      h,
+      a: aPt,
+      f: { x: fx, y: fy },
+      c: botP,
+      e: botP,
+      b: { x: flapX, y: h },
+      d: botP,
+      j: topP,
+      hPt: topP,
+      k: { x: flapX, y: 0 },
+      i: topP,
+      ceMid: botP,
+      ebMid: { x: (foldX + flapX) * 0.5, y: h },
+      jhMid: topP,
+      hkMid: { x: (foldX + flapX) * 0.5, y: 0 },
+      nx: -1,
+      ny: 0,
+      mx: foldX,
+      my: h * 0.5,
+      curlDist: Math.max(4, fx - safeAx),
+    };
   }
-  return out;
+
+  // Clamp ay slightly away from exact horizontal boundary so Bezier stays smooth
+  const safeAy = corner === 'tr' ? Math.max(2, ay) : Math.min(h - 2, ay);
+  const gx = (safeAx + fx) * 0.5;
+  const gy = (safeAy + fy) * 0.5;
+
+  const gxDiff = Math.abs(fx - gx) < 0.5 ? 0.5 : fx - gx;
+  const gyDiff = Math.abs(fy - gy) < 0.5 ? (fy >= gy ? 0.5 : -0.5) : fy - gy;
+
+  let ex = gx - ((fy - gy) * (fy - gy)) / gxDiff;
+  const ey = fy;
+  const hx = fx;
+  let hy = gy - ((fx - gx) * (fx - gx)) / gyDiff;
+
+  // Keep Bezier control points well-behaved for extreme angles
+  ex = Math.max(-w * 2.4, Math.min(w, ex));
+  hy = Math.max(-h * 2.4, Math.min(h * 3.4, hy));
+
+  const cx = ex - (fx - ex) * 0.5;
+  const cy = fy;
+  const jx = fx;
+  const jy = hy - (fy - hy) * 0.5;
+
+  const a: Point = { x: safeAx, y: safeAy };
+  const f: Point = { x: fx, y: fy };
+  const c: Point = { x: cx, y: cy };
+  const e: Point = { x: ex, y: ey };
+  const j: Point = { x: jx, y: jy };
+  const hPt: Point = { x: hx, y: hy };
+
+  const b = intersectLines(a, e, c, j);
+  const k = intersectLines(a, hPt, c, j);
+
+  // Midpoints of the two Bezier arcs (roll crest endpoints d and i)
+  const d: Point = {
+    x: (c.x + 2 * e.x + b.x) * 0.25,
+    y: (c.y + 2 * e.y + b.y) * 0.25,
+  };
+  const i: Point = {
+    x: (j.x + 2 * hPt.x + k.x) * 0.25,
+    y: (j.y + 2 * hPt.y + k.y) * 0.25,
+  };
+
+  // De Casteljau split control points at t = 0.5 for exact smooth halves
+  const ceMid: Point = { x: (c.x + e.x) * 0.5, y: (c.y + e.y) * 0.5 };
+  const ebMid: Point = { x: (e.x + b.x) * 0.5, y: (e.y + b.y) * 0.5 };
+  const jhMid: Point = { x: (j.x + hPt.x) * 0.5, y: (j.y + hPt.y) * 0.5 };
+  const hkMid: Point = { x: (hPt.x + k.x) * 0.5, y: (hPt.y + k.y) * 0.5 };
+
+  const dist = Math.hypot(dxCorner, dyCorner);
+  const nx = (safeAx - fx) / Math.max(1, dist);
+  const ny = (safeAy - fy) / Math.max(1, dist);
+  const mx = (d.x + i.x) * 0.5;
+  const my = (d.y + i.y) * 0.5;
+
+  return {
+    mode: 'bezier',
+    w,
+    h,
+    a,
+    f,
+    c,
+    e,
+    b,
+    d,
+    j,
+    hPt,
+    k,
+    i,
+    ceMid,
+    ebMid,
+    jhMid,
+    hkMid,
+    nx,
+    ny,
+    mx,
+    my,
+    curlDist: dist,
+  };
 }
 
-function reflectPoint(p: Point, mx: number, my: number, nx: number, ny: number): Point {
-  const d = (p.x - mx) * nx + (p.y - my) * ny;
-  return { x: p.x - 2 * d * nx, y: p.y - 2 * d * ny };
-}
-
-function traceRoundedRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
-  const rad = Math.min(r, w * 0.5, h * 0.5);
+/** Trace Region C: the revealed crisp photo area between curved roll d->i and corner f */
+function traceRevealedPath(ctx: CanvasRenderingContext2D, g: BezierCurlGeometry) {
   ctx.beginPath();
-  ctx.moveTo(x + rad, y);
-  ctx.lineTo(x + w - rad, y);
-  ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
-  ctx.lineTo(x + w, y + h - rad);
-  ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
-  ctx.lineTo(x + rad, y + h);
-  ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
-  ctx.lineTo(x, y + rad);
-  ctx.quadraticCurveTo(x, y, x + rad, y);
+  if (g.mode === 'vertical') {
+    ctx.rect(g.mx, 0, g.w - g.mx, g.h);
+    return;
+  }
+  ctx.moveTo(g.c.x, g.c.y);
+  ctx.quadraticCurveTo(g.ceMid.x, g.ceMid.y, g.d.x, g.d.y);
+  ctx.lineTo(g.i.x, g.i.y);
+  ctx.quadraticCurveTo(g.jhMid.x, g.jhMid.y, g.j.x, g.j.y);
+  ctx.lineTo(g.f.x, g.f.y);
   ctx.closePath();
 }
 
-function tracePoly(ctx: CanvasRenderingContext2D, poly: Point[]) {
-  if (poly.length < 3) return;
+/** Trace Region B: the curled-back translucent glassine flap with smooth Bezier roll edges */
+function traceFlapPath(ctx: CanvasRenderingContext2D, g: BezierCurlGeometry) {
   ctx.beginPath();
-  ctx.moveTo(poly[0].x, poly[0].y);
-  for (let i = 1; i < poly.length; i += 1) {
-    ctx.lineTo(poly[i].x, poly[i].y);
+  if (g.mode === 'vertical') {
+    const left = Math.min(g.a.x, g.mx);
+    const width = Math.abs(g.mx - g.a.x);
+    ctx.rect(left, 0, width, g.h);
+    return;
   }
+  ctx.moveTo(g.d.x, g.d.y);
+  ctx.quadraticCurveTo(g.ebMid.x, g.ebMid.y, g.b.x, g.b.y);
+  ctx.lineTo(g.a.x, g.a.y);
+  ctx.lineTo(g.k.x, g.k.y);
+  ctx.quadraticCurveTo(g.hkMid.x, g.hkMid.y, g.i.x, g.i.y);
   ctx.closePath();
 }
 
-/** Build an offscreen subtle glassine paper fiber + warm micro-grain pattern once */
+/** Sample Region A (remaining flat glassine sheet) as a CSS polygon() for synchronized backdrop-filter blur */
+function stayCssPolygon(g: BezierCurlGeometry): string {
+  const { w, h } = g;
+  const pct = (p: Point) => `${((p.x / w) * 100).toFixed(2)}% ${((p.y / h) * 100).toFixed(2)}%`;
+
+  if (g.mode === 'vertical') {
+    const x = Math.max(0, Math.min(w, g.mx));
+    if (x <= 0.5) return 'polygon(0 0, 0 0, 0 0)';
+    return `polygon(0% 0%, ${((x / w) * 100).toFixed(2)}% 0%, ${((x / w) * 100).toFixed(2)}% 100%, 0% 100%)`;
+  }
+
+  const pts: Point[] = [];
+  const isTop = g.f.y === 0;
+  // Walk around the sheet boundary excluding the revealed corner C (from c -> d -> i -> j)
+  if (!isTop) {
+    // Bottom-right corner f=(w,h): (0,0) -> (w,0) -> j -> curve(i) -> d -> curve(c) -> (0,h)
+    pts.push({ x: 0, y: 0 }, { x: w, y: 0 });
+    for (let s = 0; s <= 5; s += 1) pts.push(evalQuad(g.j, g.jhMid, g.i, s / 5));
+    for (let s = 0; s <= 5; s += 1) pts.push(evalQuad(g.d, g.ceMid, g.c, s / 5));
+    pts.push({ x: 0, y: h });
+  } else {
+    // Top-right corner f=(w,0): (0,h) -> (w,h) -> j -> curve(i) -> d -> curve(c) -> (0,0)
+    pts.push({ x: 0, y: h }, { x: w, y: h });
+    for (let s = 0; s <= 5; s += 1) pts.push(evalQuad(g.j, g.jhMid, g.i, s / 5));
+    for (let s = 0; s <= 5; s += 1) pts.push(evalQuad(g.d, g.ceMid, g.c, s / 5));
+    pts.push({ x: 0, y: 0 });
+  }
+  return `polygon(${pts.map(pct).join(', ')})`;
+}
+
+/** Sample Region B (curled-back translucent glassine flap) as a CSS polygon() for second-layer blur */
+function flapCssPolygon(g: BezierCurlGeometry): string {
+  const { w, h } = g;
+  const pct = (p: Point) => `${((p.x / w) * 100).toFixed(2)}% ${((p.y / h) * 100).toFixed(2)}%`;
+
+  if (g.mode === 'vertical') {
+    const l = Math.min(g.a.x, g.mx);
+    const r = Math.max(g.a.x, g.mx);
+    if (r - l < 1) return 'polygon(0 0, 0 0, 0 0)';
+    return `polygon(${((l / w) * 100).toFixed(2)}% 0%, ${((r / w) * 100).toFixed(2)}% 0%, ${((r / w) * 100).toFixed(2)}% 100%, ${((l / w) * 100).toFixed(2)}% 100%)`;
+  }
+
+  const pts: Point[] = [];
+  for (let s = 0; s <= 5; s += 1) pts.push(evalQuad(g.d, g.ebMid, g.b, s / 5));
+  pts.push(g.a);
+  for (let s = 0; s <= 5; s += 1) pts.push(evalQuad(g.k, g.hkMid, g.i, s / 5));
+  return `polygon(${pts.map(pct).join(', ')})`;
+}
+
+/** Offscreen subtle glassine fiber & translucent micro-grain tile */
 function createGlassinePattern(ctx: CanvasRenderingContext2D): CanvasPattern | null {
   const tile = document.createElement('canvas');
   tile.width = 96;
@@ -87,68 +284,55 @@ function createGlassinePattern(ctx: CanvasRenderingContext2D): CanvasPattern | n
   if (!tctx) return null;
 
   tctx.clearRect(0, 0, 96, 96);
-  // Soft translucent parchment fibers (deterministic pseudo-random)
   let seed = 1337;
   const rand = () => {
     seed = (seed * 16807) % 2147483647;
     return (seed - 1) / 2147483646;
   };
-  for (let i = 0; i < 65; i += 1) {
+  for (let i = 0; i < 60; i += 1) {
     const x = rand() * 96;
     const y = rand() * 96;
     const len = 6 + rand() * 14;
     const angle = (rand() - 0.5) * 0.9 - 0.35;
     tctx.strokeStyle = i % 2 === 0
-      ? `rgba(255, 252, 244, ${(0.12 + rand() * 0.14).toFixed(3)})`
-      : `rgba(176, 152, 118, ${(0.06 + rand() * 0.08).toFixed(3)})`;
-    tctx.lineWidth = 0.65;
+      ? `rgba(255, 253, 248, ${(0.11 + rand() * 0.12).toFixed(3)})`
+      : `rgba(176, 152, 118, ${(0.05 + rand() * 0.06).toFixed(3)})`;
+    tctx.lineWidth = 0.6;
     tctx.beginPath();
     tctx.moveTo(x, y);
     tctx.lineTo(x + Math.cos(angle) * len, y + Math.sin(angle) * len);
     tctx.stroke();
   }
-  // Very subtle speckle grain
-  for (let i = 0; i < 90; i += 1) {
-    tctx.fillStyle = i % 3 === 0 ? 'rgba(255,253,248,0.14)' : 'rgba(130,104,70,0.05)';
+  for (let i = 0; i < 75; i += 1) {
+    tctx.fillStyle = i % 3 === 0 ? 'rgba(255,253,248,0.12)' : 'rgba(130,104,70,0.04)';
     tctx.fillRect(rand() * 96, rand() * 96, 1, 1);
   }
   return ctx.createPattern(tile, 'repeat');
 }
 
-/**
- * Compute tip coordinates T = (tx, ty) for a normalized peel progress p in [0, 1].
- * At p = 0, the bottom-right corner gently curls up (~28px) so the paper edge visibly lifts.
- * As p -> 1, the tip sweeps along a natural upward-left arc until the entire sheet peels off.
- */
-function tipForProgress(p: number, w: number, h: number, breathe = 0): Point {
-  const clamped = Math.max(0, Math.min(1, p));
-  // Smooth arc: lifts upward slightly faster in the middle like fingers peeling a sheet from a photo
-  const ease = clamped < 0.5
-    ? 2 * clamped * clamped
-    : 1 - Math.pow(-2 * clamped + 2, 2) / 2;
-
-  const restOffset = Math.min(w, h) * 0.14 + breathe;
-  const startX = w - restOffset;
-  const startY = h - restOffset * 0.88;
-  // End point far enough past top-left so the perpendicular bisector clears (0, 0) completely
-  const endX = -w * 1.12;
-  const endY = -h * 0.72;
-
-  const arcLift = Math.sin(ease * Math.PI) * Math.min(w, h) * 0.22;
-  return {
-    x: startX + (endX - startX) * ease,
-    y: startY + (endY - startY) * ease - arcLift,
-  };
+function restTip(w: number, h: number, corner: AnchorCorner, breathe = 0): Point {
+  const off = Math.min(w, h) * 0.15 + breathe;
+  return corner === 'tr'
+    ? { x: w - off, y: off * 0.86 }
+    : { x: w - off, y: h - off * 0.86 };
 }
 
-function progressFromTip(tx: number, ty: number, w: number, h: number): number {
-  const dx = w - tx;
-  const dy = h - ty;
+function peelEndTip(w: number, h: number, corner: AnchorCorner, horizontal = false): Point {
+  if (horizontal) {
+    return { x: -w * 1.15, y: corner === 'tr' ? 1 : h - 1 };
+  }
+  return corner === 'tr'
+    ? { x: -w * 1.12, y: h * 0.36 }
+    : { x: -w * 1.12, y: h * 0.64 };
+}
+
+function progressFromTip(tx: number, ty: number, w: number, h: number, corner: AnchorCorner): number {
+  const fx = w;
+  const fy = corner === 'tr' ? 0 : h;
+  const horizProgress = (fx - tx) / (w * 1.85);
   const diag = Math.hypot(w, h);
-  if (diag < 1) return 0;
-  // Full clear happens when midpoint crosses (0, 0), roughly distance ~ 2 * diag
-  const dist = (dx * (w / diag) + dy * (h / diag));
-  return Math.max(0, Math.min(1, (dist - Math.min(w, h) * 0.18) / (diag * 1.65)));
+  const diagProgress = (Math.hypot(fx - tx, fy - ty) - Math.min(w, h) * 0.16) / (diag * 1.35);
+  return Math.max(0, Math.min(1, Math.max(horizProgress, diagProgress)));
 }
 
 export function VellumPageCurl({
@@ -161,27 +345,30 @@ export function VellumPageCurl({
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const frostRef = useRef<HTMLDivElement | null>(null);
+  const flapFrostRef = useRef<HTMLDivElement | null>(null);
   const patternRef = useRef<CanvasPattern | null>(null);
 
   const [settledHidden, setSettledHidden] = useState(peeled);
 
-  // Live animation / drag state stored in refs for 60fps canvas updates without React re-renders
   const stateRef = useRef({
     w: 0,
     h: 0,
+    corner: 'br' as AnchorCorner,
+    horizontalPull: false,
     tip: { x: 0, y: 0 },
     progress: peeled ? 1 : 0,
     animating: false,
     animFrom: { x: 0, y: 0 },
     animTo: { x: 0, y: 0 },
     animStart: 0,
-    animDuration: 620,
+    animDuration: 580,
     animTargetPeel: false,
     dragging: false,
     dragMode: 'undecided' as 'undecided' | 'peel' | 'prev',
     pointerId: -1,
     downX: 0,
     downY: 0,
+    downLocalY: 0,
     downTime: 0,
     lastX: 0,
     lastTime: 0,
@@ -191,9 +378,10 @@ export function VellumPageCurl({
     rafId: 0,
   });
 
-  const drawFrame = useCallback((tx: number, ty: number, progress: number) => {
+  const drawFrame = useCallback((tx: number, ty: number, progress: number, corner: AnchorCorner) => {
     const canvas = canvasRef.current;
     const frost = frostRef.current;
+    const flapFrost = flapFrostRef.current;
     const s = stateRef.current;
     if (!canvas || s.w < 2 || s.h < 2) return;
     const ctx = canvas.getContext('2d');
@@ -217,211 +405,177 @@ export function VellumPageCurl({
         frost.style.clipPath = 'polygon(0 0, 0 0, 0 0)';
         frost.style.opacity = '0';
       }
+      if (flapFrost) {
+        flapFrost.style.clipPath = 'polygon(0 0, 0 0, 0 0)';
+        flapFrost.style.opacity = '0';
+      }
       return;
     }
 
-    // Clamp tip so the fold stays physically attached near the sheet while still allowing full peel-off
-    const cx = w;
-    const cy = h;
-    let vx = tx - cx;
-    let vy = ty - cy;
-    let dist = Math.hypot(vx, vy);
-    if (dist < 4) {
-      vx = -4;
-      vy = -3.5;
-      dist = Math.hypot(vx, vy);
-    }
-    const nx = vx / dist;
-    const ny = vy / dist;
-    const mx = (cx + tx) * 0.5;
-    const my = (cy + ty) * 0.5;
+    const g = computeBezierCurl(tx, ty, w, h, corner);
+    const fadeOut = Math.max(0, 1 - Math.max(0, (progress - 0.78) / 0.22));
 
-    const rect: Point[] = [
-      { x: 0, y: 0 },
-      { x: w, y: 0 },
-      { x: w, y: h },
-      { x: 0, y: h },
-    ];
-
-    const stayPoly = clipHalfPlane(rect, mx, my, nx, ny, 1);
-    const peeledPoly = clipHalfPlane(rect, mx, my, nx, ny, -1);
-
-    // Sync CSS backdrop-filter frost layer to exact remaining sheet polygon!
+    // Sync double-sided frosted glassine blur layers to exact Bezier roll polygons
     if (frost) {
-      if (stayPoly.length >= 3) {
-        const pts = stayPoly
-          .map(pt => `${((pt.x / w) * 100).toFixed(2)}% ${((pt.y / h) * 100).toFixed(2)}%`)
-          .join(', ');
-        frost.style.clipPath = `polygon(${pts})`;
-        frost.style.opacity = String(Math.max(0, 1 - Math.max(0, (progress - 0.78) / 0.22)));
-      } else {
-        frost.style.clipPath = 'polygon(0 0, 0 0, 0 0)';
-        frost.style.opacity = '0';
-      }
+      frost.style.clipPath = stayCssPolygon(g);
+      frost.style.opacity = String(fadeOut);
+    }
+    if (flapFrost) {
+      flapFrost.style.clipPath = flapCssPolygon(g);
+      flapFrost.style.opacity = String(fadeOut);
     }
 
-    // 1. Cast shadow onto the REVEALED photo right next to the crease line (peeled side)
-    if (peeledPoly.length >= 3 && stayPoly.length >= 3) {
-      ctx.save();
-      tracePoly(ctx, peeledPoly);
-      ctx.clip();
-      const shadowDepth = Math.min(36, 12 + dist * 0.11);
-      const sx = mx - nx * shadowDepth;
-      const sy = my - ny * shadowDepth;
-      const underGrad = ctx.createLinearGradient(mx, my, sx, sy);
-      const shadowAlpha = Math.min(0.42, 0.16 + progress * 0.28);
-      underGrad.addColorStop(0, `rgba(28, 16, 6, ${shadowAlpha.toFixed(3)})`);
-      underGrad.addColorStop(0.35, `rgba(38, 22, 8, ${(shadowAlpha * 0.42).toFixed(3)})`);
-      underGrad.addColorStop(1, 'rgba(38, 22, 8, 0)');
-      ctx.fillStyle = underGrad;
+    // 1. Cast soft shadow onto the REVEALED crisp photo right beneath the curved roll spine (d -> i)
+    ctx.save();
+    traceRevealedPath(ctx, g);
+    ctx.clip();
+    const underDepth = Math.min(34, 11 + g.curlDist * 0.085);
+    const underGrad = ctx.createLinearGradient(
+      g.mx,
+      g.my,
+      g.mx - g.nx * underDepth,
+      g.my - g.ny * underDepth
+    );
+    const underAlpha = Math.min(0.28, 0.11 + progress * 0.17) * fadeOut;
+    underGrad.addColorStop(0, `rgba(28, 16, 6, ${underAlpha.toFixed(3)})`);
+    underGrad.addColorStop(0.42, `rgba(38, 22, 8, ${(underAlpha * 0.36).toFixed(3)})`);
+    underGrad.addColorStop(1, 'rgba(38, 22, 8, 0)');
+    ctx.fillStyle = underGrad;
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
+
+    // 2. Single-layer translucent glassine vellum sheet (Region A = full sheet MINUS Region C)
+    // Pure frosted tracing paper, zero text clutter.
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, w, h);
+    if (g.mode === 'vertical') {
+      ctx.rect(g.mx, 0, Math.max(0, w - g.mx), h);
+    } else {
+      ctx.moveTo(g.c.x, g.c.y);
+      ctx.quadraticCurveTo(g.ceMid.x, g.ceMid.y, g.d.x, g.d.y);
+      ctx.lineTo(g.i.x, g.i.y);
+      ctx.quadraticCurveTo(g.jhMid.x, g.jhMid.y, g.j.x, g.j.y);
+      ctx.lineTo(g.f.x, g.f.y);
+      ctx.closePath();
+    }
+    ctx.clip('evenodd');
+
+    ctx.globalAlpha = fadeOut;
+    const veilGrad = ctx.createLinearGradient(0, 0, w, h);
+    veilGrad.addColorStop(0, 'rgba(252, 248, 240, 0.40)');
+    veilGrad.addColorStop(0.55, 'rgba(248, 243, 232, 0.34)');
+    veilGrad.addColorStop(1, 'rgba(244, 238, 224, 0.30)');
+    ctx.fillStyle = veilGrad;
+    ctx.fillRect(0, 0, w, h);
+
+    if (!patternRef.current) {
+      patternRef.current = createGlassinePattern(ctx);
+    }
+    if (patternRef.current) {
+      ctx.globalAlpha = 0.65 * fadeOut;
+      ctx.fillStyle = patternRef.current;
       ctx.fillRect(0, 0, w, h);
-      ctx.restore();
     }
 
-    // 2. Draw remaining translucent glassine vellum sheet (stayPoly)
-    if (stayPoly.length >= 3) {
-      ctx.save();
-      tracePoly(ctx, stayPoly);
-      ctx.clip();
+    ctx.globalAlpha = fadeOut;
+    ctx.strokeStyle = 'rgba(255, 253, 248, 0.54)';
+    ctx.lineWidth = 1.2;
+    ctx.strokeRect(2.5, 2.5, w - 5, h - 5);
+    ctx.restore();
 
-      // Base translucent warm frosted vellum wash
-      const veilGrad = ctx.createLinearGradient(0, 0, w, h);
-      veilGrad.addColorStop(0, 'rgba(250, 244, 232, 0.74)');
-      veilGrad.addColorStop(0.55, 'rgba(245, 237, 222, 0.68)');
-      veilGrad.addColorStop(1, 'rgba(238, 227, 208, 0.64)');
-      ctx.fillStyle = veilGrad;
-      ctx.fillRect(0, 0, w, h);
+    // 3. Curled-back translucent glassine flap (Region B) — translucent BOTH inside & out!
+    const flapDepth = Math.max(
+      14,
+      (g.a.x - g.mx) * g.nx + (g.a.y - g.my) * g.ny
+    );
 
-      // Subtle parchment fiber grain texture
-      if (!patternRef.current) {
-        patternRef.current = createGlassinePattern(ctx);
-      }
-      if (patternRef.current) {
-        ctx.fillStyle = patternRef.current;
-        ctx.fillRect(0, 0, w, h);
-      }
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(-18, -18, w + 36, h + 36);
+    ctx.clip();
 
-      // Delicate inner warm border frame of the glassine sheet
-      ctx.strokeStyle = 'rgba(255, 251, 242, 0.62)';
-      ctx.lineWidth = 1.5;
-      ctx.strokeRect(4, 4, w - 8, h - 8);
-
-      // Gentle ambient shadow cast by the curled-over flap onto the remaining sheet
-      const flapShadowDepth = Math.min(72, 18 + dist * 0.22);
-      const fsGrad = ctx.createLinearGradient(mx, my, mx + nx * flapShadowDepth, my + ny * flapShadowDepth);
-      fsGrad.addColorStop(0, 'rgba(66, 44, 20, 0.24)');
-      fsGrad.addColorStop(0.45, 'rgba(72, 48, 22, 0.08)');
-      fsGrad.addColorStop(1, 'rgba(72, 48, 22, 0)');
-      ctx.fillStyle = fsGrad;
-      ctx.fillRect(0, 0, w, h);
-
-      // Delicate watermark hint centered on sheet, fading out smoothly once peel starts
-      const hintAlpha = Math.max(0, 1 - progress * 4.5);
-      if (hintAlpha > 0.02) {
-        ctx.save();
-        ctx.globalAlpha = hintAlpha;
-        ctx.fillStyle = 'rgba(104, 77, 46, 0.76)';
-        ctx.font = '500 11.5px "Noto Serif SC", "Songti SC", Georgia, serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        // Subtle pill backing
-        const label = '轻滑卷角 · 掀开硫酸纸';
-        const metrics = ctx.measureText(label);
-        const pw = metrics.width + 26;
-        const ph = 26;
-        const px = w * 0.5 - pw * 0.5;
-        const py = h * 0.5 - ph * 0.5;
-        ctx.fillStyle = 'rgba(253, 248, 238, 0.72)';
-        ctx.strokeStyle = 'rgba(138, 108, 72, 0.28)';
-        ctx.lineWidth = 1;
-        traceRoundedRect(ctx, px, py, pw, ph, 13);
-        ctx.fill();
-        ctx.stroke();
-
-        ctx.fillStyle = 'rgba(92, 66, 38, 0.86)';
-        ctx.fillText(label, w * 0.5, h * 0.5 + 0.5);
-        ctx.restore();
-      }
-
-      ctx.restore();
+    // 3a. Soft drop shadow strictly OUTSIDE Region B via evenodd hole clip -> 0% opaque fill inside!
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(-28, -28, w + 56, h + 56);
+    if (g.mode === 'vertical') {
+      const left = Math.min(g.a.x, g.mx);
+      ctx.rect(left, 0, Math.abs(g.mx - g.a.x), h);
+    } else {
+      ctx.moveTo(g.d.x, g.d.y);
+      ctx.quadraticCurveTo(g.ebMid.x, g.ebMid.y, g.b.x, g.b.y);
+      ctx.lineTo(g.a.x, g.a.y);
+      ctx.lineTo(g.k.x, g.k.y);
+      ctx.quadraticCurveTo(g.hkMid.x, g.hkMid.y, g.i.x, g.i.y);
+      ctx.closePath();
     }
+    ctx.clip('evenodd');
 
-    // 3. Draw the curled-back underside flap (exact reflection of peeledPoly across fold axis L)
-    if (peeledPoly.length >= 3) {
-      const reflected = peeledPoly.map(p => reflectPoint(p, mx, my, nx, ny));
-      // Compute maximum depth of the reflected flap perpendicular to crease line L
-      let maxD = 1;
-      for (let i = 0; i < reflected.length; i += 1) {
-        const d = (reflected[i].x - mx) * nx + (reflected[i].y - my) * ny;
-        if (d > maxD) maxD = d;
-      }
+    ctx.shadowColor = `rgba(34, 20, 8, ${(0.20 * fadeOut).toFixed(3)})`;
+    ctx.shadowBlur = Math.min(18, 7 + g.curlDist * 0.045);
+    ctx.shadowOffsetX = g.nx * 3;
+    ctx.shadowOffsetY = g.ny * 4;
+    traceFlapPath(ctx, g);
+    ctx.fillStyle = 'rgba(0, 0, 0, 1)';
+    ctx.fill();
+    ctx.restore();
 
-      // Soft lifted drop shadow beneath the curled flap (clipped neatly around sheet)
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(-10, -10, w + 20, h + 20);
-      ctx.clip();
+    // 3b. Translucent rolled glassine specular glaze across Region B
+    ctx.save();
+    traceFlapPath(ctx, g);
+    ctx.clip();
+    ctx.globalAlpha = fadeOut;
 
-      ctx.save();
-      ctx.shadowColor = 'rgba(32, 18, 6, 0.32)';
-      ctx.shadowBlur = Math.min(24, 9 + dist * 0.06);
-      ctx.shadowOffsetX = nx * 4;
-      ctx.shadowOffsetY = ny * 5;
-      tracePoly(ctx, reflected);
-      ctx.fillStyle = 'rgba(246, 238, 222, 0.68)';
-      ctx.fill();
-      ctx.restore();
+    const curlGrad = ctx.createLinearGradient(
+      g.mx,
+      g.my,
+      g.mx + g.nx * flapDepth,
+      g.my + g.ny * flapDepth
+    );
+    // Double-sided translucent tracing paper: subtle bend shade -> silky glassy highlight -> clear translucent tip
+    curlGrad.addColorStop(0.0, 'rgba(170, 152, 128, 0.28)');
+    curlGrad.addColorStop(0.10, 'rgba(248, 243, 234, 0.38)');
+    curlGrad.addColorStop(0.22, 'rgba(255, 254, 250, 0.62)');
+    curlGrad.addColorStop(0.38, 'rgba(252, 248, 240, 0.38)');
+    curlGrad.addColorStop(0.72, 'rgba(248, 243, 232, 0.25)');
+    curlGrad.addColorStop(0.94, 'rgba(244, 238, 226, 0.20)');
+    curlGrad.addColorStop(1.0, 'rgba(255, 253, 248, 0.48)');
+    ctx.fillStyle = curlGrad;
+    ctx.fillRect(-w, -h, w * 3, h * 3);
 
-      // Cylindrical specular shading across the semi-translucent curled glassine underside
-      ctx.save();
-      tracePoly(ctx, reflected);
-      ctx.clip();
-
-      const curlGrad = ctx.createLinearGradient(
-        mx,
-        my,
-        mx + nx * maxD,
-        my + ny * maxD
-      );
-      // Realistic rolled-tube lighting: soft crease shade -> bright satin ridge -> translucent warm tip
-      curlGrad.addColorStop(0.0, 'rgba(176, 152, 118, 0.86)');
-      curlGrad.addColorStop(0.08, 'rgba(232, 220, 198, 0.90)');
-      curlGrad.addColorStop(0.20, 'rgba(255, 253, 248, 0.96)');
-      curlGrad.addColorStop(0.35, 'rgba(250, 244, 230, 0.88)');
-      curlGrad.addColorStop(0.68, 'rgba(240, 229, 208, 0.78)');
-      curlGrad.addColorStop(0.93, 'rgba(228, 214, 188, 0.74)');
-      curlGrad.addColorStop(1.0, 'rgba(255, 250, 240, 0.90)');
-      ctx.fillStyle = curlGrad;
+    if (patternRef.current) {
+      ctx.globalAlpha = 0.42 * fadeOut;
+      ctx.fillStyle = patternRef.current;
       ctx.fillRect(-w, -h, w * 3, h * 3);
-
-      // Subtle paper fiber grain on underside too
-      if (patternRef.current) {
-        ctx.globalAlpha = 0.6;
-        ctx.fillStyle = patternRef.current;
-        ctx.fillRect(-w, -h, w * 3, h * 3);
-        ctx.globalAlpha = 1;
-      }
-
-      // Crisp luminous crease highlight ridge running right along the curved spine
-      const spineW = Math.min(18, Math.max(6, maxD * 0.24));
-      const spineGrad = ctx.createLinearGradient(mx, my, mx + nx * spineW, my + ny * spineW);
-      spineGrad.addColorStop(0, 'rgba(128, 98, 62, 0.22)');
-      spineGrad.addColorStop(0.45, 'rgba(255, 255, 255, 0.58)');
-      spineGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
-      ctx.fillStyle = spineGrad;
-      ctx.fillRect(-w, -h, w * 3, h * 3);
-      ctx.restore();
-
-      // Delicate sunlit paper edge rim along the lifted flap boundary
-      ctx.save();
-      tracePoly(ctx, reflected);
-      ctx.strokeStyle = 'rgba(255, 251, 242, 0.84)';
-      ctx.lineWidth = 1;
-      ctx.stroke();
-      ctx.restore();
-
-      ctx.restore();
+      ctx.globalAlpha = fadeOut;
     }
+
+    // Soft curved cylindrical highlight band right along the Bezier spine d -> i
+    const spineW = Math.min(20, Math.max(7, flapDepth * 0.26));
+    const spineGrad = ctx.createLinearGradient(
+      g.mx,
+      g.my,
+      g.mx + g.nx * spineW,
+      g.my + g.ny * spineW
+    );
+    spineGrad.addColorStop(0, 'rgba(130, 102, 68, 0.14)');
+    spineGrad.addColorStop(0.45, 'rgba(255, 255, 255, 0.50)');
+    spineGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = spineGrad;
+    ctx.fillRect(-w, -h, w * 3, h * 3);
+    ctx.restore();
+
+    // Delicate sunlit translucent edge rim around the curved glassine flap
+    ctx.save();
+    ctx.globalAlpha = fadeOut;
+    traceFlapPath(ctx, g);
+    ctx.strokeStyle = 'rgba(255, 253, 248, 0.72)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.restore();
   }, []);
 
   const startAnimateTo = useCallback((targetTip: Point, duration: number, targetPeel: boolean) => {
@@ -434,7 +588,6 @@ export function VellumPageCurl({
     s.animTargetPeel = targetPeel;
   }, []);
 
-  // Reset cleanly whenever photoKey or peeled prop changes
   useEffect(() => {
     const s = stateRef.current;
     const keyChanged = s.photoKey !== photoKey;
@@ -447,23 +600,22 @@ export function VellumPageCurl({
         s.animating = false;
         setSettledHidden(true);
       } else if (!s.animating || !s.animTargetPeel) {
-        // Animate smoothly peeling off when toggled externally
         setSettledHidden(false);
-        startAnimateTo(tipForProgress(1, s.w, s.h), 520, true);
+        startAnimateTo(peelEndTip(s.w, s.h, s.corner, s.horizontalPull), 500, true);
       }
     } else {
       setSettledHidden(false);
+      s.corner = 'br';
+      s.horizontalPull = false;
       if (s.w >= 2) {
         if (keyChanged) {
-          // Fresh sheet settles gently onto the new photo
-          s.tip = tipForProgress(0.14, s.w, s.h);
-          s.progress = 0.14;
-          startAnimateTo(tipForProgress(0, s.w, s.h), 280, false);
+          s.tip = { x: s.w * 0.72, y: s.h * 0.76 };
+          s.progress = 0.12;
+          startAnimateTo(restTip(s.w, s.h, 'br'), 280, false);
         } else {
-          // Turning vellum back on lays the sheet smoothly back down over the photo
-          s.tip = tipForProgress(0.86, s.w, s.h);
-          s.progress = 0.86;
-          startAnimateTo(tipForProgress(0, s.w, s.h), 420, false);
+          s.tip = { x: -s.w * 0.45, y: s.h * 0.52 };
+          s.progress = 0.72;
+          startAnimateTo(restTip(s.w, s.h, 'br'), 420, false);
         }
       } else {
         s.progress = 0;
@@ -471,7 +623,6 @@ export function VellumPageCurl({
     }
   }, [photoKey, peeled, startAnimateTo]);
 
-  // Measure container + run lightweight RAF loop (active during breathing idle, dragging, or animating)
   useEffect(() => {
     const wrap = wrapRef.current;
     if (!wrap) return;
@@ -484,10 +635,10 @@ export function VellumPageCurl({
       s.w = rect.width;
       s.h = rect.height;
       if (firstInit) {
-        s.tip = tipForProgress(s.peeledProp ? 1 : 0, s.w, s.h);
+        s.tip = s.peeledProp ? peelEndTip(s.w, s.h, 'br') : restTip(s.w, s.h, 'br');
         s.progress = s.peeledProp ? 1 : 0;
       }
-      drawFrame(s.tip.x, s.tip.y, s.progress);
+      drawFrame(s.tip.x, s.tip.y, s.progress, s.corner);
     };
 
     updateSize();
@@ -501,40 +652,43 @@ export function VellumPageCurl({
       if (s.w >= 2 && s.h >= 2) {
         if (s.animating) {
           const tRaw = Math.min(1, (now - s.animStart) / Math.max(1, s.animDuration));
-          // Silky cubic ease-out for drag release, gentle S-curve for full tap peel
           const ease = s.animTargetPeel
-            ? 1 - Math.pow(1 - tRaw, 2.7)
+            ? 1 - Math.pow(1 - tRaw, 2.6)
             : 1 - Math.pow(1 - tRaw, 3);
 
-          // Add subtle natural arc lift during peel-off
-          const arcY = s.animTargetPeel ? Math.sin(tRaw * Math.PI) * Math.min(s.w, s.h) * 0.14 : 0;
+          // Graceful WeRead arc curvature when peeling off from a corner
+          const arcSign = s.corner === 'tr' ? 1 : -1;
+          const arcY = s.animTargetPeel && !s.horizontalPull
+            ? Math.sin(tRaw * Math.PI) * Math.min(s.w, s.h) * 0.16 * arcSign
+            : 0;
           s.tip = {
             x: s.animFrom.x + (s.animTo.x - s.animFrom.x) * ease,
-            y: s.animFrom.y + (s.animTo.y - s.animFrom.y) * ease - arcY,
+            y: s.animFrom.y + (s.animTo.y - s.animFrom.y) * ease + arcY,
           };
           s.progress = s.animTargetPeel
-            ? Math.max(progressFromTip(s.tip.x, s.tip.y, s.w, s.h), ease)
-            : progressFromTip(s.tip.x, s.tip.y, s.w, s.h);
+            ? Math.max(progressFromTip(s.tip.x, s.tip.y, s.w, s.h, s.corner), ease)
+            : progressFromTip(s.tip.x, s.tip.y, s.w, s.h, s.corner);
 
-          drawFrame(s.tip.x, s.tip.y, s.progress);
+          drawFrame(s.tip.x, s.tip.y, s.progress, s.corner);
 
           if (tRaw >= 1) {
             s.animating = false;
             if (s.animTargetPeel) {
               s.progress = 1;
-              drawFrame(s.tip.x, s.tip.y, 1);
+              drawFrame(s.tip.x, s.tip.y, 1, s.corner);
               setSettledHidden(true);
               if (!s.peeledProp) onPeelComplete();
             } else {
               s.progress = 0;
+              s.corner = 'br';
+              s.horizontalPull = false;
             }
           }
         } else if (!s.dragging && !s.peeledProp && !settledHidden) {
-          // Subtle living breeze flutter at the lifted bottom-right corner
-          const breathe = reduceMotion ? 0 : Math.sin(now * 0.0021) * 4.5;
-          s.tip = tipForProgress(0, s.w, s.h, breathe);
+          const breathe = reduceMotion ? 0 : Math.sin(now * 0.0021) * 3.8;
+          s.tip = restTip(s.w, s.h, 'br', breathe);
           s.progress = 0;
-          drawFrame(s.tip.x, s.tip.y, 0);
+          drawFrame(s.tip.x, s.tip.y, 0, 'br');
         }
       }
       s.rafId = window.requestAnimationFrame(tick);
@@ -549,7 +703,6 @@ export function VellumPageCurl({
 
   const handlePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (!event.isPrimary || peeled || settledHidden) return;
-    // Prevent parent VintageAlbumStage swipe from fighting interactive page-curl
     event.stopPropagation();
     const wrap = wrapRef.current;
     if (!wrap) return;
@@ -563,6 +716,7 @@ export function VellumPageCurl({
     s.pointerId = event.pointerId;
     s.downX = event.clientX;
     s.downY = event.clientY;
+    s.downLocalY = event.clientY - rect.top;
     s.lastX = event.clientX;
     s.downTime = performance.now();
     s.lastTime = s.downTime;
@@ -584,23 +738,46 @@ export function VellumPageCurl({
     s.lastTime = now;
 
     if (s.dragMode === 'undecided') {
-      if (Math.hypot(dx, dy) < 8) return;
-      // Rightward horizontal swipe on a covered sheet -> previous page
+      if (Math.hypot(dx, dy) < 7) return;
+      // Rightward swipe -> previous photo
       if (dx > 16 && dx > Math.abs(dy) * 1.4 && onSwipePrev) {
         s.dragMode = 'prev';
         return;
       }
       s.dragMode = 'peel';
+      // WeRead / iReader zone selection:
+      // Upper 35% -> top-right corner curl; middle band horizontal drag -> full vertical-axis page turn; lower zone -> bottom-right curl
+      const relY = s.downLocalY / Math.max(1, s.h);
+      if (relY < 0.35 || (dy > 14 && Math.abs(dy) > Math.abs(dx) * 0.9)) {
+        s.corner = 'tr';
+        s.horizontalPull = false;
+      } else if (relY <= 0.65 && Math.abs(dy) < Math.abs(dx) * 0.55) {
+        s.corner = 'br';
+        s.horizontalPull = true;
+      } else {
+        s.corner = 'br';
+        s.horizontalPull = false;
+      }
     }
 
     if (s.dragMode === 'peel') {
-      // Smooth continuous diagonal peel relative to grab point (zero jump regardless of start position)
-      const startTip = tipForProgress(0, s.w, s.h);
-      const tx = Math.min(s.w - 8, startTip.x + dx * 1.5 - Math.max(0, -dy) * 0.35);
-      const ty = Math.min(s.h - 8, startTip.y + dy * 1.25 - Math.max(0, -dx) * 0.42);
-      s.tip = { x: tx, y: ty };
-      s.progress = progressFromTip(tx, ty, s.w, s.h);
-      drawFrame(tx, ty, s.progress);
+      if (s.horizontalPull) {
+        // Pure horizontal page turn from right edge anywhere in middle band (zero jump from any grab x)
+        const tx = Math.min(s.w - 6, s.w - 22 + dx * 1.45);
+        s.tip = { x: tx, y: s.h - 1 };
+      } else if (s.corner === 'tr') {
+        const start = restTip(s.w, s.h, 'tr');
+        const tx = Math.min(s.w - 6, start.x + dx * 1.45);
+        const ty = Math.max(4, Math.min(s.h - 8, start.y + dy * 1.25 + Math.max(0, -dx) * 0.2));
+        s.tip = { x: tx, y: ty };
+      } else {
+        const start = restTip(s.w, s.h, 'br');
+        const tx = Math.min(s.w - 6, start.x + dx * 1.45);
+        const ty = Math.min(s.h - 4, Math.max(8, start.y + dy * 1.25 - Math.max(0, -dx) * 0.2));
+        s.tip = { x: tx, y: ty };
+      }
+      s.progress = progressFromTip(s.tip.x, s.tip.y, s.w, s.h, s.corner);
+      drawFrame(s.tip.x, s.tip.y, s.progress, s.corner);
     }
   };
 
@@ -617,7 +794,7 @@ export function VellumPageCurl({
     const elapsed = performance.now() - s.downTime;
 
     if (cancelled) {
-      startAnimateTo(tipForProgress(0, s.w, s.h), 260, false);
+      startAnimateTo(restTip(s.w, s.h, s.corner), 260, false);
       return;
     }
 
@@ -629,21 +806,26 @@ export function VellumPageCurl({
       return;
     }
 
-    // Tap anywhere on the glassine sheet -> graceful full corner-peel animation
+    // Tap anywhere on the sheet -> smooth WeRead curved page flip off the spine
     if (moved < 12 && elapsed < 360) {
       onHaptic?.();
-      startAnimateTo(tipForProgress(1, s.w, s.h), 620, true);
+      s.corner = s.downLocalY < s.h * 0.35 ? 'tr' : 'br';
+      s.horizontalPull = false;
+      s.tip = restTip(s.w, s.h, s.corner);
+      startAnimateTo(peelEndTip(s.w, s.h, s.corner, false), 560, true);
       return;
     }
 
-    // Drag release: finish peeling if past 24% OR flicked briskly left
-    if (s.progress >= 0.24 || s.velX < -0.45) {
+    if (s.progress >= 0.22 || s.velX < -0.42) {
       onHaptic?.();
-      const remaining = Math.max(0.2, 1 - s.progress);
-      startAnimateTo(tipForProgress(1, s.w, s.h), Math.round(240 + remaining * 320), true);
+      const remaining = Math.max(0.18, 1 - s.progress);
+      startAnimateTo(
+        peelEndTip(s.w, s.h, s.corner, s.horizontalPull),
+        Math.round(220 + remaining * 300),
+        true
+      );
     } else {
-      // Gently lay the translucent sheet back onto the photo
-      startAnimateTo(tipForProgress(0, s.w, s.h), 300, false);
+      startAnimateTo(restTip(s.w, s.h, s.corner), 280, false);
     }
   };
 
@@ -655,7 +837,7 @@ export function VellumPageCurl({
       className="vt-vellum-curl"
       role="button"
       tabIndex={peeled ? -1 : 0}
-      aria-label="轻触或从右下角滑开硫酸纸查看照片"
+      aria-label="硫酸纸保护膜"
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={e => finishPointer(e, false)}
@@ -665,11 +847,14 @@ export function VellumPageCurl({
           e.preventDefault();
           onHaptic?.();
           const s = stateRef.current;
-          startAnimateTo(tipForProgress(1, s.w, s.h), 620, true);
+          s.corner = 'br';
+          s.horizontalPull = false;
+          startAnimateTo(peelEndTip(s.w, s.h, 'br', false), 560, true);
         }
       }}
     >
       <div ref={frostRef} className="vt-vellum-curl__frost" aria-hidden="true" />
+      <div ref={flapFrostRef} className="vt-vellum-curl__flap-frost" aria-hidden="true" />
       <canvas ref={canvasRef} className="vt-vellum-curl__canvas" aria-hidden="true" />
     </div>
   );

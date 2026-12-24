@@ -275,8 +275,17 @@
   inset: 0;
   border-radius: 4px;
   pointer-events: none;
-  backdrop-filter: blur(5.5px) saturate(.74);
-  -webkit-backdrop-filter: blur(5.5px) saturate(.74);
+  backdrop-filter: blur(4.2px) saturate(.84);
+  -webkit-backdrop-filter: blur(4.2px) saturate(.84);
+  will-change: clip-path, opacity;
+}
+.vt-vellum-curl__flap-frost {
+  position: absolute;
+  inset: 0;
+  border-radius: 4px;
+  pointer-events: none;
+  backdrop-filter: blur(3.4px) brightness(1.05);
+  -webkit-backdrop-filter: blur(3.4px) brightness(1.05);
   will-change: clip-path, opacity;
 }
 .vt-vellum-curl__canvas {
