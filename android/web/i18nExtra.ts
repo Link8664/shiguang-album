@@ -303,6 +303,18 @@ const EXTRA_ZH_CN = {
   'tidy.noticeHiddenMany': '已将 {n} 张移出卡片推荐（未删除原图）',
   'tidy.noticeRestoredHidden': '已恢复全部移出推荐的照片',
   'tidy.noticeReset': '已重置整理统计数据',
+  'tidy.heroTitle': '拾光整理',
+  'tidy.heroBadge': '累计记录',
+  'tidy.catOverall': '累计整理',
+  'tidy.catToday': '今日整理',
+  'tidy.catQueue': '保留与队列',
+  'tidy.colView': '浏览',
+  'tidy.colDelete': '清理',
+  'tidy.colCleaned': '已释放',
+  'tidy.colKept': '保留',
+  'tidy.colHidden': '隐藏',
+  'tidy.colQueued': '待清理',
+  'tidy.spaceSaved': '已释放空间',
 } as const;
 
 export type ExtraI18nKey = keyof typeof EXTRA_ZH_CN;
@@ -605,6 +617,18 @@ const EXTRA_ZH_TW: Record<ExtraI18nKey, string> = {
   'tidy.noticeHiddenMany': '已將 {n} 張移出卡片推薦（未刪除原圖）',
   'tidy.noticeRestoredHidden': '已恢復全部移出推薦的照片',
   'tidy.noticeReset': '已重設整理統計資料',
+  'tidy.heroTitle': '拾光整理',
+  'tidy.heroBadge': '累計紀錄',
+  'tidy.catOverall': '累計整理',
+  'tidy.catToday': '今日整理',
+  'tidy.catQueue': '保留與佇列',
+  'tidy.colView': '瀏覽',
+  'tidy.colDelete': '清理',
+  'tidy.colCleaned': '已釋放',
+  'tidy.colKept': '保留',
+  'tidy.colHidden': '隱藏',
+  'tidy.colQueued': '待清理',
+  'tidy.spaceSaved': '已釋放空間',
 };
 
 const EXTRA_EN: Record<ExtraI18nKey, string> = {
@@ -905,6 +929,18 @@ const EXTRA_EN: Record<ExtraI18nKey, string> = {
   'tidy.noticeHiddenMany': 'Hidden {n} photos from memory cards (originals kept)',
   'tidy.noticeRestoredHidden': 'Restored all hidden photos',
   'tidy.noticeReset': 'Tidy stats reset',
+  'tidy.heroTitle': 'Shiguang Tidy',
+  'tidy.heroBadge': 'Lifetime',
+  'tidy.catOverall': 'Photos',
+  'tidy.catToday': 'Today',
+  'tidy.catQueue': 'Kept & Queue',
+  'tidy.colView': 'View',
+  'tidy.colDelete': 'Delete',
+  'tidy.colCleaned': 'Cleaned',
+  'tidy.colKept': 'Kept',
+  'tidy.colHidden': 'Hidden',
+  'tidy.colQueued': 'Queued',
+  'tidy.spaceSaved': 'Space Saved',
 };
 
 const EXTRA_JA: Record<ExtraI18nKey, string> = {
@@ -1205,6 +1241,18 @@ const EXTRA_JA: Record<ExtraI18nKey, string> = {
   'tidy.noticeHiddenMany': '{n} 枚をおすすめから非表示にしました（元写真保持）',
   'tidy.noticeRestoredHidden': '非表示の写真をすべて復元しました',
   'tidy.noticeReset': '整理統計をリセットしました',
+  'tidy.heroTitle': '拾光整理',
+  'tidy.heroBadge': '累計',
+  'tidy.catOverall': '累計整理',
+  'tidy.catToday': '今日',
+  'tidy.catQueue': '保持とキュー',
+  'tidy.colView': '閲覧',
+  'tidy.colDelete': '削除',
+  'tidy.colCleaned': '解放',
+  'tidy.colKept': '保持',
+  'tidy.colHidden': '非表示',
+  'tidy.colQueued': '整理待ち',
+  'tidy.spaceSaved': '解放した容量',
 };
 
 const EXTRA_KO: Record<ExtraI18nKey, string> = {
@@ -1505,6 +1553,18 @@ const EXTRA_KO: Record<ExtraI18nKey, string> = {
   'tidy.noticeHiddenMany': '{n}장을 추천에서 숨겼습니다 (원본 유지)',
   'tidy.noticeRestoredHidden': '숨긴 사진을 모두 복원했습니다',
   'tidy.noticeReset': '정리 통계를 초기화했습니다',
+  'tidy.heroTitle': '시광 정리',
+  'tidy.heroBadge': '누적 기록',
+  'tidy.catOverall': '전체 정리',
+  'tidy.catToday': '오늘 정리',
+  'tidy.catQueue': '보관 및 대기열',
+  'tidy.colView': '조회',
+  'tidy.colDelete': '삭제',
+  'tidy.colCleaned': '확보',
+  'tidy.colKept': '보관',
+  'tidy.colHidden': '숨김',
+  'tidy.colQueued': '대기',
+  'tidy.spaceSaved': '확보된 공간',
 };
 
 const EXTRA_DICTS: Record<ResolvedLocale, ExtraDict> = {
