@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react';
-import { ImageOff, MapPin } from 'lucide-react';
+import { ImageOff, MapPin, Play } from 'lucide-react';
 import type { Photo } from '../data';
+import { formatVideoDuration } from '../../android/web/library';
 import { requestLocalThumbnail, type QueuedRequest } from '../lib/localPreview';
 import { formatPhotoDate } from '../lib/photos';
 import { clampVirtualRange, getGridMetrics, getVirtualWindow, type GridMetrics, type VirtualWindow } from '../lib/virtualGrid';
@@ -81,7 +82,15 @@ export function PhotoImage({ photo, full = false, priority = 1 }: { photo: Photo
     }
     setFailed(true);
   };
-  return <img key={retryCount} src={source} alt={photo.title} loading={full ? 'eager' : 'lazy'} decoding="async" onError={handleError} />;
+  return <>
+    <img key={retryCount} src={source} alt={photo.title} loading={full ? 'eager' : 'lazy'} decoding="async" onError={handleError} />
+    {!full && photo.mediaType === 'video' && (
+      <span className="photo-card__video-badge" aria-hidden="true">
+        <Play size={10} fill="currentColor" strokeWidth={0} />
+        {photo.durationMs ? <span>{formatVideoDuration(photo.durationMs)}</span> : null}
+      </span>
+    )}
+  </>;
 }
 
 type PhotoGridProps = {

@@ -15,6 +15,9 @@ import android.content.res.Configuration;
 import android.database.ContentObserver;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.drawable.Drawable;
 import android.location.Location;
 import android.net.Uri;
@@ -35,6 +38,7 @@ import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.File;
@@ -63,6 +67,7 @@ public final class MainActivity extends Activity {
     private static final int REQUEST_PRIVACY_COVER = 47;
     private static final String IMAGES = Build.VERSION.SDK_INT >= 33
             ? Manifest.permission.READ_MEDIA_IMAGES : Manifest.permission.READ_EXTERNAL_STORAGE;
+    private static final String VIDEOS = Manifest.permission.READ_MEDIA_VIDEO;
     private static final String SELECTED = Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED;
     private static final String GPS = Manifest.permission.ACCESS_MEDIA_LOCATION;
     private static final Pattern MAP_ERROR = Pattern.compile(
@@ -73,7 +78,7 @@ public final class MainActivity extends Activity {
             + "INSUFFICIENT_PRIVILEGES|USER_DAILY_QUERY_OVER_LIMIT|"
             + "1000[1-9]|1001[026-9]|1002[0-9]|1004[4-8]|10049)\\b");
     private static final String MAIN_CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-            + "img-src 'self' data: blob:; font-src 'self'; media-src blob:; connect-src 'self'; frame-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+            + "img-src 'self' data: blob:; font-src 'self'; media-src 'self' blob:; connect-src 'self'; frame-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
     private static final ExecutorService AVATAR_WORKER = Executors.newSingleThreadExecutor();
     private static final ExecutorService ADDRESS_WORKER = Executors.newSingleThreadExecutor();
     private static final Handler UI = new Handler(Looper.getMainLooper());
@@ -167,6 +172,10 @@ public final class MainActivity extends Activity {
             try {
                 getContentResolver().registerContentObserver(
                         MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true, changes);
+                if ((session.permissions & 8) != 0 || Build.VERSION.SDK_INT < 33) {
+                    getContentResolver().registerContentObserver(
+                            MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, changes);
+                }
             } catch (SecurityException ignored) {
                 // If the system will not report changes, rebuild on the next return.
                 libraryChanged = true;
@@ -188,7 +197,9 @@ public final class MainActivity extends Activity {
 
     private int permissionState() {
         int access = granted(IMAGES) ? 2 : Build.VERSION.SDK_INT >= 34 && granted(SELECTED) ? 1 : 0;
-        return access == 0 ? 0 : access | (granted(GPS) ? 4 : 0);
+        if (access == 0) return 0;
+        int videoBit = Build.VERSION.SDK_INT >= 33 && granted(VIDEOS) ? 8 : 0;
+        return access | (granted(GPS) ? 4 : 0) | videoBit;
     }
 
     @Override protected void onCreate(Bundle savedState) {
@@ -201,10 +212,13 @@ public final class MainActivity extends Activity {
         locationCache = new PhotoLocationCache(getApplicationContext());
         session = new Session();
         weather = PhotoWeatherStore.get(getApplicationContext());
-        if (session.permissions != 6) PhotoWidgetProvider.clearPlaceOptions(this);
+        if ((session.permissions & 6) != 6) PhotoWidgetProvider.clearPlaceOptions(this);
         widgetAppOps = getSystemService(AppOpsManager.class);
         if (widgetAppOps != null) {
-            for (String permission : new String[]{IMAGES, GPS, SELECTED}) {
+            String[] watched = Build.VERSION.SDK_INT >= 33
+                    ? new String[]{IMAGES, VIDEOS, GPS, SELECTED}
+                    : new String[]{IMAGES, GPS, SELECTED};
+            for (String permission : watched) {
                 String op = AppOpsManager.permissionToOp(permission);
                 if (op == null) continue;
                 try { widgetAppOps.startWatchingMode(op, getPackageName(), widgetPermissionListener); }
@@ -316,6 +330,7 @@ public final class MainActivity extends Activity {
         settings.setGeolocationEnabled(false);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
+        settings.setMediaPlaybackRequiresUserGesture(false);
         browser.addJavascriptInterface(posterExport, PosterExportBridge.JS_NAME);
         browser.addJavascriptInterface(new ReplayControls(), "AlbumReplay");
         browser.setWebViewClient(new LocalClient());
@@ -485,7 +500,8 @@ public final class MainActivity extends Activity {
     private void requestPhotos() {
         if (requesting) return;
         requesting = true;
-        requestPermissions(Build.VERSION.SDK_INT >= 34 ? new String[]{IMAGES, SELECTED, GPS}
+        requestPermissions(Build.VERSION.SDK_INT >= 34 ? new String[]{IMAGES, VIDEOS, SELECTED, GPS}
+                : Build.VERSION.SDK_INT >= 33 ? new String[]{IMAGES, VIDEOS, GPS}
                 : new String[]{IMAGES, GPS}, REQUEST_PHOTOS);
     }
 
@@ -1311,7 +1327,7 @@ public final class MainActivity extends Activity {
                 if (url.startsWith(LOCAL + active.path)) {
                     String route = url.substring((LOCAL + active.path).length());
                     if (cacheResetting) return failure(403);
-                    WebResourceResponse result = media(active, route);
+                    WebResourceResponse result = media(active, route, request.getRequestHeaders());
                     return !cacheResetting && active == session && active.permissions == permissionState() ? result : failure(403);
                 }
                 if (url.equals(LOCAL + "/world-countries.geojson")) {
@@ -1549,7 +1565,8 @@ public final class MainActivity extends Activity {
         }
         BitmapFactory.Options options = new BitmapFactory.Options();
         options.inSampleSize = wide ? 1 : 2;
-        return BitmapFactory.decodeByteArray(image, 0, image.length, options);
+        Bitmap decoded = BitmapFactory.decodeByteArray(image, 0, image.length, options);
+        return DeviceLibrary.isVideoId(id) ? drawVideoPlayBadge(decoded) : decoded;
     }
 
     private android.content.SharedPreferences mapPrefs() {
@@ -1823,7 +1840,7 @@ public final class MainActivity extends Activity {
         return failure(404);
     }
 
-    private WebResourceResponse media(Session active, String route) throws Exception {
+    private WebResourceResponse media(Session active, String route, Map<String, String> requestHeaders) throws Exception {
         if (route.startsWith("ota-")) return otaMedia(route);
         if (route.startsWith("road-")) return roadMedia(active, route);
         if (route.equals("weather-status")) return json(weather.status().toString());
@@ -1877,7 +1894,7 @@ public final class MainActivity extends Activity {
             JSONArray places = new JSONArray(new String(Base64.decode(encoded, Base64.URL_SAFE), StandardCharsets.UTF_8));
             boolean changed;
             synchronized (this) {
-                if (active != session || cacheResetting || active.permissions != 6 || permissionState() != 6) return failure(403);
+                if (active != session || cacheResetting || (active.permissions & 6) != 6 || (permissionState() & 6) != 6) return failure(403);
                 changed = PhotoWidgetProvider.savePlaceOptions(this, places);
             }
             if (changed) PhotoWidgetProvider.refreshAll(this);
@@ -2119,6 +2136,9 @@ public final class MainActivity extends Activity {
         if (parts.length == 3 && "preview".equals(parts[0]) && parts[2].matches("[0-9]{3,4}")) {
             return response("image/jpeg", active.library.image(parts[1], true, Integer.parseInt(parts[2])), null);
         }
+        if (parts.length == 2 && "video".equals(parts[0])) {
+            return streamVideo(active, parts[1], requestHeaders);
+        }
         if (parts.length == 2 && "index".equals(parts[0])) {
             return json(active.library.index(parts[1]).toString());
         }
@@ -2140,6 +2160,149 @@ public final class MainActivity extends Activity {
                     .put("enabled", PhotoAddressLookup.available()).toString());
         }
         return failure(404);
+    }
+
+    private WebResourceResponse streamVideo(Session active, String id, Map<String, String> requestHeaders) throws Exception {
+        DeviceLibrary.VideoStream video = active.library.openVideo(id);
+        long total = video.length;
+        String rangeHeader = null;
+        if (requestHeaders != null) {
+            for (Map.Entry<String, String> entry : requestHeaders.entrySet()) {
+                if ("range".equalsIgnoreCase(entry.getKey())) {
+                    rangeHeader = entry.getValue();
+                    break;
+                }
+            }
+        }
+
+        long start = 0L;
+        long end = total > 0L ? total - 1L : -1L;
+        boolean partial = false;
+        if (total > 0L && rangeHeader != null && rangeHeader.startsWith("bytes=")) {
+            String spec = rangeHeader.substring("bytes=".length()).trim();
+            int comma = spec.indexOf(',');
+            if (comma >= 0) spec = spec.substring(0, comma).trim();
+            int dash = spec.indexOf('-');
+            if (dash >= 0) {
+                String startStr = spec.substring(0, dash).trim();
+                String endStr = spec.substring(dash + 1).trim();
+                try {
+                    if (!startStr.isEmpty()) {
+                        start = Long.parseLong(startStr);
+                        end = endStr.isEmpty() ? total - 1L : Math.min(total - 1L, Long.parseLong(endStr));
+                    } else if (!endStr.isEmpty()) {
+                        long suffix = Long.parseLong(endStr);
+                        start = Math.max(0L, total - suffix);
+                        end = total - 1L;
+                    }
+                    if (start < 0L || start >= total || end < start) {
+                        try { video.afd.close(); } catch (IOException ignored) { }
+                        return failure(416);
+                    }
+                    partial = true;
+                } catch (NumberFormatException ignored) {
+                    start = 0L;
+                    end = total - 1L;
+                    partial = false;
+                }
+            }
+        }
+
+        FileInputStream rawStream = video.afd.createInputStream();
+        try {
+            if (start > 0L) {
+                rawStream.getChannel().position(rawStream.getChannel().position() + start);
+            }
+        } catch (IOException seekFailure) {
+            try { rawStream.close(); } catch (IOException ignored) { }
+            try { video.afd.close(); } catch (IOException ignored) { }
+            throw seekFailure;
+        }
+
+        long remaining = total > 0L ? (end - start + 1L) : -1L;
+        InputStream stream = new BoundedVideoInputStream(rawStream, video.afd, remaining);
+        Map<String, String> headers = new HashMap<>();
+        headers.put("Cache-Control", "no-store");
+        headers.put("Referrer-Policy", "same-origin");
+        headers.put("X-Content-Type-Options", "nosniff");
+        headers.put("Cross-Origin-Resource-Policy", "same-origin");
+        headers.put("Accept-Ranges", "bytes");
+        if (remaining >= 0L) headers.put("Content-Length", Long.toString(remaining));
+        if (partial && total > 0L) {
+            headers.put("Content-Range", "bytes " + start + "-" + end + "/" + total);
+            return new WebResourceResponse(video.mimeType, null, 206, "Partial Content", headers, stream);
+        }
+        return new WebResourceResponse(video.mimeType, null, 200, "OK", headers, stream);
+    }
+
+    private static final class BoundedVideoInputStream extends InputStream {
+        private final InputStream delegate;
+        private final android.content.res.AssetFileDescriptor afd;
+        private long remaining;
+        private boolean closed;
+
+        BoundedVideoInputStream(InputStream delegate, android.content.res.AssetFileDescriptor afd, long remaining) {
+            this.delegate = delegate;
+            this.afd = afd;
+            this.remaining = remaining;
+        }
+
+        @Override public int read() throws IOException {
+            if (remaining == 0L) return -1;
+            int value = delegate.read();
+            if (value >= 0 && remaining > 0L) remaining--;
+            return value;
+        }
+
+        @Override public int read(byte[] buffer, int offset, int length) throws IOException {
+            if (remaining == 0L) return -1;
+            int toRead = remaining > 0L ? (int) Math.min(length, remaining) : length;
+            int count = delegate.read(buffer, offset, toRead);
+            if (count > 0 && remaining > 0L) remaining -= count;
+            return count;
+        }
+
+        @Override public void close() throws IOException {
+            if (closed) return;
+            closed = true;
+            try {
+                delegate.close();
+            } finally {
+                try { afd.close(); } catch (IOException ignored) { }
+            }
+        }
+    }
+
+    private static Bitmap drawVideoPlayBadge(Bitmap source) {
+        if (source == null) return null;
+        Bitmap copy = source.isMutable() ? source : source.copy(Bitmap.Config.ARGB_8888, true);
+        if (copy == null) return source;
+        if (copy != source) source.recycle();
+        int w = copy.getWidth();
+        int h = copy.getHeight();
+        float minDim = Math.min(w, h);
+        float radius = Math.max(10f, minDim * 0.17f);
+        float cx = w * 0.5f;
+        float cy = h * 0.5f;
+        Canvas canvas = new Canvas(copy);
+        Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        fill.setColor(0x99000000);
+        canvas.drawCircle(cx, cy, radius, fill);
+        Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
+        ring.setStyle(Paint.Style.STROKE);
+        ring.setStrokeWidth(Math.max(1.5f, radius * 0.12f));
+        ring.setColor(0xCCFFFFFF);
+        canvas.drawCircle(cx, cy, radius, ring);
+        Paint triPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        triPaint.setColor(0xFFFFFFFF);
+        Path tri = new Path();
+        float triR = radius * 0.46f;
+        tri.moveTo(cx - triR * 0.55f, cy - triR * 0.85f);
+        tri.lineTo(cx + triR * 0.95f, cy);
+        tri.lineTo(cx - triR * 0.55f, cy + triR * 0.85f);
+        tri.close();
+        canvas.drawPath(tri, triPaint);
+        return copy;
     }
 
     private WebResourceResponse otaMedia(String route) {

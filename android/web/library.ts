@@ -7,8 +7,21 @@ export type Access = { allowed: boolean; partial: boolean; location: boolean; ma
 export type Album = { id: string; name: string; count: number; coverId?: string };
 type Position = { id: string; status: 'gps' | 'no-gps' | 'denied' | 'error'; lat?: number; lng?: number };
 type Entry = { id: string; takenAt: number; captured: boolean; assetKey?: string; captureGroup?: string;
+  mediaType?: 'image' | 'video'; durationMs?: number; mimeType?: string;
   status?: Position['status']; lat?: number; lng?: number };
 type Index = { items: Entry[]; total: number };
+
+export function formatVideoDuration(durationMs?: number): string {
+  if (!durationMs || !Number.isFinite(durationMs) || durationMs <= 0) return '';
+  const totalSeconds = Math.max(1, Math.round(durationMs / 1000));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  if (hours > 0) {
+    return `${hours}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+  }
+  return `${minutes}:${String(seconds).padStart(2, '0')}`;
+}
 
 export async function read<T>(path: string, signal: AbortSignal): Promise<T> {
   const response = await fetch(path, { signal, cache: 'no-store' });
@@ -24,10 +37,14 @@ export function sizedPreviewUrl(url: string, maxEdge: number) {
 function asPhoto(path: string, item: Entry, location: boolean): Photo {
   const date = new Date(item.takenAt);
   const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
+  const isVideo = item.mediaType === 'video';
   const photo: Photo = {
     id: item.id, albumId: 'local', source: 'local',
-    title: item.captured ? '拍摄于 ' + local.toISOString().slice(0, 10) : '本地照片',
+    title: item.captured ? '拍摄于 ' + local.toISOString().slice(0, 10) : (isVideo ? '本地视频' : '本地照片'),
     thumbnail: path + 'thumb/' + item.id, src: path + 'preview/' + item.id,
+    mediaType: isVideo ? 'video' : 'image',
+    durationMs: isVideo ? item.durationMs : undefined,
+    videoSrc: isVideo ? path + 'video/' + item.id : undefined,
     takenAt: local.toISOString(), timeSource: item.captured ? 'media' : 'file',
     capturedAtMs: item.captured ? item.takenAt : undefined,
     indexedAtMs: item.takenAt,

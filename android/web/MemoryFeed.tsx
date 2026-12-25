@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Calendar, Compass, Images, Layers, LayoutGrid, Map as MapIcon, MapPin,
-  Route, Settings, Shuffle, Sparkles,
+  Play, Route, Settings, Shuffle, Sparkles, SquareStack, Volume2, VolumeX,
 } from 'lucide-react';
 import type { Photo } from '../../src/data';
 import { formatPhotoDate } from '../../src/lib/photos';
@@ -12,7 +12,7 @@ import {
 } from './memoryFeedData';
 import type { MemoryPoem } from './memoryPoetry';
 import { captureDay } from './photoDay';
-import { sizedPreviewUrl } from './library';
+import { formatVideoDuration, sizedPreviewUrl } from './library';
 import PrivacyCoverArtwork, { PrivacyCoverContext } from './PrivacyCoverArtwork';
 import type { CardHapticCue } from './haptics';
 import { useLocale } from './i18n';
@@ -26,23 +26,108 @@ const FEED_FILTERS: { value: FeedFilter; labelKey: ExtraI18nKey }[] = [
   { value: 'region', labelKey: 'wall.region' },
 ];
 
-function FeedPhotoFrame({ photo, eager, onTap }: {
+type VideoProgressState = {
+  current: number;
+  duration: number;
+  paused: boolean;
+  seek: (nextTime: number) => void;
+};
+
+function FeedMediaFrame({
+  photo,
+  eager,
+  playing,
+  muted,
+  onMuteFallback,
+  onTapPhoto,
+  onVideoState,
+}: {
   photo: Photo;
   eager: boolean;
-  onTap: () => void;
+  playing: boolean;
+  muted: boolean;
+  onMuteFallback: () => void;
+  onTapPhoto: () => void;
+  onVideoState?: (state: VideoProgressState | null) => void;
 }) {
   const privacyCover = useContext(PrivacyCoverContext);
   const [landscape, setLandscape] = useState(false);
   const [previewReady, setPreviewReady] = useState(false);
   const [previewFailed, setPreviewFailed] = useState(false);
+  const [videoFailed, setVideoFailed] = useState(false);
+  const [userPaused, setUserPaused] = useState(false);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const stateCbRef = useRef(onVideoState);
+  stateCbRef.current = onVideoState;
 
+  const isVideo = Boolean(!privacyCover && photo.mediaType === 'video' && photo.videoSrc && !videoFailed);
   const previewUrl = photo.source === 'local' ? sizedPreviewUrl(photo.src, 1440) : photo.src;
   const thumbUrl = photo.thumbnail || photo.src;
   const showPreview = Boolean(previewUrl && previewUrl !== thumbUrl && !previewFailed);
 
-  const handleLoad = (img: HTMLImageElement) => {
-    if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-      setLandscape(img.naturalWidth > img.naturalHeight * 1.12);
+  const handleImageDims = (w: number, h: number) => {
+    if (w > 0 && h > 0) setLandscape(w > h * 1.12);
+  };
+
+  // Reset pause state whenever slide becomes inactive
+  useEffect(() => {
+    if (!playing) setUserPaused(false);
+  }, [playing, photo.id]);
+
+  // Control video playback strictly for the active visible slide
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el || !isVideo) {
+      if (playing) stateCbRef.current?.(null);
+      return;
+    }
+    el.muted = muted;
+    if (!playing) {
+      el.pause();
+      if (el.currentTime > 0.2) {
+        try { el.currentTime = 0; } catch { /* ignore */ }
+      }
+      return;
+    }
+    if (userPaused) {
+      el.pause();
+      return;
+    }
+    const attempt = el.play();
+    if (attempt && typeof attempt.catch === 'function') {
+      attempt.catch(() => {
+        el.muted = true;
+        onMuteFallback();
+        el.play().catch(() => setUserPaused(true));
+      });
+    }
+  }, [isVideo, playing, userPaused, muted, onMuteFallback]);
+
+  const publishVideoProgress = useCallback(() => {
+    const el = videoRef.current;
+    if (!el || !isVideo || !playing) return;
+    const duration = Number.isFinite(el.duration) && el.duration > 0
+      ? el.duration
+      : (photo.durationMs ? photo.durationMs / 1000 : 0);
+    stateCbRef.current?.({
+      current: el.currentTime || 0,
+      duration,
+      paused: el.paused,
+      seek: (nextTime: number) => {
+        if (videoRef.current) videoRef.current.currentTime = nextTime;
+      },
+    });
+  }, [isVideo, playing, photo.durationMs]);
+
+  useEffect(() => {
+    if (isVideo && playing) publishVideoProgress();
+  }, [isVideo, playing, userPaused, publishVideoProgress]);
+
+  const handleTap = () => {
+    if (isVideo) {
+      setUserPaused(prev => !prev);
+    } else {
+      onTapPhoto();
     }
   };
 
@@ -51,7 +136,7 @@ function FeedPhotoFrame({ photo, eager, onTap }: {
       type="button"
       className="memory-feed__slide-btn"
       data-landscape={landscape || undefined}
-      onClick={onTap}
+      onClick={handleTap}
     >
       {privacyCover ? (
         <span className="memory-feed__privacy-wrap">
@@ -70,34 +155,65 @@ function FeedPhotoFrame({ photo, eager, onTap }: {
             />
           )}
           <span className="memory-feed__media-stage">
-            {thumbUrl && (
-              <img
-                className="memory-feed__img memory-feed__img--thumb"
-                src={thumbUrl}
-                alt=""
-                loading={eager ? 'eager' : 'lazy'}
-                decoding="async"
-                draggable={false}
-                onLoad={e => handleLoad(e.currentTarget)}
-              />
-            )}
-            {showPreview && (
-              <img
-                key={previewUrl}
-                className="memory-feed__img memory-feed__img--hd"
-                data-ready={previewReady}
-                src={previewUrl}
-                alt=""
-                loading={eager ? 'eager' : 'lazy'}
-                decoding="async"
-                fetchPriority={eager ? 'high' : 'low'}
-                draggable={false}
-                onLoad={e => {
-                  handleLoad(e.currentTarget);
-                  setPreviewReady(true);
-                }}
-                onError={() => setPreviewFailed(true)}
-              />
+            {isVideo ? (
+              <>
+                <video
+                  ref={videoRef}
+                  key={photo.videoSrc}
+                  className="memory-feed__img memory-feed__video"
+                  src={photo.videoSrc}
+                  poster={previewUrl || thumbUrl}
+                  playsInline
+                  loop
+                  muted={muted}
+                  preload={playing ? 'auto' : 'metadata'}
+                  onLoadedMetadata={e => {
+                    handleImageDims(e.currentTarget.videoWidth, e.currentTarget.videoHeight);
+                    publishVideoProgress();
+                  }}
+                  onTimeUpdate={publishVideoProgress}
+                  onPlay={publishVideoProgress}
+                  onPause={publishVideoProgress}
+                  onError={() => setVideoFailed(true)}
+                />
+                {playing && userPaused && (
+                  <span className="memory-feed__play-indicator" aria-hidden="true">
+                    <Play size={30} fill="currentColor" strokeWidth={0} />
+                  </span>
+                )}
+              </>
+            ) : (
+              <>
+                {thumbUrl && (
+                  <img
+                    className="memory-feed__img memory-feed__img--thumb"
+                    src={thumbUrl}
+                    alt=""
+                    loading={eager ? 'eager' : 'lazy'}
+                    decoding="async"
+                    draggable={false}
+                    onLoad={e => handleImageDims(e.currentTarget.naturalWidth, e.currentTarget.naturalHeight)}
+                  />
+                )}
+                {showPreview && (
+                  <img
+                    key={previewUrl}
+                    className="memory-feed__img memory-feed__img--hd"
+                    data-ready={previewReady}
+                    src={previewUrl}
+                    alt=""
+                    loading={eager ? 'eager' : 'lazy'}
+                    decoding="async"
+                    fetchPriority={eager ? 'high' : 'low'}
+                    draggable={false}
+                    onLoad={e => {
+                      handleImageDims(e.currentTarget.naturalWidth, e.currentTarget.naturalHeight);
+                      setPreviewReady(true);
+                    }}
+                    onError={() => setPreviewFailed(true)}
+                  />
+                )}
+              </>
             )}
           </span>
         </>
@@ -109,6 +225,10 @@ function FeedPhotoFrame({ photo, eager, onTap }: {
 function FeedPostView({
   post,
   isActive,
+  hidden,
+  muted,
+  onToggleMute,
+  onMuteFallback,
   slideIndex,
   onSlideChange,
   detailsFor,
@@ -123,6 +243,10 @@ function FeedPostView({
 }: {
   post: FeedPost;
   isActive: boolean;
+  hidden: boolean;
+  muted: boolean;
+  onToggleMute: () => void;
+  onMuteFallback: () => void;
   slideIndex: number;
   onSlideChange: (nextIndex: number) => void;
   detailsFor: (photo: Photo) => MemoryCoverDetails;
@@ -137,11 +261,20 @@ function FeedPostView({
 }) {
   const { locale } = useLocale();
   const carouselRef = useRef<HTMLDivElement>(null);
+  const [videoState, setVideoState] = useState<VideoProgressState | null>(null);
+  const [scrubbing, setScrubbing] = useState(false);
+  const [scrubDraft, setScrubDraft] = useState(0);
+
   const safeSlide = Math.min(slideIndex, Math.max(0, post.photos.length - 1));
   const activePhoto = post.photos[safeSlide] ?? post.photos[0];
   const isGroup = post.photos.length > 1;
+  const activeIsVideo = Boolean(activePhoto?.mediaType === 'video' && activePhoto.videoSrc);
   const details = activePhoto ? detailsFor(activePhoto) : undefined;
   const poem = activePhoto ? poemFor(activePhoto) : undefined;
+
+  useEffect(() => {
+    if (!activeIsVideo) setVideoState(null);
+  }, [activeIsVideo, activePhoto?.id]);
 
   const handleCarouselScroll = useCallback(() => {
     const el = carouselRef.current;
@@ -200,8 +333,12 @@ function FeedPostView({
         ? Compass
         : Sparkles;
 
+  const hasBottomDock = isGroup || (activeIsVideo && Boolean(videoState));
+  const videoDuration = videoState?.duration || (activePhoto.durationMs ? activePhoto.durationMs / 1000 : 0);
+  const videoDisplayTime = scrubbing ? scrubDraft : (videoState?.current ?? 0);
+
   return (
-    <div className="memory-feed__stage">
+    <div className="memory-feed__stage" data-has-bottom-bar={hasBottomDock || undefined}>
       {isGroup ? (
         <div
           ref={carouselRef}
@@ -210,13 +347,18 @@ function FeedPostView({
         >
           {post.photos.map((photo, idx) => {
             const mountSlide = Math.abs(idx - safeSlide) <= 2;
+            const slideActive = isActive && !hidden && idx === safeSlide;
             return (
               <div key={photo.id} className="memory-feed__carousel-item">
                 {mountSlide && (
-                  <FeedPhotoFrame
+                  <FeedMediaFrame
                     photo={photo}
                     eager={isActive && idx === safeSlide}
-                    onTap={() => onPhoto(photo, post.photos)}
+                    playing={slideActive}
+                    muted={muted}
+                    onMuteFallback={onMuteFallback}
+                    onTapPhoto={() => onPhoto(photo, post.photos)}
+                    onVideoState={idx === safeSlide ? setVideoState : undefined}
                   />
                 )}
               </div>
@@ -224,52 +366,46 @@ function FeedPostView({
           })}
         </div>
       ) : (
-        <FeedPhotoFrame
+        <FeedMediaFrame
           photo={activePhoto}
           eager={isActive}
-          onTap={() => onPhoto(activePhoto, post.photos)}
+          playing={isActive && !hidden}
+          muted={muted}
+          onMuteFallback={onMuteFallback}
+          onTapPhoto={() => onPhoto(activePhoto, post.photos)}
+          onVideoState={setVideoState}
         />
-      )}
-
-      {/* Top segmented story bar for multi-photo groups */}
-      {isGroup && (
-        <div className="memory-feed__progress" aria-hidden="true">
-          <div className="memory-feed__segments">
-            {post.photos.map((photo, idx) => (
-              <button
-                key={photo.id}
-                type="button"
-                tabIndex={-1}
-                className="memory-feed__segment"
-                data-active={idx === safeSlide || undefined}
-                data-passed={idx < safeSlide || undefined}
-                onClick={() => jumpToSlide(idx)}
-              />
-            ))}
-          </div>
-          <span className="memory-feed__counter">
-            {safeSlide + 1} / {post.photos.length}
-            {post.totalCount > post.photos.length ? ` · ${tx(locale, 'feed.totalBadge', { n: post.totalCount.toLocaleString() })}` : ''}
-          </span>
-        </div>
       )}
 
       <div className="memory-feed__scrim" aria-hidden="true" />
 
       {/* Bottom-left editorial info overlay */}
       <div className="memory-feed__meta">
+        <div className="memory-feed__badge-row">
+          <button
+            type="button"
+            className="memory-feed__kind-pill"
+            data-kind={post.kind}
+            disabled={!post.groupId}
+            onClick={() => { if (post.groupId) onOpenGroup(post.groupId); }}
+          >
+            <KindIcon size={12} strokeWidth={2} aria-hidden="true" />
+            <span>{kindLabel}</span>
+          </button>
+          {isGroup && (
+            <span className="memory-feed__counter">
+              {safeSlide + 1} / {post.photos.length}
+            </span>
+          )}
+        </div>
+
         <button
           type="button"
-          className="memory-feed__kind-pill"
-          data-kind={post.kind}
-          disabled={!post.groupId}
-          onClick={() => { if (post.groupId) onOpenGroup(post.groupId); }}
+          className="memory-feed__title-btn"
+          onClick={() => onPhoto(activePhoto, post.photos)}
         >
-          <KindIcon size={12} strokeWidth={2} aria-hidden="true" />
-          <span>{kindLabel}</span>
+          <h2 className="memory-feed__title">{titleText}</h2>
         </button>
-
-        <h2 className="memory-feed__title">{titleText}</h2>
 
         {metaParts.length > 0 && (
           <p className="memory-feed__submeta">{metaParts.join(' · ')}</p>
@@ -282,6 +418,19 @@ function FeedPostView({
 
       {/* Right-side floating Douyin-style optical glass action rail */}
       <aside className="memory-feed__rail" aria-label={tx(locale, 'feed.actionsLabel')}>
+        {activeIsVideo && (
+          <button
+            type="button"
+            className="memory-feed__rail-btn"
+            onClick={onToggleMute}
+            aria-label={muted ? '取消静音' : '静音'}
+          >
+            <span className="memory-feed__rail-icon">
+              {muted ? <VolumeX size={20} strokeWidth={1.85} /> : <Volume2 size={20} strokeWidth={1.85} />}
+            </span>
+          </button>
+        )}
+
         {post.groupId && post.totalCount > 1 && (
           <button
             type="button"
@@ -290,7 +439,7 @@ function FeedPostView({
             aria-label={tx(locale, 'feed.openGroup')}
           >
             <span className="memory-feed__rail-icon">
-              <Layers size={21} strokeWidth={1.8} />
+              <Layers size={20} strokeWidth={1.8} />
               <em className="memory-feed__rail-badge">{post.totalCount > 99 ? '99+' : post.totalCount}</em>
             </span>
             <span className="memory-feed__rail-label">{tx(locale, 'feed.openGroup')}</span>
@@ -304,7 +453,7 @@ function FeedPostView({
           aria-label={tx(locale, 'home.map')}
         >
           <span className="memory-feed__rail-icon">
-            <MapIcon size={21} strokeWidth={1.8} />
+            <MapIcon size={20} strokeWidth={1.8} />
           </span>
           <span className="memory-feed__rail-label">{tx(locale, 'home.map')}</span>
         </button>
@@ -317,7 +466,7 @@ function FeedPostView({
             aria-label={tx(locale, 'home.trail')}
           >
             <span className="memory-feed__rail-icon">
-              <Route size={21} strokeWidth={1.8} />
+              <Route size={20} strokeWidth={1.8} />
             </span>
             <span className="memory-feed__rail-label">{tx(locale, 'home.trail')}</span>
           </button>
@@ -330,7 +479,7 @@ function FeedPostView({
           aria-label={tx(locale, 'home.wall')}
         >
           <span className="memory-feed__rail-icon">
-            <LayoutGrid size={20} strokeWidth={1.8} />
+            <LayoutGrid size={19} strokeWidth={1.8} />
           </span>
           <span className="memory-feed__rail-label">{tx(locale, 'home.wall')}</span>
         </button>
@@ -342,11 +491,71 @@ function FeedPostView({
           aria-label={tx(locale, 'home.shuffle')}
         >
           <span className="memory-feed__rail-icon">
-            <Shuffle size={20} strokeWidth={1.8} />
+            <Shuffle size={19} strokeWidth={1.8} />
           </span>
           <span className="memory-feed__rail-label">{tx(locale, 'home.shuffle')}</span>
         </button>
       </aside>
+
+      {/* Bottom Dock: Video Progress Scrubber & Multi-Photo Segmented Bar */}
+      {hasBottomDock && (
+        <div
+          className="memory-feed__bottom-bars"
+          onPointerDown={e => e.stopPropagation()}
+          onTouchStart={e => e.stopPropagation()}
+        >
+          {activeIsVideo && videoDuration > 0 && (
+            <div className={`memory-feed__video-progress${scrubbing ? ' is-scrubbing' : ''}`}>
+              {scrubbing && (
+                <div className="memory-feed__scrub-readout">
+                  <span>{formatVideoDuration(videoDisplayTime * 1000) || '0:00'}</span>
+                  <small>/ {formatVideoDuration(videoDuration * 1000) || '0:00'}</small>
+                </div>
+              )}
+              <div className="memory-feed__video-track">
+                <div
+                  className="memory-feed__video-fill"
+                  style={{ width: `${Math.min(100, Math.max(0, (videoDisplayTime / videoDuration) * 100))}%` }}
+                />
+                <input
+                  type="range"
+                  className="memory-feed__video-range"
+                  min={0}
+                  max={videoDuration}
+                  step={0.05}
+                  value={Math.min(videoDisplayTime, videoDuration)}
+                  aria-label="视频播放进度"
+                  onPointerDown={() => { setScrubbing(true); setScrubDraft(videoState?.current ?? 0); }}
+                  onPointerUp={() => setScrubbing(false)}
+                  onPointerCancel={() => setScrubbing(false)}
+                  onBlur={() => setScrubbing(false)}
+                  onChange={e => {
+                    const next = Number(e.target.value);
+                    setScrubDraft(next);
+                    videoState?.seek(next);
+                  }}
+                />
+              </div>
+            </div>
+          )}
+
+          {isGroup && (
+            <div className="memory-feed__segments" role="tablist" aria-label={tx(locale, 'feed.title')}>
+              {post.photos.map((photo, idx) => (
+                <button
+                  key={photo.id}
+                  type="button"
+                  tabIndex={-1}
+                  className="memory-feed__segment"
+                  data-active={idx === safeSlide || undefined}
+                  data-passed={idx < safeSlide || undefined}
+                  onClick={() => jumpToSlide(idx)}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -393,6 +602,7 @@ export default function MemoryFeed({
   const [seed, setSeed] = useState(() => (Math.random() * 0x100000000) >>> 0);
   const [activeIndex, setActiveIndex] = useState(0);
   const [slideMap, setSlideMap] = useState<Record<string, number>>({});
+  const [muted, setMuted] = useState(false);
   const scrollerRef = useRef<HTMLDivElement>(null);
   const lastReportedIndex = useRef(0);
 
@@ -404,7 +614,6 @@ export default function MemoryFeed({
   const clampedIndex = Math.min(activeIndex, Math.max(0, posts.length - 1));
   const activePost = posts[clampedIndex];
 
-  // Reset scroll to top when filter or shuffle seed changes
   const resetToTop = useCallback(() => {
     setActiveIndex(0);
     lastReportedIndex.current = 0;
@@ -445,7 +654,8 @@ export default function MemoryFeed({
     setSlideMap(prev => (prev[postId] === nextSlide ? prev : { ...prev, [postId]: nextSlide }));
   }, [onHaptic]);
 
-  // Preload weather for active post + neighbor cover photos
+  const handleMuteFallback = useCallback(() => setMuted(true), []);
+
   const weatherTargets = useMemo(() => {
     const list: Photo[] = [];
     if (activePost) {
@@ -472,26 +682,15 @@ export default function MemoryFeed({
     <div className="memory-feed" aria-label={tx(locale, 'feed.title')}>
       {/* Floating translucent top chrome */}
       <header className="memory-feed__topbar">
-        <div className="memory-feed__mode-switch" role="tablist" aria-label={tx(locale, 'feed.modeSwitch')}>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={false}
-            className="memory-feed__mode-btn"
-            onClick={() => { onHaptic?.('card-swipe'); onSwitchToCards(); }}
-          >
-            {tx(locale, 'feed.modeCards')}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={true}
-            className="memory-feed__mode-btn"
-            data-active="true"
-          >
-            {tx(locale, 'feed.modeStream')}
-          </button>
-        </div>
+        <button
+          type="button"
+          className="memory-feed__icon-btn"
+          aria-label={tx(locale, 'feed.modeCards')}
+          title={tx(locale, 'feed.modeCards')}
+          onClick={() => { onHaptic?.('card-swipe'); onSwitchToCards(); }}
+        >
+          <SquareStack size={18} strokeWidth={1.85} />
+        </button>
 
         <nav className="memory-feed__filters" aria-label={tx(locale, 'feed.filterLabel')}>
           {FEED_FILTERS.map(item => (
@@ -509,11 +708,11 @@ export default function MemoryFeed({
 
         <button
           type="button"
-          className="memory-feed__settings-btn"
+          className="memory-feed__icon-btn"
           aria-label={tx(locale, 'chooser.openSettings')}
           onClick={onSettings}
         >
-          <Settings size={19} strokeWidth={1.75} />
+          <Settings size={18} strokeWidth={1.8} />
         </button>
       </header>
 
@@ -532,6 +731,10 @@ export default function MemoryFeed({
                   <FeedPostView
                     post={post}
                     isActive={idx === clampedIndex}
+                    hidden={hidden}
+                    muted={muted}
+                    onToggleMute={() => setMuted(m => !m)}
+                    onMuteFallback={handleMuteFallback}
                     slideIndex={slideMap[post.id] ?? 0}
                     onSlideChange={next => handleSlideChange(post.id, next)}
                     detailsFor={detailsFor}

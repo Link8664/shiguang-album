@@ -483,8 +483,11 @@ function App() {
   const [resolvingAddress, setResolvingAddress] = useState<string>();
   const [startupEnabled, setStartupEnabled] = useState(() => localStorage.getItem('shiguang-disable-startup') !== 'true');
   const [startup, setStartup] = useState(startupEnabled);
-  const [startupHome, setStartupHome] = useState(() => localStorage.getItem(startupHomeKey) === 'photos' ? 'photos' : 'map');
-  const [randomHome, setRandomHome] = useState(startupHome === 'photos');
+  const [startupHome, setStartupHome] = useState(() => {
+    const saved = localStorage.getItem(startupHomeKey);
+    return saved === 'photos' || saved === 'feed' ? saved : 'map';
+  });
+  const [randomHome, setRandomHome] = useState(startupHome === 'photos' || startupHome === 'feed');
   const [randomHomeExiting, setRandomHomeExiting] = useState(false);
   const [mapEntering, setMapEntering] = useState(false);
   const randomExitTimer = useRef<number | undefined>(undefined);
@@ -2190,6 +2193,7 @@ function App() {
   const localizedHomeOptions = [
     { value: 'map', label: t('setting.startupHome.map') },
     { value: 'photos', label: t('setting.startupHome.photos') },
+    { value: 'feed', label: t('setting.startupHome.feed') },
   ];
   const langChoices = localeOptions(locale);
   const settings = panel && <section className="chooser settings-page" aria-label={t('settings.title')} inert={cacheOpen || roadOpen || iconPicker || festivalPicker || mapTextSettingsOpen || trailStyleOpen || privacyCoverOpen}>
@@ -2238,7 +2242,7 @@ function App() {
               onChange={value => {
                 localStorage.setItem(startupHomeKey, value);
                 setStartupHome(value);
-                setRandomHome(value === 'photos');
+                setRandomHome(value === 'photos' || value === 'feed');
               }}/>
           </div>
           {tipBox('tip.startupHome')}
@@ -3068,6 +3072,7 @@ function App() {
     </main>
     {randomHome && <RandomPhotoHome source={randomSource} catalog={randomCatalog}
       skin={skin}
+      preferredMode={startupHome === 'feed' ? 'feed' : startupHome === 'photos' ? 'cards' : undefined}
       reducedMotion={reducedMotion}
       exiting={randomHomeExiting}
       excludedIds={excludedTidyIds}

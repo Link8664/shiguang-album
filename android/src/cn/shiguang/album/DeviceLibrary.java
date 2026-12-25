@@ -5,10 +5,12 @@ import android.content.ContentResolver;
 import android.content.ContentUris;
 import android.content.Context;
 import android.content.pm.PackageManager;
+import android.content.res.AssetFileDescriptor;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.ImageDecoder;
 import android.media.ExifInterface;
+import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.MediaStore;
@@ -40,8 +42,10 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.Semaphore;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
-/** A session-scoped, permission-filtered view of the device image library. */
+/** A session-scoped, permission-filtered view of the device photo & video library. */
 final class DeviceLibrary {
     private static final int LOCATION_BATCH_SIZE = 8;
     private static final int ESTIMATE_CANDIDATES = 768;
@@ -50,6 +54,7 @@ final class DeviceLibrary {
     private static final int THUMBNAIL_SIZE = 256;
     private static final int PREVIEW_MAX_EDGE = 2048;
     private static final int MAX_JPEG_BYTES = 24 * 1024 * 1024;
+    private static final Pattern ISO6709_LOCATION = Pattern.compile("([+-][0-9]+(?:\\.[0-9]+)?)([+-][0-9]+(?:\\.[0-9]+)?)");
 
     private final Context context;
     private final ContentResolver resolver;
@@ -126,6 +131,11 @@ final class DeviceLibrary {
                     .put("id", photo.id)
                     .put("takenAt", photo.takenAt)
                     .put("captured", photo.captured);
+            if (photo.isVideo) {
+                item.put("mediaType", "video");
+                item.put("durationMs", photo.durationMs);
+                if (photo.mimeType != null) item.put("mimeType", photo.mimeType);
+            }
             if (photo.identity != null) {
                 item.put("assetKey", new JSONArray().put(photo.id)
                         .put(photo.identity.mediaVersion).put(photo.identity.changeToken).toString());
@@ -592,7 +602,9 @@ final class DeviceLibrary {
             try {
                 // A deletion or catalog refresh may have bumped generation while waiting.
                 photo = deliveredPhoto(id, requestGeneration);
-                Bitmap bitmap = full ? decodePreview(photo.uri, maxEdge) : loadThumbnail(photo.uri);
+                Bitmap bitmap = photo.isVideo
+                        ? loadVideoPoster(photo.uri, full ? maxEdge : THUMBNAIL_SIZE)
+                        : (full ? decodePreview(photo.uri, maxEdge) : loadThumbnail(photo.uri));
                 try {
                     byte[] jpeg = encodeJpeg(bitmap, full ? 90 : 84);
                     ensureActive(requestGeneration);
@@ -612,6 +624,27 @@ final class DeviceLibrary {
             }
         }
         throw new IllegalStateException("Device library changed while decoding photo: " + id);
+    }
+
+    VideoStream openVideo(String id) throws Exception {
+        if (!isVideoId(id)) {
+            throw new IllegalArgumentException("Invalid video id");
+        }
+        long requestGeneration = currentGeneration();
+        Photo photo = deliveredPhoto(id, requestGeneration);
+        if (!photo.isVideo) {
+            throw new IllegalArgumentException("Media item is not a video: " + id);
+        }
+        AssetFileDescriptor afd = resolver.openAssetFileDescriptor(photo.uri, "r");
+        if (afd == null) {
+            throw new FileNotFoundException("Unable to open video stream: " + id);
+        }
+        long length = afd.getLength();
+        if (length < 0L) {
+            length = afd.getParcelFileDescriptor().getStatSize();
+        }
+        ensureActive(requestGeneration);
+        return new VideoStream(afd, length, photo.mimeType != null ? photo.mimeType : "video/mp4");
     }
 
     TrashTarget trashTarget(String id) throws Exception {
@@ -824,6 +857,84 @@ final class DeviceLibrary {
         }
         ensureActive(requestGeneration);
 
+        if (hasVideoAccess()) {
+            String[] videoProjection = new String[] {
+                    MediaStore.Video.Media._ID,
+                    MediaStore.Video.Media.DATE_TAKEN,
+                    MediaStore.Video.Media.DATE_MODIFIED,
+                    MediaStore.Video.Media.SIZE,
+                    MediaStore.Video.Media.VOLUME_NAME,
+                    Build.VERSION.SDK_INT >= 30 ? MediaStore.Video.Media.GENERATION_MODIFIED
+                            : MediaStore.Video.Media.DATE_MODIFIED,
+                    MediaStore.Video.Media.RELATIVE_PATH,
+                    MediaStore.Video.Media.BUCKET_DISPLAY_NAME,
+                    MediaStore.Video.Media.DURATION,
+                    MediaStore.Video.Media.MIME_TYPE
+            };
+            Cursor videoCursor = null;
+            try {
+                videoCursor = resolver.query(
+                        MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                        videoProjection,
+                        null,
+                        null,
+                        null);
+                if (videoCursor != null) {
+                    int idCol = videoCursor.getColumnIndexOrThrow(MediaStore.Video.Media._ID);
+                    int takenCol = videoCursor.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_TAKEN);
+                    int modCol = videoCursor.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_MODIFIED);
+                    int sizeCol = videoCursor.getColumnIndexOrThrow(MediaStore.Video.Media.SIZE);
+                    int volCol = videoCursor.getColumnIndexOrThrow(MediaStore.Video.Media.VOLUME_NAME);
+                    int genCol = videoCursor.getColumnIndexOrThrow(Build.VERSION.SDK_INT >= 30
+                            ? MediaStore.Video.Media.GENERATION_MODIFIED : MediaStore.Video.Media.DATE_MODIFIED);
+                    int pathCol = videoCursor.getColumnIndexOrThrow(MediaStore.Video.Media.RELATIVE_PATH);
+                    int bucketCol = videoCursor.getColumnIndexOrThrow(MediaStore.Video.Media.BUCKET_DISPLAY_NAME);
+                    int durCol = videoCursor.getColumnIndexOrThrow(MediaStore.Video.Media.DURATION);
+                    int mimeCol = videoCursor.getColumnIndexOrThrow(MediaStore.Video.Media.MIME_TYPE);
+                    Map<String, String> videoVersions = new HashMap<String, String>();
+                    while (videoCursor.moveToNext()) {
+                        long mediaId = videoCursor.getLong(idCol);
+                        long dateTaken = videoCursor.isNull(takenCol) ? 0L : videoCursor.getLong(takenCol);
+                        long dateModifiedSeconds = videoCursor.isNull(modCol) ? 0L : videoCursor.getLong(modCol);
+                        long durationMs = videoCursor.isNull(durCol) ? 0L : videoCursor.getLong(durCol);
+                        boolean captured = dateTaken > 0L && dateTaken < 7258118400000L;
+                        long takenAt = captured ? dateTaken : secondsToMillis(dateModifiedSeconds);
+                        if (mediaId < 0L || durationMs <= 0L || takenAt <= 0L || takenAt >= 7258118400000L) {
+                            continue;
+                        }
+                        String path = normalizePath(videoCursor.isNull(pathCol) ? null : videoCursor.getString(pathCol));
+                        if (("/" + path.toLowerCase(Locale.ROOT) + "/").contains("/.thumbnails/")) continue;
+                        String bucket = videoCursor.isNull(bucketCol) ? null : videoCursor.getString(bucketCol);
+                        String volume = videoCursor.isNull(volCol) ? MediaStore.VOLUME_EXTERNAL
+                                : videoCursor.getString(volCol);
+                        boolean versionKnown = videoVersions.containsKey(volume);
+                        String mediaVersion = videoVersions.get(volume);
+                        if (!versionKnown) {
+                            mediaVersion = mediaStoreVersion(volume);
+                            videoVersions.put(volume, mediaVersion);
+                        }
+                        long size = videoCursor.isNull(sizeCol) ? 0L : videoCursor.getLong(sizeCol);
+                        long modifiedIdentity = videoCursor.isNull(genCol) ? 0L : videoCursor.getLong(genCol);
+                        String changeToken = Build.VERSION.SDK_INT >= 30 ? "vg:" + modifiedIdentity
+                                : "vm:" + modifiedIdentity + ":s:" + size;
+                        String rawMime = videoCursor.isNull(mimeCol) ? null : videoCursor.getString(mimeCol);
+                        String mime = (rawMime != null && rawMime.startsWith("video/")) ? rawMime : "video/mp4";
+                        Uri uri = ContentUris.withAppendedId(MediaStore.Video.Media.getContentUri(volume), mediaId);
+                        photos.add(new Photo(videoId(volume, mediaId), mediaId, uri, takenAt, captured, path,
+                                albumName(path, bucket), mediaVersion == null ? null
+                                        : new PhotoLocationCache.Identity(
+                                                volume, -mediaId - 1L, mediaVersion, changeToken),
+                                true, durationMs, mime));
+                    }
+                }
+            } catch (SecurityException ignored) {
+                // Video permission may be denied independently of image permission.
+            } finally {
+                if (videoCursor != null) videoCursor.close();
+            }
+            ensureActive(requestGeneration);
+        }
+
         Collections.sort(photos, new Comparator<Photo>() {
             @Override
             public int compare(Photo left, Photo right) {
@@ -890,6 +1001,46 @@ final class DeviceLibrary {
         JSONObject result = new JSONObject().put("id", photo.id);
         if (!locationAllowed) {
             return result.put("status", "denied");
+        }
+
+        if (photo.isVideo) {
+            MediaMetadataRetriever retriever = new MediaMetadataRetriever();
+            try {
+                Uri sourceUri = MediaStore.setRequireOriginal(photo.uri);
+                try {
+                    retriever.setDataSource(context, sourceUri);
+                } catch (RuntimeException fallback) {
+                    retriever.setDataSource(context, photo.uri);
+                }
+                String raw = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_LOCATION);
+                if (raw == null || raw.isEmpty()) {
+                    PhotoLocationCache.Location location = new PhotoLocationCache.Location(false, 0.0d, 0.0d);
+                    rememberLocation(photo, location, requestGeneration, discovered);
+                    return putLocation(result, location);
+                }
+                Matcher matcher = ISO6709_LOCATION.matcher(raw);
+                if (!matcher.find()) {
+                    PhotoLocationCache.Location location = new PhotoLocationCache.Location(false, 0.0d, 0.0d);
+                    rememberLocation(photo, location, requestGeneration, discovered);
+                    return putLocation(result, location);
+                }
+                double latitude = Double.parseDouble(matcher.group(1));
+                double longitude = Double.parseDouble(matcher.group(2));
+                if (!validCoordinates(latitude, longitude) || (latitude == 0.0d && longitude == 0.0d)) {
+                    PhotoLocationCache.Location location = new PhotoLocationCache.Location(false, 0.0d, 0.0d);
+                    rememberLocation(photo, location, requestGeneration, discovered);
+                    return putLocation(result, location);
+                }
+                PhotoLocationCache.Location location = new PhotoLocationCache.Location(true, latitude, longitude);
+                rememberLocation(photo, location, requestGeneration, discovered);
+                return putLocation(result, location);
+            } catch (SecurityException denied) {
+                return result.put("status", "denied");
+            } catch (Exception failure) {
+                return result.put("status", "error");
+            } finally {
+                try { retriever.release(); } catch (Exception ignored) { }
+            }
         }
 
         InputStream input = null;
@@ -1073,6 +1224,45 @@ final class DeviceLibrary {
         });
     }
 
+    private Bitmap loadVideoPoster(Uri uri, int maxEdge) throws IOException {
+        try {
+            Bitmap thumb = resolver.loadThumbnail(uri, new Size(maxEdge, maxEdge), null);
+            if (thumb != null) return thumb;
+        } catch (Exception ignored) {
+            // Fall through to MediaMetadataRetriever frame extraction.
+        }
+        MediaMetadataRetriever retriever = new MediaMetadataRetriever();
+        try {
+            retriever.setDataSource(context, uri);
+            Bitmap frame = null;
+            if (Build.VERSION.SDK_INT >= 27) {
+                frame = retriever.getScaledFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, maxEdge, maxEdge);
+            }
+            if (frame == null) {
+                frame = retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+            }
+            if (frame == null) {
+                throw new IOException("Unable to extract video poster frame");
+            }
+            int longest = Math.max(frame.getWidth(), frame.getHeight());
+            if (longest > maxEdge && longest > 0) {
+                double scale = (double) maxEdge / (double) longest;
+                Bitmap scaled = Bitmap.createScaledBitmap(frame,
+                        Math.max(1, (int) Math.round(frame.getWidth() * scale)),
+                        Math.max(1, (int) Math.round(frame.getHeight() * scale)), true);
+                if (scaled != frame) frame.recycle();
+                return scaled;
+            }
+            return frame;
+        } catch (IOException io) {
+            throw io;
+        } catch (RuntimeException error) {
+            throw new IOException("Video poster decode failed", error);
+        } finally {
+            try { retriever.release(); } catch (Exception ignored) { }
+        }
+    }
+
     private byte[] encodeJpeg(Bitmap bitmap, int quality) throws IOException {
         LimitedOutputStream output = new LimitedOutputStream(MAX_JPEG_BYTES);
         if (!bitmap.compress(Bitmap.CompressFormat.JPEG, quality, output)) {
@@ -1089,6 +1279,14 @@ final class DeviceLibrary {
         return Build.VERSION.SDK_INT >= 34
                 && hasPermission(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
                 && !hasPermission(Manifest.permission.READ_MEDIA_IMAGES);
+    }
+
+    private boolean hasVideoAccess() {
+        if (Build.VERSION.SDK_INT < 33) {
+            return hasPermission(Manifest.permission.READ_EXTERNAL_STORAGE);
+        }
+        return hasPermission(Manifest.permission.READ_MEDIA_VIDEO)
+                || (Build.VERSION.SDK_INT >= 34 && hasPermission(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED));
     }
 
     private void ensureActive(long requestGeneration) {
@@ -1160,8 +1358,18 @@ final class DeviceLibrary {
         return "p_" + encoded + "~" + mediaId;
     }
 
+    static String videoId(String volume, long mediaId) {
+        String encoded = Base64.encodeToString(volume.getBytes(StandardCharsets.UTF_8),
+                Base64.URL_SAFE | Base64.NO_PADDING | Base64.NO_WRAP);
+        return "v_" + encoded + "~" + mediaId;
+    }
+
     static boolean isPhotoId(String id) {
-        return id != null && id.matches("p_[A-Za-z0-9_-]{1,256}~[0-9]{1,19}");
+        return id != null && id.matches("[pv]_[A-Za-z0-9_-]{1,256}~[0-9]{1,19}");
+    }
+
+    static boolean isVideoId(String id) {
+        return id != null && id.startsWith("v_") && isPhotoId(id);
     }
 
     private static boolean validCoordinates(double latitude, double longitude) {
@@ -1175,6 +1383,18 @@ final class DeviceLibrary {
                 && longitude <= 180.0d;
     }
 
+    static final class VideoStream {
+        final AssetFileDescriptor afd;
+        final long length;
+        final String mimeType;
+
+        VideoStream(AssetFileDescriptor afd, long length, String mimeType) {
+            this.afd = afd;
+            this.length = length;
+            this.mimeType = mimeType;
+        }
+    }
+
     private static final class Photo {
         final String id;
         final long numericId;
@@ -1184,9 +1404,18 @@ final class DeviceLibrary {
         final String path;
         final String albumName;
         final PhotoLocationCache.Identity identity;
+        final boolean isVideo;
+        final long durationMs;
+        final String mimeType;
 
         Photo(String id, long numericId, Uri uri, long takenAt, boolean captured, String path,
                 String albumName, PhotoLocationCache.Identity identity) {
+            this(id, numericId, uri, takenAt, captured, path, albumName, identity, false, 0L, "image/jpeg");
+        }
+
+        Photo(String id, long numericId, Uri uri, long takenAt, boolean captured, String path,
+                String albumName, PhotoLocationCache.Identity identity,
+                boolean isVideo, long durationMs, String mimeType) {
             this.id = id;
             this.numericId = numericId;
             this.uri = uri;
@@ -1195,6 +1424,9 @@ final class DeviceLibrary {
             this.path = path;
             this.albumName = albumName;
             this.identity = identity;
+            this.isVideo = isVideo;
+            this.durationMs = durationMs;
+            this.mimeType = mimeType;
         }
     }
 

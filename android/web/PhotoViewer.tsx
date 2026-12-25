@@ -1,7 +1,8 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { BarChart3, CalendarDays, ChevronRight, CloudSun, Layers3, LoaderCircle, MapPin, MapPinOff, Trash2, X } from 'lucide-react';
+import { BarChart3, CalendarDays, ChevronRight, CloudSun, Layers3, LoaderCircle, MapPin, MapPinOff, Pause, Play, Trash2, Volume2, VolumeX, X } from 'lucide-react';
 import type { Photo } from '../../src/data';
 import { formatPhotoDate } from '../../src/lib/photos';
+import { formatVideoDuration } from './library';
 import type { Celebration } from './photoContext';
 import type { WeatherDisplay } from './weatherDisplay';
 import WeatherReading from './WeatherReading';
@@ -108,16 +109,62 @@ export default function PhotoViewer({
   const flight = useRef<ReturnType<typeof capturePhotoFlight> | null>(null);
   const showingDay = Boolean(day);
   const [failedSource, setFailedSource] = useState('');
+  const [failedVideo, setFailedVideo] = useState('');
   const [shredding, setShredding] = useState<(ShredderPayload & { photoId: string }) | null>(null);
   const [showLayers, setShowLayers] = useState(() => allowLayers && localStorage.getItem(layersKey) === 'true');
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const [videoPlaying, setVideoPlaying] = useState(true);
+  const [videoMuted, setVideoMuted] = useState(false);
+  const [videoCurrent, setVideoCurrent] = useState(0);
+  const [videoDuration, setVideoDuration] = useState(() => (photo.durationMs ? photo.durationMs / 1000 : 0));
+  const isVideo = Boolean(!privacyCover && photo.mediaType === 'video' && photo.videoSrc && failedVideo !== photo.videoSrc);
   const imageSource = failedSource === photo.src ? photo.thumbnail : photo.src;
   const companion = index < 0 ? undefined : photos[index + 1] ?? photos[index - 1];
-  const canLayer = allowLayers && !privacyCover && Boolean(companion?.thumbnail);
+  const canLayer = allowLayers && !privacyCover && !isVideo && Boolean(companion?.thumbnail);
   const layered = Boolean(canLayer && showLayers && !showingDay);
   const layout = layerLayouts[memoryVariation(photo.id) % layerLayouts.length];
   const poem = layered || showingDay ? poemFor?.(photo) : undefined;
   const canSwipeUpTrash = Boolean(onSwipeUpTrash && photo.source !== 'demo' && !showingDay);
   const immersive = Boolean(fullscreen && !showingDay);
+
+  useEffect(() => {
+    setVideoCurrent(0);
+    setVideoDuration(photo.durationMs ? photo.durationMs / 1000 : 0);
+    setVideoPlaying(true);
+  }, [photo.id, photo.durationMs]);
+
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el || !isVideo) return;
+    if (showingDay) {
+      el.pause();
+      return;
+    }
+    el.muted = videoMuted;
+    const playAttempt = el.play();
+    if (playAttempt && typeof playAttempt.catch === 'function') {
+      playAttempt.catch(() => {
+        el.muted = true;
+        setVideoMuted(true);
+        el.play().catch(() => setVideoPlaying(false));
+      });
+    }
+  }, [photo.id, isVideo, showingDay]);
+
+  useEffect(() => {
+    if (videoRef.current) videoRef.current.muted = videoMuted;
+  }, [videoMuted]);
+
+  const toggleVideoPlay = () => {
+    const el = videoRef.current;
+    if (!el) return;
+    if (el.paused) {
+      el.play().then(() => setVideoPlaying(true)).catch(() => setVideoPlaying(false));
+    } else {
+      el.pause();
+      setVideoPlaying(false);
+    }
+  };
 
   useEffect(() => {
     if (privacyCover || showingDay) return;
@@ -311,7 +358,81 @@ export default function PhotoViewer({
           <DayPoetry poem={poem} skin={skin} photo={photo} weatherKind={weatherKind} layer/>
         )}
         {privacyCover ? <PrivacyCoverArtwork cover={privacyCover} className="privacy-cover-art--viewer photo-viewer__transfer-art"/>
-          : <img
+          : isVideo ? (
+            <div className="photo-viewer__video-wrap">
+              <video
+                ref={videoRef}
+                key={photo.videoSrc}
+                className={`photo-viewer__image photo-viewer__video photo-viewer__transfer-art${shredding?.photoId === photo.id ? ' is-shredding' : ''}`}
+                src={photo.videoSrc}
+                poster={imageSource}
+                playsInline
+                loop
+                preload="auto"
+                muted={videoMuted}
+                onPlay={() => setVideoPlaying(true)}
+                onPause={() => setVideoPlaying(false)}
+                onLoadedMetadata={event => {
+                  const dur = event.currentTarget.duration;
+                  if (Number.isFinite(dur) && dur > 0) setVideoDuration(dur);
+                }}
+                onTimeUpdate={event => setVideoCurrent(event.currentTarget.currentTime)}
+                onError={() => setFailedVideo(photo.videoSrc ?? '')}
+              />
+              {!videoPlaying && (
+                <button
+                  type="button"
+                  className="photo-viewer__video-play-center"
+                  aria-label="播放视频"
+                  onPointerDown={event => event.stopPropagation()}
+                  onPointerUp={event => event.stopPropagation()}
+                  onClick={event => { event.stopPropagation(); toggleVideoPlay(); }}
+                >
+                  <Play size={28} fill="currentColor" strokeWidth={0} />
+                </button>
+              )}
+              <div
+                className="photo-viewer__video-bar"
+                onPointerDown={event => event.stopPropagation()}
+                onPointerMove={event => event.stopPropagation()}
+                onPointerUp={event => event.stopPropagation()}
+                onClick={event => event.stopPropagation()}
+              >
+                <button
+                  type="button"
+                  className="photo-viewer__video-btn"
+                  aria-label={videoPlaying ? '暂停' : '播放'}
+                  onClick={toggleVideoPlay}
+                >
+                  {videoPlaying ? <Pause size={15} fill="currentColor" strokeWidth={0} /> : <Play size={15} fill="currentColor" strokeWidth={0} />}
+                </button>
+                <span className="photo-viewer__video-time">{formatVideoDuration(videoCurrent * 1000) || '0:00'}</span>
+                <input
+                  type="range"
+                  className="photo-viewer__video-scrub"
+                  min={0}
+                  max={Math.max(0.1, videoDuration || 0.1)}
+                  step={0.05}
+                  value={Math.min(videoCurrent, videoDuration || 0.1)}
+                  aria-label="视频进度"
+                  onChange={event => {
+                    const nextTime = Number(event.target.value);
+                    setVideoCurrent(nextTime);
+                    if (videoRef.current) videoRef.current.currentTime = nextTime;
+                  }}
+                />
+                <span className="photo-viewer__video-time">{formatVideoDuration(videoDuration * 1000) || '0:00'}</span>
+                <button
+                  type="button"
+                  className="photo-viewer__video-btn"
+                  aria-label={videoMuted ? '取消静音' : '静音'}
+                  onClick={() => setVideoMuted(current => !current)}
+                >
+                  {videoMuted ? <VolumeX size={15} /> : <Volume2 size={15} />}
+                </button>
+              </div>
+            </div>
+          ) : <img
           key={photo.id}
           className={`photo-viewer__image photo-viewer__transfer-art${shredding?.photoId === photo.id ? ' is-shredding' : ''}`}
           src={imageSource}

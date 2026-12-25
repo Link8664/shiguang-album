@@ -22,6 +22,12 @@ export type Photo = {
   positionEstimated?: boolean;
   /** Stable MediaStore identity for locally saved analysis results. */
   assetKey?: string;
+  /** Media kind; defaults to 'image' when omitted. */
+  mediaType?: 'image' | 'video';
+  /** Video duration in milliseconds when mediaType === 'video'. */
+  durationMs?: number;
+  /** Same-origin Range-streamed video URL when mediaType === 'video'. */
+  videoSrc?: string;
 };
 
 export type Album = {

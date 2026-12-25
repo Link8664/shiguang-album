@@ -1,5 +1,5 @@
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowLeft, Images, Map, Route, Settings, Shuffle } from 'lucide-react';
+import { ArrowDown, ArrowLeft, GalleryVerticalEnd, Images, Map, Route, Settings, Shuffle } from 'lucide-react';
 import type { Photo } from '../../src/data';
 import { formatPhotoDate } from '../../src/lib/photos';
 import DayPoetry from './DayPoetry';
@@ -23,7 +23,7 @@ import './randomPhotoHome.css';
 import './memoryWall.css';
 
 type Deck = { source: readonly Photo[]; filter: string; order: Photo[]; index: number };
-type RandomHomeMode = 'cards' | 'feed';
+export type RandomHomeMode = 'cards' | 'feed';
 const RANDOM_HOME_MODE_KEY = 'shiguang-random-home-mode';
 const previewEdges = [640, 896, 1152, 1440];
 const emptyExcluded = new Set<string>();
@@ -36,12 +36,13 @@ function readHomeMode(): RandomHomeMode {
   }
 }
 
-export default function RandomPhotoHome({ source, catalog, filter, skin, detailsFor, poemFor, showPlace, emptyLabel, hidden, exiting, blocked, reducedMotion,
+export default function RandomPhotoHome({ source, catalog, filter, skin, preferredMode, detailsFor, poemFor, showPlace, emptyLabel, hidden, exiting, blocked, reducedMotion,
   excludedIds = emptyExcluded, onPhoto, onMap, onTrail, onHaptic, onSettings, onWeather, onCardReviewed }: {
   source: readonly Photo[];
   catalog: MemoryDays & { places: MemoryGroup[] };
   filter: string;
   skin?: Skin;
+  preferredMode?: RandomHomeMode;
   detailsFor: (photo: Photo) => MemoryCoverDetails;
   poemFor: (photo: Photo) => MemoryPoem | undefined;
   showPlace: boolean;
@@ -74,7 +75,15 @@ export default function RandomPhotoHome({ source, catalog, filter, skin, details
   const [deck, setDeck] = useState<Deck>(() => ({
     source, filter, order: memoryPhotoOrder(catalog).filter(p => !excludedIds.has(p.id)), index: 0,
   }));
-  const [homeMode, setHomeMode] = useState<RandomHomeMode>(readHomeMode);
+  const [homeMode, setHomeMode] = useState<RandomHomeMode>(() => preferredMode ?? readHomeMode());
+  const prevPreferredMode = useRef<RandomHomeMode | undefined>(preferredMode);
+  useEffect(() => {
+    if (preferredMode && preferredMode !== prevPreferredMode.current) {
+      prevPreferredMode.current = preferredMode;
+      setHomeMode(preferredMode);
+      try { localStorage.setItem(RANDOM_HOME_MODE_KEY, preferredMode); } catch { /* ignore */ }
+    }
+  }, [preferredMode]);
   const [wall, setWall] = useState(false);
   const [groupId, setGroupId] = useState<string>();
   const [groupFromFeed, setGroupFromFeed] = useState(false);
@@ -237,15 +246,15 @@ export default function RandomPhotoHome({ source, catalog, filter, skin, details
       )}
       <div className="random-photo-home__tools">
         {!wall && !activeGroup && (
-          <div className="random-photo-home__mode-switch" role="tablist" aria-label={tx(locale, 'feed.modeSwitch')}>
-            <button type="button" role="tab" aria-selected={true} className="random-photo-home__mode-btn" data-active="true">
-              {tx(locale, 'feed.modeCards')}
-            </button>
-            <button type="button" role="tab" aria-selected={false} className="random-photo-home__mode-btn"
-              onClick={() => { onHaptic?.('card-swipe'); switchHomeMode('feed'); }}>
-              {tx(locale, 'feed.modeStream')}
-            </button>
-          </div>
+          <button
+            type="button"
+            className="random-photo-home__settings"
+            aria-label={tx(locale, 'feed.modeStream')}
+            title={tx(locale, 'feed.modeStream')}
+            onClick={() => { onHaptic?.('card-swipe'); switchHomeMode('feed'); }}
+          >
+            <GalleryVerticalEnd size={20} strokeWidth={1.75}/>
+          </button>
         )}
         {activeGroup && onTrail && activeGroup.photos[0] && <button type="button" className="random-photo-home__trail-pill"
           aria-label={tx(locale, 'home.trail')} onClick={() => onTrail(activeGroup.photos[0])}>
