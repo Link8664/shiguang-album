@@ -107,6 +107,7 @@ const ZH_CN = {
 
   'skin.title': '时光机主题',
   'skin.warm': '拾光原色',
+  'skin.glass': '液态玻璃',
   'skin.vintage': '怀旧手账',
   'skin.polaroid': '拍立得',
   'skin.gameboy': 'Game Boy',
@@ -218,6 +219,7 @@ const ZH_TW: Dict = {
 
   'skin.title': '時光機主題',
   'skin.warm': '拾光原色',
+  'skin.glass': '液態玻璃',
   'skin.vintage': '懷舊手帳',
   'skin.polaroid': '拍立得',
   'skin.gameboy': 'Game Boy',
@@ -326,6 +328,7 @@ const EN: Dict = {
 
   'skin.title': 'Time Machine Theme',
   'skin.warm': 'Shiguang Classic',
+  'skin.glass': 'Liquid Glass',
   'skin.vintage': 'Vintage Journal',
   'skin.polaroid': 'Polaroid SX-70',
   'skin.gameboy': 'Game Boy',
@@ -434,6 +437,7 @@ const JA: Dict = {
 
   'skin.title': 'タイムマシンテーマ',
   'skin.warm': '拾光クラシック',
+  'skin.glass': 'リキッドグラス',
   'skin.vintage': 'レトロ手帳',
   'skin.polaroid': 'ポラロイド',
   'skin.gameboy': 'Game Boy',
@@ -542,6 +546,7 @@ const KO: Dict = {
 
   'skin.title': '타임머신 테마',
   'skin.warm': '시광 클래식',
+  'skin.glass': '리퀴드 글래스',
   'skin.vintage': '빈티지 저널',
   'skin.polaroid': '폴라로이드',
   'skin.gameboy': 'Game Boy',

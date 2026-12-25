@@ -1,0 +1,566 @@
+/* ==========================================================================
+   Shiguang Apple-Grade Visual & Motion Polish Layer (Phases 1 + 2 + 3)
+   Shared precision material base for Flagship A (Warm Editorial),
+   Flagship B (Liquid Glass), and all Time-Machine skins.
+   ========================================================================== */
+
+/* ---------- 1. Typography, Tabular Numerals & Flagship B Pure Sans ---------- */
+.album-row small,
+.settings-row-status,
+.settings-progress strong,
+.settings-progress small,
+.trail-summary .route-counter,
+.photo-viewer__position,
+.card-tidy-kpi strong,
+.ota-panel__header small {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Flagship B (Liquid Glass): crisp geometric sans-serif throughout */
+:root[data-skin='glass'] .random-photo-home__header h1,
+:root[data-skin='glass'] .sheet-handle span,
+:root[data-skin='glass'] .day-heading,
+:root[data-skin='glass'] .trail-summary-date,
+:root[data-skin='glass'] .photo-day-map-back,
+:root[data-skin='glass'] .native-map-tools .map-discovery-button,
+:root[data-skin='glass'] .offline-map-tools .map-discovery-button,
+:root[data-skin='glass'] .settings-page > header strong {
+  font-family: var(--app-display-font);
+  letter-spacing: -0.015em;
+}
+
+/* ---------- 2. Settings Large Title, Inset Grouped Polish & Page Entrance ---------- */
+.chooser {
+  background: var(--app-canvas);
+  animation: sg-page-in 260ms var(--sg-ease, cubic-bezier(.22, 1, .36, 1)) both;
+}
+
+.chooser > header {
+  background: color-mix(in srgb, var(--app-canvas) 82%, transparent);
+  backdrop-filter: blur(22px) saturate(180%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  border-bottom: 0.5px solid var(--sg-hairline, var(--app-line));
+}
+
+.settings-page > header {
+  gap: 10px;
+}
+
+.settings-page > header strong {
+  font-family: "Shiguang Memory Serif", var(--app-display-font);
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--app-text);
+}
+
+.settings-page > header .settings-back,
+.album-picker-panel > header .icon-button {
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  background: var(--sg-glass-bg, var(--app-surface));
+  border: 0.5px solid var(--sg-glass-border, var(--app-line));
+  box-shadow: 0 2px 8px rgb(var(--app-shadow) / .08);
+  transition: transform 220ms var(--sg-spring, ease), background 160ms ease;
+}
+
+.settings-page > header .settings-back:active,
+.album-picker-panel > header .icon-button:active {
+  transform: scale(.91);
+}
+
+.settings-page .settings-row-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--app-muted);
+  font-size: 13px;
+}
+
+.settings-page .ota-panel {
+  border-radius: 16px;
+  border: 0.5px solid var(--sg-hairline, var(--app-line));
+  background: var(--app-soft-surface);
+}
+
+.settings-page .ota-panel__primary,
+.settings-page .ota-panel__secondary,
+.settings-page .ota-panel__check-btn {
+  transition: transform 200ms var(--sg-spring, ease), opacity 140ms ease;
+}
+
+.settings-page .ota-panel__primary:active,
+.settings-page .ota-panel__secondary:active,
+.settings-page .ota-panel__check-btn:active {
+  transform: scale(.95);
+}
+
+/* ---------- 3. Apple Spring Squish Switches (Warm, Glass, Polaroid, etc.) ---------- */
+:root:not([data-skin='vintage']):not([data-skin='gameboy']) .map-option input[type=checkbox],
+:root:not([data-skin='vintage']):not([data-skin='gameboy']) .native-setting-row input[type=checkbox],
+:root:not([data-skin='vintage']):not([data-skin='gameboy']) .playback-option-row input[type=checkbox] {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  flex: none;
+  width: 48px;
+  height: 28px;
+  padding: 2px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--sg-switch-off, var(--app-control-fill));
+  box-shadow: inset 0 0 0 0.5px rgb(0 0 0 / .06);
+  cursor: pointer;
+  transition: background 240ms var(--sg-ease, ease);
+}
+
+:root:not([data-skin='vintage']):not([data-skin='gameboy']) .map-option input[type=checkbox]::after,
+:root:not([data-skin='vintage']):not([data-skin='gameboy']) .native-setting-row input[type=checkbox]::after,
+:root:not([data-skin='vintage']):not([data-skin='gameboy']) .playback-option-row input[type=checkbox]::after {
+  content: '';
+  display: block;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  background: #ffffff;
+  box-shadow: 0 2px 6px rgb(0 0 0 / .22), 0 0 0 0.5px rgb(0 0 0 / .05);
+  transform: translateX(0);
+  transition: transform 320ms var(--sg-spring, cubic-bezier(.22, 1.24, .36, 1)), width 160ms ease;
+}
+
+:root:not([data-skin='vintage']):not([data-skin='gameboy']) .map-option input[type=checkbox]:checked,
+:root:not([data-skin='vintage']):not([data-skin='gameboy']) .native-setting-row input[type=checkbox]:checked,
+:root:not([data-skin='vintage']):not([data-skin='gameboy']) .playback-option-row input[type=checkbox]:checked {
+  background: var(--sg-switch-on, var(--app-accent));
+  border-color: transparent;
+}
+
+:root:not([data-skin='vintage']):not([data-skin='gameboy']) .map-option input[type=checkbox]:checked::after,
+:root:not([data-skin='vintage']):not([data-skin='gameboy']) .native-setting-row input[type=checkbox]:checked::after,
+:root:not([data-skin='vintage']):not([data-skin='gameboy']) .playback-option-row input[type=checkbox]:checked::after {
+  transform: translateX(20px);
+}
+
+:root:not([data-skin='vintage']):not([data-skin='gameboy']) .map-option input[type=checkbox]:active::after,
+:root:not([data-skin='vintage']):not([data-skin='gameboy']) .native-setting-row input[type=checkbox]:active::after,
+:root:not([data-skin='vintage']):not([data-skin='gameboy']) .playback-option-row input[type=checkbox]:active::after {
+  width: 29px;
+}
+
+:root:not([data-skin='vintage']):not([data-skin='gameboy']) .map-option input[type=checkbox]:checked:active::after,
+:root:not([data-skin='vintage']):not([data-skin='gameboy']) .native-setting-row input[type=checkbox]:checked:active::after,
+:root:not([data-skin='vintage']):not([data-skin='gameboy']) .playback-option-row input[type=checkbox]:checked:active::after {
+  transform: translateX(15px);
+}
+
+/* ---------- 4. Native-Feel Spring Sheets & Blurred Dialog Backdrops ---------- */
+dialog[open]::backdrop {
+  background: rgb(10 14 14 / .42);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  animation: sg-backdrop-in 220ms ease both;
+}
+
+.album-bottom-sheet[open] .album-bottom-sheet__panel {
+  border-radius: 28px 28px 0 0;
+  background: var(--app-surface);
+  box-shadow: var(--sg-sheet-shadow), inset 0 1px 0 var(--sg-glass-border, rgb(255 255 255 / .24));
+  animation: sg-sheet-up 340ms var(--sg-spring, cubic-bezier(.22, 1.12, .36, 1)) both;
+}
+
+.album-bottom-sheet__panel::before {
+  content: '';
+  display: block;
+  width: 36px;
+  height: 4.5px;
+  margin: 8px auto 0;
+  border-radius: 999px;
+  background: var(--app-text);
+  opacity: .18;
+}
+
+.cache-dialog[open],
+.card-tidy-dialog[open],
+.trail-speed-dialog[open],
+.trail-icon-dialog[open],
+.road-network-dialog[open],
+.weather-filter-dialog[open],
+.date-range-dialog[open],
+.cold-guide-dialog[open] {
+  border-radius: 26px;
+  box-shadow: 0 24px 64px rgb(0 0 0 / .28), 0 0 0 0.5px var(--sg-hairline, var(--app-line));
+  animation: sg-dialog-in 290ms var(--sg-spring, cubic-bezier(.22, 1.16, .36, 1)) both;
+}
+
+/* ---------- 5. Phase 2: Map Floating Glass Capsule Islands ---------- */
+.native-map-tools {
+  background: var(--app-canvas);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border-top: 0;
+  border-bottom: 0;
+  padding: calc(var(--app-safe-top) + 4px) 10px 6px;
+  height: calc(56px + var(--app-safe-top));
+  gap: 8px;
+}
+
+.native-map-tools.is-collapsed {
+  height: calc(28px + var(--app-safe-top));
+  padding: calc(var(--app-safe-top) + 2px) 12px 2px;
+}
+
+.native-map-island {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--sg-glass-bg, var(--app-surface));
+  backdrop-filter: blur(22px) saturate(190%);
+  -webkit-backdrop-filter: blur(22px) saturate(190%);
+  border: 0.5px solid var(--sg-glass-border, var(--app-line));
+  box-shadow: var(--sg-glass-shadow, 0 6px 18px rgb(0 0 0 / .1)), 0 0 0 0.5px var(--sg-glass-ring, transparent);
+}
+
+.native-map-tools .native-map-island button,
+.native-map-tools .native-map-island .native-locate {
+  min-width: 34px;
+  width: 34px;
+  height: 34px;
+  min-height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--app-control);
+  box-shadow: none;
+  transition: transform 200ms var(--sg-spring, ease), background 140ms ease;
+}
+
+.native-map-tools .native-map-island button:active,
+.native-map-tools .native-map-island .native-locate:active {
+  transform: scale(.88);
+  background: color-mix(in srgb, var(--app-text) 9%, transparent);
+}
+
+.native-map-tools .map-discovery-button,
+.offline-map-tools .map-discovery-button {
+  min-height: 38px;
+  height: 38px;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: var(--sg-glass-bg, var(--app-surface));
+  backdrop-filter: blur(22px) saturate(190%);
+  -webkit-backdrop-filter: blur(22px) saturate(190%);
+  border: 0.5px solid var(--sg-glass-border, var(--app-line));
+  box-shadow: var(--sg-glass-shadow, 0 6px 18px rgb(0 0 0 / .1)), 0 0 0 0.5px var(--sg-glass-ring, transparent);
+  color: var(--app-text);
+  font-size: 13px;
+  font-weight: 600;
+  transition: transform 220ms var(--sg-spring, ease);
+}
+
+.native-map-tools .map-discovery-button:active,
+.offline-map-tools .map-discovery-button:active {
+  transform: scale(.93);
+}
+
+.native-map-tools .native-map-tools__handle {
+  background: var(--sg-glass-bg, var(--app-surface));
+  backdrop-filter: blur(18px) saturate(180%);
+  -webkit-backdrop-filter: blur(18px) saturate(180%);
+  border: 0.5px solid var(--sg-glass-border, var(--app-line));
+  box-shadow: 0 4px 12px rgb(var(--app-shadow) / .10);
+  min-height: 22px;
+  height: 22px;
+  padding: 0 12px;
+}
+
+.offline-map-tools .offline-map-button {
+  background: var(--sg-glass-bg, var(--app-surface));
+  backdrop-filter: blur(22px) saturate(190%);
+  -webkit-backdrop-filter: blur(22px) saturate(190%);
+  border: 0.5px solid var(--sg-glass-border, var(--app-line));
+  box-shadow: var(--sg-glass-shadow, 0 6px 18px rgb(0 0 0 / .1)), 0 0 0 0.5px var(--sg-glass-ring, transparent);
+  transition: transform 200ms var(--sg-spring, ease);
+}
+
+.offline-map-tools .offline-map-button:active {
+  transform: scale(.90);
+}
+
+/* ---------- 6. Phase 2: Concentric Photo Sheet & Apple Photos Grid ---------- */
+.photo-sheet {
+  border-radius: 28px 28px 0 0;
+  background: var(--app-surface);
+  box-shadow: var(--sg-sheet-shadow, 0 -10px 30px rgb(0 0 0 / .12)), inset 0 1px 0 var(--sg-glass-border, rgb(255 255 255 / .45));
+}
+
+.sheet-handle {
+  padding: 9px 0 13px;
+  gap: 9px;
+  border-bottom: 0.5px solid var(--sg-hairline, var(--app-line));
+}
+
+.sheet-handle::before {
+  width: 36px;
+  height: 4.5px;
+  border-radius: 999px;
+  background: var(--app-text);
+  opacity: .20;
+}
+
+.photo-sheet .track-toggle,
+.photo-sheet .weather-filter-toggle,
+.photo-sheet .calendar-toggle {
+  top: 16px;
+  width: 34px;
+  height: 34px;
+  min-width: 34px;
+  min-height: 34px;
+  border-radius: 999px;
+  background: var(--app-soft-surface);
+  color: var(--app-control);
+  transition: transform 220ms var(--sg-spring, ease), background 160ms ease;
+}
+
+.photo-sheet .weather-filter-toggle { left: 10px; }
+.photo-sheet .calendar-toggle { right: 10px; }
+.photo-sheet .track-toggle {
+  right: 50px;
+  background: var(--app-accent);
+  color: var(--app-button-fg);
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--app-accent) 32%, transparent);
+}
+
+.photo-sheet .map-random-home-toggle {
+  left: 50px;
+  height: 34px;
+  border-radius: 999px;
+  background: var(--app-soft-surface);
+  border: 0.5px solid var(--sg-hairline, var(--app-line));
+  transition: transform 220ms var(--sg-spring, ease);
+}
+
+.photo-sheet .map-random-home-toggle:active,
+.photo-sheet .track-toggle:active,
+.photo-sheet .weather-filter-toggle:active,
+.photo-sheet .calendar-toggle:active {
+  transform: scale(.90);
+}
+
+/* Frosted sticky day headers + crisp 2px breathing photo grid */
+.day-heading {
+  background: color-mix(in srgb, var(--app-surface) 84%, transparent);
+  backdrop-filter: blur(16px) saturate(160%);
+  -webkit-backdrop-filter: blur(16px) saturate(160%);
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--app-text);
+}
+
+.day-photo {
+  border-radius: 3px;
+  transition: transform 220ms var(--sg-spring, ease), filter 160ms ease;
+}
+
+.day-photo:active {
+  transform: scale(.955);
+  filter: brightness(.92);
+}
+
+/* ---------- 7. Phase 3: Card Home Floating Glass Dock (Warm A & Glass B) ---------- */
+:root[data-skin='warm'] .random-photo-home__settings,
+:root[data-skin='glass'] .random-photo-home__settings,
+:root:not([data-skin]) .random-photo-home__settings {
+  width: 38px;
+  height: 38px;
+  min-width: 38px;
+  min-height: 38px;
+  margin-inline-end: 0;
+  border-radius: 999px;
+  background: var(--sg-glass-bg);
+  backdrop-filter: blur(22px) saturate(190%);
+  -webkit-backdrop-filter: blur(22px) saturate(190%);
+  border: 0.5px solid var(--sg-glass-border);
+  box-shadow: var(--sg-glass-shadow), 0 0 0 0.5px var(--sg-glass-ring);
+  transition: transform 220ms var(--sg-spring, ease);
+}
+
+:root[data-skin='warm'] .random-photo-home__settings:active,
+:root[data-skin='glass'] .random-photo-home__settings:active,
+:root:not([data-skin]) .random-photo-home__settings:active {
+  transform: scale(.91);
+}
+
+:root[data-skin='warm'] .random-photo-home__actions,
+:root[data-skin='glass'] .random-photo-home__actions,
+:root:not([data-skin]) .random-photo-home__actions {
+  width: fit-content;
+  max-width: calc(100% - 28px);
+  margin: 4px auto calc(12px + var(--app-safe-bottom));
+  padding: 5px 7px;
+  gap: 5px;
+  border-radius: 999px;
+  background: var(--sg-glass-bg);
+  backdrop-filter: blur(26px) saturate(200%);
+  -webkit-backdrop-filter: blur(26px) saturate(200%);
+  border: 0.5px solid var(--sg-glass-border);
+  box-shadow: var(--sg-glass-shadow), 0 0 0 0.5px var(--sg-glass-ring);
+}
+
+:root[data-skin='warm'] .random-photo-home__actions button,
+:root[data-skin='glass'] .random-photo-home__actions button,
+:root:not([data-skin]) .random-photo-home__actions button {
+  min-width: 44px;
+  min-height: 40px;
+  border-radius: 999px;
+  transition: transform 240ms var(--sg-spring, ease), background 180ms ease, color 180ms ease, padding 220ms var(--sg-spring, ease);
+}
+
+:root[data-skin='warm'] .random-photo-home__actions button:active,
+:root[data-skin='glass'] .random-photo-home__actions button:active,
+:root:not([data-skin]) .random-photo-home__actions button:active {
+  transform: scale(.91);
+  background: color-mix(in srgb, var(--app-accent) 14%, transparent);
+}
+
+:root[data-skin='warm'] .random-photo-home__actions button[data-active='true'],
+:root[data-skin='glass'] .random-photo-home__actions button[data-active='true'],
+:root:not([data-skin]) .random-photo-home__actions button[data-active='true'] {
+  background: var(--app-accent);
+  color: var(--app-button-fg);
+}
+
+/* Liquid Glass hero card & luminous wash refinements */
+:root[data-skin='glass'] .random-photo-home__photo[data-slot='front'] {
+  border-radius: 26px;
+  box-shadow: 0 24px 54px rgb(15 23 42 / .20), 0 0 0 0.5px rgb(255 255 255 / .55);
+}
+
+:root[data-skin='glass'][data-color-scheme='dark'] .random-photo-home__photo[data-slot='front'] {
+  box-shadow: 0 26px 60px rgb(0 0 0 / .72), 0 0 0 0.5px rgb(255 255 255 / .18);
+}
+
+:root[data-skin='warm'] .random-photo-home__photo[data-slot='front'],
+:root:not([data-skin]) .random-photo-home__photo[data-slot='front'] {
+  border-radius: 26px;
+  box-shadow: 0 24px 50px rgb(23 43 36 / .22), 0 0 0 0.5px rgb(255 255 255 / .46);
+}
+
+/* ---------- 8. Phase 3: PhotoViewer Translucent Cinema Chrome (Warm & Glass) ---------- */
+.photo-viewer[data-skin-viewer='warm']:not(.photo-viewer--immersive) .photo-viewer__topbar,
+.photo-viewer[data-skin-viewer='glass']:not(.photo-viewer--immersive) .photo-viewer__topbar {
+  background: linear-gradient(to bottom, rgb(0 0 0 / .46) 0%, rgb(0 0 0 / .16) 65%, transparent 100%);
+  padding-inline: 12px;
+}
+
+.photo-viewer[data-skin-viewer='warm']:not(.photo-viewer--immersive) .photo-viewer__icon,
+.photo-viewer[data-skin-viewer='glass']:not(.photo-viewer--immersive) .photo-viewer__icon {
+  width: 38px;
+  height: 38px;
+  background: rgb(255 255 255 / .14);
+  backdrop-filter: blur(18px) saturate(180%);
+  -webkit-backdrop-filter: blur(18px) saturate(180%);
+  border: 0.5px solid rgb(255 255 255 / .24);
+  box-shadow: 0 4px 14px rgb(0 0 0 / .24);
+  transition: transform 220ms var(--sg-spring, ease), background 160ms ease;
+}
+
+.photo-viewer[data-skin-viewer='warm']:not(.photo-viewer--immersive) .photo-viewer__icon:active,
+.photo-viewer[data-skin-viewer='glass']:not(.photo-viewer--immersive) .photo-viewer__icon:active {
+  transform: scale(.90);
+  background: rgb(255 255 255 / .24);
+}
+
+.photo-viewer[data-skin-viewer='warm']:not(.photo-viewer--immersive) .photo-viewer__position,
+.photo-viewer[data-skin-viewer='glass']:not(.photo-viewer--immersive) .photo-viewer__position {
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / .13);
+  backdrop-filter: blur(18px) saturate(180%);
+  -webkit-backdrop-filter: blur(18px) saturate(180%);
+  border: 0.5px solid rgb(255 255 255 / .22);
+}
+
+.photo-viewer[data-skin-viewer='warm']:not(.photo-viewer--immersive) .photo-viewer__layer-toggle,
+.photo-viewer[data-skin-viewer='glass']:not(.photo-viewer--immersive) .photo-viewer__layer-toggle {
+  backdrop-filter: blur(18px) saturate(180%);
+  -webkit-backdrop-filter: blur(18px) saturate(180%);
+  background: rgb(255 255 255 / .14);
+  border: 0.5px solid rgb(255 255 255 / .26);
+}
+
+.photo-viewer[data-skin-viewer='glass'] {
+  --viewer-surface: #000000;
+  --viewer-panel: rgb(18 20 24 / .82);
+}
+
+.photo-viewer[data-skin-viewer='warm']:not(.photo-viewer--immersive) .photo-viewer__details,
+.photo-viewer[data-skin-viewer='glass']:not(.photo-viewer--immersive) .photo-viewer__details {
+  background: linear-gradient(to top, rgb(8 10 12 / .88) 0%, rgb(8 10 12 / .64) 72%, transparent 100%);
+  border-top: 0;
+  padding-top: 20px;
+}
+
+.photo-viewer[data-skin-viewer='warm']:not(.photo-viewer--immersive) .photo-viewer__day-button,
+.photo-viewer[data-skin-viewer='glass']:not(.photo-viewer--immersive) .photo-viewer__day-button {
+  border-radius: 999px;
+  background: rgb(255 255 255 / .14);
+  backdrop-filter: blur(18px) saturate(180%);
+  -webkit-backdrop-filter: blur(18px) saturate(180%);
+  border: 0.5px solid rgb(255 255 255 / .24);
+  transition: transform 220ms var(--sg-spring, ease), background 160ms ease;
+}
+
+.photo-viewer[data-skin-viewer='warm']:not(.photo-viewer--immersive) .photo-viewer__day-button:active,
+.photo-viewer[data-skin-viewer='glass']:not(.photo-viewer--immersive) .photo-viewer__day-button:active {
+  transform: scale(.96);
+  background: rgb(255 255 255 / .22);
+}
+
+/* ---------- 9. Keyframes & Reduced Motion ---------- */
+@keyframes sg-page-in {
+  from { opacity: 0; transform: translateY(10px) scale(.99); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes sg-backdrop-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes sg-sheet-up {
+  from { opacity: .4; transform: translateY(36px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes sg-dialog-in {
+  from { opacity: 0; transform: translateY(14px) scale(.95); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chooser,
+  dialog[open]::backdrop,
+  .album-bottom-sheet[open] .album-bottom-sheet__panel,
+  .cache-dialog[open],
+  .card-tidy-dialog[open],
+  .trail-speed-dialog[open],
+  .trail-icon-dialog[open],
+  .road-network-dialog[open],
+  .weather-filter-dialog[open],
+  .date-range-dialog[open],
+  .cold-guide-dialog[open] {
+    animation: none !important;
+  }
+  .native-map-tools .native-map-island button,
+  .native-map-tools .native-map-island .native-locate,
+  .photo-sheet .track-toggle,
+  .photo-sheet .weather-filter-toggle,
+  .photo-sheet .calendar-toggle,
+  .day-photo {
+    transition: none !important;
+  }
+}

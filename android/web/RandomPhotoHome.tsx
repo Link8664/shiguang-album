@@ -202,7 +202,7 @@ export default function RandomPhotoHome({ source, catalog, filter, skin, details
           {activeGroup && <span className="memory-wall__group-size">{tx(locale, 'home.photosCountFull', { n: activeGroup.photos.length.toLocaleString() })}</span>}
         </div>
       </div>
-      {activeGroup && (poem || (skin && skin !== 'warm' && skin !== 'vintage')) && (
+      {activeGroup && (poem || (skin && skin !== 'warm' && skin !== 'glass' && skin !== 'vintage')) && (
         <DayPoetry key={activeGroup.id} poem={poem} skin={skin} photo={poemPhoto ?? activeGroup.photos[0]}/>
       )}
       <div className="random-photo-home__tools">

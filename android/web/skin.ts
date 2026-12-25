@@ -1,5 +1,6 @@
 export const SKINS = [
-  { value: 'warm', label: '拾光原色', badge: '极简通透', description: '象牙白与墨绿，轻盈经典的回忆卡片墙' },
+  { value: 'warm', label: '拾光原色', badge: '温润人文', description: '象牙白与墨绿，温润人文的经典回忆卡片墙' },
+  { value: 'glass', label: '液态玻璃', badge: '极简通透', description: '纯净冷白与暗夜纯黑，高透折射液态玻璃浮岛' },
   { value: 'vintage', label: '怀旧手账', badge: '硫酸纸·邮戳', description: '皮质书脊、半透硫酸纸、城市邮戳与火漆翻页' },
   { value: 'polaroid', label: '拍立得', badge: '快门吐片显影', description: 'SX-70 复古机身，按快门吐片并在镜头下慢慢显影' },
   { value: 'gameboy', label: 'Game Boy', badge: '掌机·贪吃蛇', description: '经典 DMG-01 掌机按键与贪吃蛇像素地图足迹' },

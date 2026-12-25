@@ -105,6 +105,7 @@ import './mobile.css';
 import './theme.css';
 import './skeuomorphicThemes.css';
 import './photoContext.css';
+import './applePolish.css';
 
 declare global { interface Window { albumBack?: () => boolean } }
 const newestDemo = [...localDemoPhotos].reverse();
@@ -629,6 +630,7 @@ function App() {
     localStorage.setItem(SKIN_STORAGE_KEY, value);
   };
   const chooseColorScheme = (mode: ColorSchemeMode) => {
+    if (mode !== colorSchemeMode) triggerCardHaptic(path, hapticCards, 'card-swipe');
     setColorSchemeMode(mode);
     localStorage.setItem(COLOR_SCHEME_STORAGE_KEY, mode);
     applyColorScheme(mode);
@@ -2150,7 +2152,7 @@ function App() {
     </header>
 
     {/* Layer 1: Appearance, Theme & Language */}
-    <details className="settings-group" open>
+    <details className="settings-group" data-settings-group="appearance" open>
       <summary className="settings-group__summary">
         <span className="settings-group__icon"><Palette size={17}/></span>
         <span className="settings-group__titles">
@@ -2224,7 +2226,7 @@ function App() {
     </details>
 
     {/* Layer 2: Map & Basemap */}
-    <details className="settings-group" open>
+    <details className="settings-group" data-settings-group="map" open>
       <summary className="settings-group__summary">
         <span className="settings-group__icon"><Compass size={17}/></span>
         <span className="settings-group__titles">
@@ -2311,7 +2313,7 @@ function App() {
     </details>
 
     {/* Layer 3: Memory Cards & Haptics */}
-    <details className="settings-group">
+    <details className="settings-group" data-settings-group="cards">
       <summary className="settings-group__summary">
         <span className="settings-group__icon"><Layers size={17}/></span>
         <span className="settings-group__titles">
@@ -2376,7 +2378,7 @@ function App() {
     </details>
 
     {/* Layer 4: Trail, Weather & Visuals */}
-    <details className="settings-group">
+    <details className="settings-group" data-settings-group="playback">
       <summary className="settings-group__summary">
         <span className="settings-group__icon"><CloudSun size={17}/></span>
         <span className="settings-group__titles">
@@ -2506,7 +2508,7 @@ function App() {
     </details>
 
     {/* Layer 5: Privacy, Data & Widgets */}
-    <details className="settings-group">
+    <details className="settings-group" data-settings-group="system">
       <summary className="settings-group__summary">
         <span className="settings-group__icon"><ShieldCheck size={17}/></span>
         <span className="settings-group__titles">

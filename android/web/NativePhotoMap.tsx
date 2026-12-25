@@ -347,7 +347,7 @@ export default function NativePhotoMap({ path, photos, contextPhotos, selection,
     if (ready && !covered && bubbleStyle) command(path, instance, { type: 'bubble-style', ...bubbleStyle });
   }, [path, instance, ready, covered, bubbleStyle]);
 
-  const themedTrail = themeSkin !== 'warm';
+  const themedTrail = themeSkin !== 'warm' && themeSkin !== 'glass';
   const simplifyLabels = Boolean(trail) && (trailStyle.simplifyLabels || themedTrail);
   useEffect(() => {
     if (ready && !covered) {
@@ -482,22 +482,26 @@ export default function NativePhotoMap({ path, photos, contextPhotos, selection,
         </button>
       ) : (
         <>
-          <button onClick={onAlbums} aria-label={tx(locale, 'chooser.title')}><Images size={19}/></button>
-          <a className="native-locate" href={locateDeviceUrl} role="button" aria-label={tx(locale, 'home.nearby')} aria-disabled={locating}
-            onClick={event => { if (locating) event.preventDefault(); else onLocateDevice?.(); }}><LocateFixed size={19}/></a>
-          {progress && <CoordinateProgress progress={progress} converting={loading || !ready || converting} onInspect={onInspectProgress} />}
+          <div className="native-map-island">
+            <button onClick={onAlbums} aria-label={tx(locale, 'chooser.title')}><Images size={18}/></button>
+            <a className="native-locate" href={locateDeviceUrl} role="button" aria-label={tx(locale, 'home.nearby')} aria-disabled={locating}
+              onClick={event => { if (locating) event.preventDefault(); else onLocateDevice?.(); }}><LocateFixed size={18}/></a>
+            {progress && <CoordinateProgress progress={progress} converting={loading || !ready || converting} onInspect={onInspectProgress} />}
+          </div>
           <button className="map-discovery-button" type="button" onClick={onDiscovery} aria-label={tx(locale, 'home.onThisDay')}>{tx(locale, 'home.onThisDay')}<ChevronRight size={13}/></button>
-          <button onClick={onSearch} aria-label="Search"><Search size={19}/></button>
-          <button className="map-share-button" type="button" aria-label={tx(locale, 'playback.shareTrail')} onClick={onShare} disabled={!shareAvailable}><Share2 size={19}/></button>
-          <button onClick={onMenu} aria-label={tx(locale, 'chooser.openSettings')}><Settings size={19}/></button>
-          <button
-            type="button"
-            className="native-map-tools__collapse"
-            aria-label={tx(locale, 'common.close')}
-            onClick={() => setToolsCollapsed(true)}
-          >
-            <ChevronUp size={16}/>
-          </button>
+          <div className="native-map-island">
+            <button onClick={onSearch} aria-label="Search"><Search size={18}/></button>
+            <button className="map-share-button" type="button" aria-label={tx(locale, 'playback.shareTrail')} onClick={onShare} disabled={!shareAvailable}><Share2 size={18}/></button>
+            <button onClick={onMenu} aria-label={tx(locale, 'chooser.openSettings')}><Settings size={18}/></button>
+            <button
+              type="button"
+              className="native-map-tools__collapse"
+              aria-label={tx(locale, 'common.close')}
+              onClick={() => setToolsCollapsed(true)}
+            >
+              <ChevronUp size={15}/>
+            </button>
+          </div>
         </>
       )}
     </div>

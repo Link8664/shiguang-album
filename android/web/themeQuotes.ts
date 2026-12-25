@@ -5,7 +5,7 @@ import type { Skin } from './skin';
 
 export type ThemeQuote = {
   id: string;
-  skin: Exclude<Skin, 'warm' | 'vintage'>;
+  skin: Exclude<Skin, 'warm' | 'glass' | 'vintage'>;
   title: string;
   speaker: string;
   source: string;
@@ -277,7 +277,7 @@ const PORTAL_QUOTES: readonly Omit<ThemeQuote, 'id' | 'skin'>[] = [
   },
 ];
 
-const POOLS: Record<Exclude<Skin, 'warm' | 'vintage'>, readonly Omit<ThemeQuote, 'id' | 'skin'>[]> = {
+const POOLS: Record<Exclude<Skin, 'warm' | 'glass' | 'vintage'>, readonly Omit<ThemeQuote, 'id' | 'skin'>[]> = {
   polaroid: POLAROID_QUOTES,
   gameboy: GAMEBOY_QUOTES,
   nixie: NIXIE_QUOTES,
@@ -285,7 +285,7 @@ const POOLS: Record<Exclude<Skin, 'warm' | 'vintage'>, readonly Omit<ThemeQuote,
   portal: PORTAL_QUOTES,
 };
 
-export function usesThemedQuote(skin?: Skin): skin is Exclude<Skin, 'warm' | 'vintage'> {
+export function usesThemedQuote(skin?: Skin): skin is Exclude<Skin, 'warm' | 'glass' | 'vintage'> {
   return skin === 'polaroid' || skin === 'gameboy' || skin === 'nixie' || skin === 'delorean' || skin === 'portal';
 }
 
@@ -314,7 +314,7 @@ export function pickThemeQuote(
 }
 
 export function photoSceneCode(skin: Skin | undefined, photo?: Photo): string | undefined {
-  if (!photo || !skin || skin === 'warm') return undefined;
+  if (!photo || !skin || skin === 'warm' || skin === 'glass') return undefined;
   const day = captureDay(photo);
   if (skin === 'nixie') {
     let seed = 1048596;

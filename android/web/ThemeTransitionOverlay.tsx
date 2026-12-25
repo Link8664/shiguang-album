@@ -3,7 +3,8 @@ import type { Skin } from './skin';
 import './themeTransition.css';
 
 const TRANSITION_LABELS: Record<Skin, { title: string; subtitle: string }> = {
-  warm: { title: '拾光原色', subtitle: 'MORNING LIGHT' },
+  warm: { title: '拾光原色', subtitle: 'WARM EDITORIAL' },
+  glass: { title: '液态玻璃', subtitle: 'LIQUID GLASS' },
   vintage: { title: '怀旧手账', subtitle: 'ARCHIVAL EDITION' },
   polaroid: { title: '拍立得 SX-70', subtitle: 'INSTANT DEVELOPING...' },
   gameboy: { title: 'GAME BOY™', subtitle: 'DOT MATRIX STEREO' },
@@ -23,7 +24,7 @@ export default function ThemeTransitionOverlay({
 
   useEffect(() => {
     if (!transition) return;
-    const duration = transition.skin === 'nixie' || transition.skin === 'delorean' ? 760 : 680;
+    const duration = transition.skin === 'nixie' || transition.skin === 'delorean' ? 760 : 620;
     const timer = window.setTimeout(onDone, duration);
     let scramble = 0;
     if (transition.skin === 'nixie') {
@@ -117,6 +118,16 @@ export default function ThemeTransitionOverlay({
             <span>拾</span>
           </div>
           <small className="theme-fx__sub theme-fx__sub--vintage">{info.title}</small>
+        </>
+      )}
+
+      {skin === 'glass' && (
+        <>
+          <span className="theme-fx__glass-wave" />
+          <div className="theme-fx__badge theme-fx__badge--glass">
+            <strong>{info.title}</strong>
+            <small>{info.subtitle}</small>
+          </div>
         </>
       )}
 

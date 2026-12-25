@@ -362,6 +362,45 @@
   box-shadow: 0 0 28px rgb(114 255 69 / .45);
 }
 
+/* 8. LIQUID GLASS: Specular frosted optical ripple */
+.theme-fx--glass {
+  background: radial-gradient(circle at 50% 45%, rgb(245 248 255 / .56) 0%, rgb(225 236 250 / .44) 100%);
+  backdrop-filter: blur(18px) saturate(180%);
+  -webkit-backdrop-filter: blur(18px) saturate(180%);
+}
+:root[data-color-scheme='dark'] .theme-fx--glass {
+  background: radial-gradient(circle at 50% 45%, rgb(20 26 38 / .72) 0%, rgb(0 0 0 / .82) 100%);
+}
+.theme-fx__glass-wave {
+  position: absolute;
+  width: 68vmin;
+  height: 68vmin;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgb(90 200 250 / .36) 0%, rgb(0 122 255 / .18) 46%, transparent 72%);
+  border: 1.5px solid rgb(255 255 255 / .72);
+  box-shadow: 0 0 44px rgb(0 122 255 / .24), inset 0 2px 14px rgb(255 255 255 / .8);
+  animation: tfx-glass-ripple 620ms cubic-bezier(.22, 1, .36, 1) forwards;
+}
+@keyframes tfx-glass-ripple {
+  0% { transform: scale(.25); opacity: 0; }
+  38% { transform: scale(1.06); opacity: 1; }
+  100% { transform: scale(1.75); opacity: 0; }
+}
+.theme-fx__badge--glass {
+  background: rgb(255 255 255 / .68);
+  backdrop-filter: blur(24px) saturate(200%);
+  -webkit-backdrop-filter: blur(24px) saturate(200%);
+  border: 1px solid rgb(255 255 255 / .92);
+  color: #111318;
+  box-shadow: 0 18px 46px rgb(15 23 42 / .16), inset 0 1.5px 0 rgb(255 255 255 / .98);
+}
+:root[data-color-scheme='dark'] .theme-fx__badge--glass {
+  background: rgb(28 30 36 / .68);
+  border-color: rgb(255 255 255 / .22);
+  color: #f5f7fa;
+  box-shadow: 0 18px 46px rgb(0 0 0 / .62), inset 0 1.5px 0 rgb(255 255 255 / .24);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .theme-fx,
   .theme-fx * {

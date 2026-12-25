@@ -46,6 +46,18 @@
   --map-selection: #285d4f;
   --map-selection-fill: #6ea18d;
   --map-trail: #bc6548;
+  --sg-hairline: rgb(28 40 36 / .10);
+  --sg-glass-bg: rgb(255 252 246 / .76);
+  --sg-glass-border: rgb(255 255 255 / .84);
+  --sg-glass-ring: rgb(28 40 36 / .08);
+  --sg-glass-shadow: 0 10px 28px rgb(23 43 36 / .12), inset 0 1px 0 rgb(255 255 255 / .92);
+  --sg-sheet-shadow: 0 -10px 32px rgb(23 43 36 / .11);
+  --sg-switch-off: rgb(28 40 36 / .16);
+  --sg-switch-on: #1e5647;
+  --sg-seg-bg: rgb(28 40 36 / .07);
+  --sg-seg-thumb: #ffffff;
+  --sg-spring: cubic-bezier(.22, 1.24, .36, 1);
+  --sg-ease: cubic-bezier(.22, 1, .36, 1);
 }
 
 :root[data-color-scheme='dark'] {
@@ -87,6 +99,118 @@
   --map-selection: #a9d8bd;
   --map-selection-fill: #6cad8f;
   --map-trail: #e59b79;
+  --sg-hairline: rgb(240 243 238 / .11);
+  --sg-glass-bg: rgb(24 31 27 / .72);
+  --sg-glass-border: rgb(255 255 255 / .15);
+  --sg-glass-ring: rgb(0 0 0 / .42);
+  --sg-glass-shadow: 0 12px 32px rgb(0 0 0 / .46), inset 0 1px 0 rgb(255 255 255 / .14);
+  --sg-sheet-shadow: 0 -12px 36px rgb(0 0 0 / .52);
+  --sg-switch-off: rgb(240 243 238 / .20);
+  --sg-switch-on: #5ea887;
+  --sg-seg-bg: rgb(255 255 255 / .09);
+  --sg-seg-thumb: #2d3832;
+}
+
+/* Flagship B: Liquid Glass (Apple Photos / iOS 26 ultra-clean specular glass) */
+:root[data-skin='glass'] {
+  --app-canvas: #f2f3f7;
+  --app-surface: #ffffff;
+  --app-surface-raised: #ffffff;
+  --app-soft-surface: #e9ecf2;
+  --app-display-font: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
+  --app-text: #111318;
+  --app-muted: #6c727f;
+  --app-control: #1c222d;
+  --app-control-fill: #e8ebf1;
+  --app-line: #dfe3eb;
+  --app-link: #007aff;
+  --app-accent: #007aff;
+  --app-accent-alt: #5ac8fa;
+  --app-selected: #e3f0ff;
+  --app-warning: #fff4dd;
+  --app-warning-text: #7a4f0c;
+  --app-playback: #e7f1ff;
+  --app-playback-text: #0b4a99;
+  --app-photo: #e6e9f0;
+  --app-handle: #3b4250;
+  --app-button-fg: #ffffff;
+  --app-settings-card: #ffffff;
+  --app-switch-outline: #b4bac6;
+  --app-focus: #007aff;
+  --app-shadow: 15 23 42;
+  --app-snackbar: #141820;
+  --app-snackbar-text: #f5f7fa;
+  --app-snackbar-action: #5ac8fa;
+  --map-bg: #e7edf5;
+  --map-control-bg: rgb(255 255 255 / .76);
+  --map-attribution: rgb(255 255 255 / .72);
+  --map-attribution-text: #566070;
+  --map-water: #cbe3fa;
+  --map-land: #eef0f4;
+  --map-border: #c5ccd8;
+  --map-selection: #007aff;
+  --map-selection-fill: #5ac8fa;
+  --map-trail: #007aff;
+  --sg-hairline: rgb(17 19 24 / .09);
+  --sg-glass-bg: rgb(255 255 255 / .60);
+  --sg-glass-border: rgb(255 255 255 / .94);
+  --sg-glass-ring: rgb(15 23 42 / .08);
+  --sg-glass-shadow: 0 12px 34px rgb(15 23 42 / .11), inset 0 1.5px 0 rgb(255 255 255 / .96), inset 0 -1px 0 rgb(15 23 42 / .05);
+  --sg-sheet-shadow: 0 -12px 36px rgb(15 23 42 / .09);
+  --sg-switch-off: rgb(120 120 128 / .24);
+  --sg-switch-on: #34c759;
+  --sg-seg-bg: rgb(120 120 128 / .12);
+  --sg-seg-thumb: #ffffff;
+}
+:root[data-skin='glass'][data-color-scheme='dark'] {
+  --app-canvas: #000000;
+  --app-surface: #16171a;
+  --app-surface-raised: #1e2024;
+  --app-soft-surface: #22242a;
+  --app-display-font: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
+  --app-text: #f5f7fa;
+  --app-muted: #8e94a0;
+  --app-control: #e2e6ee;
+  --app-control-fill: #24272e;
+  --app-line: #2d3038;
+  --app-link: #409cff;
+  --app-accent: #0a84ff;
+  --app-accent-alt: #5ac8fa;
+  --app-selected: rgb(10 132 255 / .20);
+  --app-warning: #332917;
+  --app-warning-text: #ffd480;
+  --app-playback: #112238;
+  --app-playback-text: #8cc8ff;
+  --app-photo: #1e2026;
+  --app-handle: #8e94a0;
+  --app-button-fg: #ffffff;
+  --app-settings-card: #16171a;
+  --app-switch-outline: #6c727f;
+  --app-focus: #409cff;
+  --app-shadow: 0 0 0;
+  --app-snackbar: #eef1f7;
+  --app-snackbar-text: #111318;
+  --app-snackbar-action: #0066d6;
+  --map-bg: #0f131a;
+  --map-control-bg: rgb(28 30 36 / .72);
+  --map-attribution: rgb(20 22 26 / .78);
+  --map-attribution-text: #a5acb8;
+  --map-water: #0e1d30;
+  --map-land: #15181e;
+  --map-border: #333945;
+  --map-selection: #0a84ff;
+  --map-selection-fill: #38a3ff;
+  --map-trail: #38a3ff;
+  --sg-hairline: rgb(255 255 255 / .11);
+  --sg-glass-bg: rgb(30 32 38 / .56);
+  --sg-glass-border: rgb(255 255 255 / .22);
+  --sg-glass-ring: rgb(0 0 0 / .48);
+  --sg-glass-shadow: 0 14px 36px rgb(0 0 0 / .58), inset 0 1.5px 0 rgb(255 255 255 / .24), inset 0 -1px 0 rgb(255 255 255 / .06);
+  --sg-sheet-shadow: 0 -14px 40px rgb(0 0 0 / .68);
+  --sg-switch-off: rgb(120 120 128 / .36);
+  --sg-switch-on: #30d158;
+  --sg-seg-bg: rgb(255 255 255 / .11);
+  --sg-seg-thumb: rgb(255 255 255 / .18);
 }
 
 :root[data-skin='polaroid'] {

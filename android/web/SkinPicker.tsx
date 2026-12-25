@@ -16,6 +16,14 @@ function SkinPreviewArt({ skin }: { skin: Skin }) {
           </span>
         </div>
       );
+    case 'glass':
+      return (
+        <div className="sp-art sp-art--glass" aria-hidden="true">
+          <span className="sp-gl-orb sp-gl-orb--1" />
+          <span className="sp-gl-orb sp-gl-orb--2" />
+          <span className="sp-gl-pill" />
+        </div>
+      );
     case 'vintage':
       return (
         <div className="sp-art sp-art--vintage" aria-hidden="true">
@@ -92,6 +100,7 @@ export default function SkinPicker({
   onToggleTip?: (id: string) => void;
 }) {
   const toggle = (id: string) => onToggleTip?.(id);
+  const schemeIndex = Math.max(0, COLOR_SCHEME_MODES.indexOf(colorScheme));
 
   return (
     <div className="skin-picker">
@@ -155,6 +164,11 @@ export default function SkinPicker({
             )}
           </span>
           <div className="skin-picker__segmented" role="radiogroup" aria-label={translate(locale, 'scheme.title')}>
+            <span
+              className="skin-picker__seg-thumb"
+              aria-hidden="true"
+              style={{ transform: `translateX(${schemeIndex * 100}%)` }}
+            />
             {COLOR_SCHEME_MODES.map(mode => (
               <button
                 key={mode}
