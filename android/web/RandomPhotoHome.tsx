@@ -4,6 +4,7 @@ import type { Photo } from '../../src/data';
 import { formatPhotoDate } from '../../src/lib/photos';
 import DayPoetry from './DayPoetry';
 import MemoryCover, { memoryGroupTitle, type MemoryCoverDetails } from './MemoryCover';
+import MemoryFeed from './MemoryFeed';
 import type { MemoryPoem } from './memoryPoetry';
 import { MemoryGroupGallery, MemoryWall, type MemoryWallFilter } from './MemoryWall';
 import { PrivacyCoverContext } from './PrivacyCoverArtwork';
@@ -22,8 +23,18 @@ import './randomPhotoHome.css';
 import './memoryWall.css';
 
 type Deck = { source: readonly Photo[]; filter: string; order: Photo[]; index: number };
+type RandomHomeMode = 'cards' | 'feed';
+const RANDOM_HOME_MODE_KEY = 'shiguang-random-home-mode';
 const previewEdges = [640, 896, 1152, 1440];
 const emptyExcluded = new Set<string>();
+
+function readHomeMode(): RandomHomeMode {
+  try {
+    return localStorage.getItem(RANDOM_HOME_MODE_KEY) === 'feed' ? 'feed' : 'cards';
+  } catch {
+    return 'cards';
+  }
+}
 
 export default function RandomPhotoHome({ source, catalog, filter, skin, detailsFor, poemFor, showPlace, emptyLabel, hidden, exiting, blocked, reducedMotion,
   excludedIds = emptyExcluded, onPhoto, onMap, onTrail, onHaptic, onSettings, onWeather, onCardReviewed }: {
@@ -63,8 +74,10 @@ export default function RandomPhotoHome({ source, catalog, filter, skin, details
   const [deck, setDeck] = useState<Deck>(() => ({
     source, filter, order: memoryPhotoOrder(catalog).filter(p => !excludedIds.has(p.id)), index: 0,
   }));
+  const [homeMode, setHomeMode] = useState<RandomHomeMode>(readHomeMode);
   const [wall, setWall] = useState(false);
   const [groupId, setGroupId] = useState<string>();
+  const [groupFromFeed, setGroupFromFeed] = useState(false);
   const [kind, setKind] = useState<MemoryWallFilter>('all');
   const [seed, setSeed] = useState(0);
   const [previewEdge, setPreviewEdge] = useState(896);
@@ -73,6 +86,10 @@ export default function RandomPhotoHome({ source, catalog, filter, skin, details
   const wallButton = useRef<HTMLButtonElement>(null);
   const groups = useMemo(() => [...catalog.days, ...catalog.places], [catalog.days, catalog.places]);
   const activeGroup = groupId ? groups.find(group => group.id === groupId) : undefined;
+  const switchHomeMode = (next: RandomHomeMode) => {
+    setHomeMode(next);
+    try { localStorage.setItem(RANDOM_HOME_MODE_KEY, next); } catch { /* ignore storage errors */ }
+  };
   if (deck.source !== source || deck.filter !== filter || (!deck.order.length && (catalog.days.length || catalog.undated.length))) {
     const nextOrder = memoryPhotoOrder(catalog).filter(p => !excludedIds.has(p.id));
     if (deck.source !== source || deck.filter !== filter || nextOrder.length > 0) {
@@ -81,6 +98,7 @@ export default function RandomPhotoHome({ source, catalog, filter, skin, details
     if (deck.source !== source || deck.filter !== filter) {
       setWall(false);
       setGroupId(undefined);
+      setGroupFromFeed(false);
     }
   }
 
@@ -89,6 +107,7 @@ export default function RandomPhotoHome({ source, catalog, filter, skin, details
   const selected = visibleOrder[index];
   const poemPhoto = activeGroup?.kind === 'day' ? activeGroup.photos[0] : undefined;
   const poem = poemPhoto && poemFor(poemPhoto);
+  const feedMode = homeMode === 'feed' && !wall;
   const cards = useMemo(() => {
     if (!visibleOrder[index]) return [];
     const slots = [
@@ -108,10 +127,10 @@ export default function RandomPhotoHome({ source, catalog, filter, skin, details
     ...(selected ? [selected] : []), ...cards.filter(card => card.slot !== 'front').map(card => card.photo),
   ], [selected, cards]);
 
-  useEffect(() => { if (!hidden && !wall) onWeather(weatherPhotos); }, [hidden, wall, weatherPhotos, onWeather]);
+  useEffect(() => { if (!hidden && !wall && !feedMode) onWeather(weatherPhotos); }, [hidden, wall, feedMode, weatherPhotos, onWeather]);
   useLayoutEffect(() => {
     const element = stage.current;
-    if (!element || !selected || wall || hidden) return;
+    if (!element || !selected || wall || feedMode || hidden) return;
     const resizePreview = () => {
       const card = element.querySelector<HTMLButtonElement>('[data-slot="front"]');
       if (!card?.offsetHeight) return;
@@ -122,7 +141,7 @@ export default function RandomPhotoHome({ source, catalog, filter, skin, details
     observer.observe(element);
     resizePreview();
     return () => observer.disconnect();
-  }, [Boolean(selected), wall, hidden]);
+  }, [Boolean(selected), wall, feedMode, hidden]);
 
   const move = (amount: number, countReview = true) => {
     if (countReview && amount !== 0) onCardReviewed?.();
@@ -141,13 +160,24 @@ export default function RandomPhotoHome({ source, catalog, filter, skin, details
   };
 
   const openWall = () => {
+    setGroupFromFeed(false);
     setSeed(Math.random() * 0x100000000 >>> 0);
     setKind('all');
     setWall(true);
   };
+  const openGroupFromFeed = (id: string) => {
+    setGroupFromFeed(true);
+    setGroupId(id);
+    setWall(true);
+  };
   const back = () => {
-    if (groupId) setGroupId(undefined);
-    else {
+    if (groupId) {
+      setGroupId(undefined);
+      if (groupFromFeed) {
+        setGroupFromFeed(false);
+        setWall(false);
+      }
+    } else {
       setWall(false);
       requestAnimationFrame(() => wallButton.current?.focus({ preventScroll: true }));
     }
@@ -163,10 +193,10 @@ export default function RandomPhotoHome({ source, catalog, filter, skin, details
   });
   useEffect(() => {
     gestures.resetAll(stage.current);
-  }, [wall, hidden, blocked, skin]);
+  }, [wall, feedMode, hidden, blocked, skin]);
 
-  const gbConsole = skin === 'gameboy' && !wall;
-  const customStage = !wall && (
+  const gbConsole = skin === 'gameboy' && !wall && !feedMode;
+  const customStage = !wall && !feedMode && (
     skin === 'vintage' || skin === 'polaroid' || skin === 'nixie' || skin === 'delorean' || skin === 'portal'
   );
   const prevSelected = index > 0 ? visibleOrder[index - 1] : visibleOrder[visibleOrder.length - 1];
@@ -188,12 +218,12 @@ export default function RandomPhotoHome({ source, catalog, filter, skin, details
   };
 
   return <section className="random-photo-home" aria-label="随机照片首页" data-wall={wall || undefined}
-    data-group={Boolean(activeGroup) || undefined} data-gb-console={gbConsole || undefined}
+    data-feed={feedMode || undefined} data-group={Boolean(activeGroup) || undefined} data-gb-console={gbConsole || undefined}
     data-custom-stage={customStage || undefined} data-exiting={exiting || undefined} hidden={hidden} inert={blocked || hidden || exiting}>
-    {selected?.thumbnail && !privacyCover && !gbConsole && !customStage && <div className="random-photo-home__wash" aria-hidden="true">
+    {selected?.thumbnail && !privacyCover && !gbConsole && !customStage && !feedMode && <div className="random-photo-home__wash" aria-hidden="true">
       <img key={selected.id} src={selected.thumbnail} alt="" decoding="async"/>
     </div>}
-    {(!wall || activeGroup) && !gbConsole && !customStage && <header className="random-photo-home__header">
+    {(!wall || activeGroup) && !gbConsole && !customStage && !feedMode && <header className="random-photo-home__header">
       <div className="random-photo-home__heading">
         {activeGroup && <button type="button" data-back-random-home className="random-photo-home__settings"
           aria-label={tx(locale, 'wall.title')} onClick={back}><ArrowLeft size={21} strokeWidth={1.7}/></button>}
@@ -206,6 +236,17 @@ export default function RandomPhotoHome({ source, catalog, filter, skin, details
         <DayPoetry key={activeGroup.id} poem={poem} skin={skin} photo={poemPhoto ?? activeGroup.photos[0]}/>
       )}
       <div className="random-photo-home__tools">
+        {!wall && !activeGroup && (
+          <div className="random-photo-home__mode-switch" role="tablist" aria-label={tx(locale, 'feed.modeSwitch')}>
+            <button type="button" role="tab" aria-selected={true} className="random-photo-home__mode-btn" data-active="true">
+              {tx(locale, 'feed.modeCards')}
+            </button>
+            <button type="button" role="tab" aria-selected={false} className="random-photo-home__mode-btn"
+              onClick={() => { onHaptic?.('card-swipe'); switchHomeMode('feed'); }}>
+              {tx(locale, 'feed.modeStream')}
+            </button>
+          </div>
+        )}
         {activeGroup && onTrail && activeGroup.photos[0] && <button type="button" className="random-photo-home__trail-pill"
           aria-label={tx(locale, 'home.trail')} onClick={() => onTrail(activeGroup.photos[0])}>
           <Route size={16} strokeWidth={1.75} aria-hidden="true"/><span>{tx(locale, 'home.trail')}</span>
@@ -221,10 +262,30 @@ export default function RandomPhotoHome({ source, catalog, filter, skin, details
     {wall ? <>
       <MemoryWall groups={groups} filter={kind} anchor={selected} seed={seed} hidden={Boolean(activeGroup)}
         blocked={blocked || hidden || Boolean(exiting)} reducedMotion={reducedMotion}
-        detailsFor={detailsFor} showPlace={showPlace} onOpen={group => setGroupId(group.id)} onWeather={onWeather}
+        detailsFor={detailsFor} showPlace={showPlace} onOpen={group => { setGroupFromFeed(false); setGroupId(group.id); }} onWeather={onWeather}
         onFilter={setKind} onBack={back} onMap={() => onMap(selected)} onSettings={onSettings}/>
       {activeGroup && <MemoryGroupGallery key={activeGroup.id} group={activeGroup} openPhoto={onPhoto}/>}
-    </> : gbConsole ? (
+    </> : feedMode ? (
+      <MemoryFeed
+        catalog={catalog}
+        excludedIds={excludedIds}
+        detailsFor={detailsFor}
+        poemFor={poemFor}
+        showPlace={showPlace}
+        emptyLabel={emptyLabel}
+        hidden={hidden}
+        onPhoto={onPhoto}
+        onMap={onMap}
+        onTrail={onTrail}
+        onOpenGroup={openGroupFromFeed}
+        onSwitchToCards={() => switchHomeMode('cards')}
+        onOpenWall={openWall}
+        onSettings={onSettings}
+        onWeather={onWeather}
+        onHaptic={onHaptic}
+        onCardReviewed={onCardReviewed}
+      />
+    ) : gbConsole ? (
       <GameBoyConsole
         photo={selected}
         photos={visibleOrder}
