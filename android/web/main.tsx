@@ -291,6 +291,13 @@ function App() {
   const toggleInfoTip = (id: string) => setOpenInfoTip(cur => cur === id ? null : id);
   const [tidy, setTidy] = useState<CardTidyState>(() => loadCardTidyState());
   const [pendingTrash, setPendingTrash] = useState<Photo[]>([]);
+  const [persistedPendingIds, setPersistedPendingIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem('shiguang-pending-trash-ids-v1');
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string') : [];
+    } catch { return []; }
+  });
   const [tidySheet, setTidySheet] = useState<'queue' | 'stats' | null>(null);
   const [otaStatus, setOtaStatus] = useState<OtaStatus | null>(null);
 
@@ -334,11 +341,44 @@ function App() {
       return next;
     });
   };
-  const excludedTidyIds = useMemo(() => {
-    const ids = new Set<string>(tidy.hiddenIds);
+  const pendingTrashHydrated = useRef(false);
+  useEffect(() => {
+    if (!photos.length || !persistedPendingIds.length) return;
+    const byId = new globalThis.Map(photos.map(photo => [photo.id, photo]));
+    const matched = persistedPendingIds.map(id => byId.get(id)).filter((p): p is Photo => Boolean(p));
+    if (matched.length) {
+      setPendingTrash(current => {
+        const existing = new Set(current.map(p => p.id));
+        const added = matched.filter(p => !existing.has(p.id));
+        return added.length ? [...current, ...added] : current;
+      });
+    }
+    if (album?.id === 'all' && !loading) {
+      pendingTrashHydrated.current = true;
+      const aliveIds = persistedPendingIds.filter(id => byId.has(id));
+      if (aliveIds.length !== persistedPendingIds.length) {
+        setPersistedPendingIds(aliveIds);
+        try { localStorage.setItem('shiguang-pending-trash-ids-v1', JSON.stringify(aliveIds)); } catch { /* ignore */ }
+      }
+    }
+  }, [photos, album?.id, loading, persistedPendingIds]);
+  useEffect(() => {
+    if (!pendingTrash.length && persistedPendingIds.length && !pendingTrashHydrated.current) return;
+    pendingTrashHydrated.current = true;
+    const ids = pendingTrash.map(p => p.id);
+    setPersistedPendingIds(ids);
+    try { localStorage.setItem('shiguang-pending-trash-ids-v1', JSON.stringify(ids)); } catch { /* ignore */ }
+  }, [pendingTrash]);
+  const pendingTrashIds = useMemo(() => {
+    const ids = new Set<string>(persistedPendingIds);
     for (const p of pendingTrash) ids.add(p.id);
     return ids;
-  }, [tidy.hiddenIds, pendingTrash]);
+  }, [pendingTrash, persistedPendingIds]);
+  const excludedTidyIds = useMemo(() => {
+    const ids = new Set<string>(tidy.hiddenIds);
+    for (const id of pendingTrashIds) ids.add(id);
+    return ids;
+  }, [tidy.hiddenIds, pendingTrashIds]);
   useEffect(() => () => window.clearTimeout(lastTidiedTimer.current), []);
   useEffect(() => {
     const onScheme = (event: Event) => {
@@ -365,8 +405,8 @@ function App() {
   const dayDate = dayReview?.date;
   const dayOnMap = Boolean(dayReview && dayReview.view !== 'album');
   const dayReviewPhotos = useMemo(() => dayDate ? photos.filter(photo =>
-    photo.takenAt.startsWith(dayDate) && captureDay(photo) === dayDate) : emptyPhotos,
-    [photos, dayDate]);
+    photo.takenAt.startsWith(dayDate) && captureDay(photo) === dayDate && !pendingTrashIds.has(photo.id)) : emptyPhotos,
+    [photos, dayDate, pendingTrashIds]);
   const [revision, setRevision] = useState(0);
   const [heatRevision, setHeatRevision] = useState(0);
   const [searching, setSearching] = useState(false);
@@ -1195,11 +1235,15 @@ function App() {
 
   const geoEnabled = Boolean((discoveryOpen || geoAlbumId) && access?.allowed && access.location && allAlbum && (discoveryOpen || album?.id === 'all'));
   const needsResolvedLibrary = (geoEnabled || discoveryOpen) && !discoverySeparate;
-  const resolvedLibrary = useMemo(() => needsResolvedLibrary && reader.current ? photos.map(reader.current.lookup) : photos,
-    [photos, heatRevision, needsResolvedLibrary]);
-  const resolvedDiscovery = useMemo(() => discoverySeparate
-    ? (discoveryReader.current ? discoveryLibrary.map(discoveryReader.current.lookup) : discoveryLibrary) : resolvedLibrary,
-    [discoverySeparate, discoveryLibrary, discoveryRevision, resolvedLibrary]);
+  const resolvedLibrary = useMemo(() => {
+    const base = needsResolvedLibrary && reader.current ? photos.map(reader.current.lookup) : photos;
+    return pendingTrashIds.size ? base.filter(photo => !pendingTrashIds.has(photo.id)) : base;
+  }, [photos, heatRevision, needsResolvedLibrary, pendingTrashIds]);
+  const resolvedDiscovery = useMemo(() => {
+    const base = discoverySeparate
+      ? (discoveryReader.current ? discoveryLibrary.map(discoveryReader.current.lookup) : discoveryLibrary) : resolvedLibrary;
+    return pendingTrashIds.size ? base.filter(photo => !pendingTrashIds.has(photo.id)) : base;
+  }, [discoverySeparate, discoveryLibrary, discoveryRevision, resolvedLibrary, pendingTrashIds]);
   const discoveryBusy = discoverySeparate ? discoveryLoading || (!discoveryLibrary.length && !discoveryError) : loading;
   const discoveryReadError = discoverySeparate ? discoveryError : error;
   const geoState = useGeoAlbums(geoEnabled && !discoveryBusy ? resolvedDiscovery : emptyPhotos, geoEnabled,
@@ -1226,7 +1270,10 @@ function App() {
     void fetch(path + 'widget-places/' + encoded, { cache: 'no-store' }).catch(() => {});
   }, [path, geoEnabled, access?.partial, discoveryBusy, discoveryReadError, geoSyncReady, geoState.loading, geoState.analyzing, geoState.albums]);
   const geoAlbum = geoAlbumId ? geoState.albums.find(item => item.id === geoAlbumId) : undefined;
-  const availablePhotos = geoAlbumId ? geoAlbum?.photos ?? emptyPhotos : photos;
+  const availablePhotos = useMemo(() => {
+    const base = geoAlbumId ? geoAlbum?.photos ?? emptyPhotos : photos;
+    return pendingTrashIds.size ? base.filter(photo => !pendingTrashIds.has(photo.id)) : base;
+  }, [geoAlbumId, geoAlbum, photos, pendingTrashIds]);
   const inferredLocations = useMemo(() => showEstimatedLocations && access?.location
     ? estimatePhotoLocations(reader.current ? photos.map(reader.current.lookup) : photos) : new globalThis.Map<string, Photo>(),
   [showEstimatedLocations, access?.location, photos, heatRevision]);
@@ -1324,7 +1371,7 @@ function App() {
   }, [dayOnMap, overviewFit, anniversary, range, loading, located, pending, scanPaused, positionError]);
   const scanning = Boolean((place || bounds || target?.filterViewport) && pending && !positionError && !scanPaused && !cacheWorking);
   const selectedPhoto = opened ? shown.find(photo => photo.id === opened) ?? timePhotos.find(photo => photo.id === opened)
-    ?? photos.find(photo => photo.id === opened) : undefined;
+    ?? pendingTrash.find(photo => photo.id === opened) ?? photos.find(photo => photo.id === opened) : undefined;
   const selectedPosition = selectedPhoto && photoPosition(selectedPhoto);
   const previewNeighbors = useMemo(() => selectedPhoto && showEstimatedLocations && access?.location
     ? reader.current?.neighbors(selectedPhoto) : undefined, [selectedPhoto, showEstimatedLocations, access?.location]);

@@ -649,7 +649,7 @@
 .card-tidy-tabs button[aria-selected='true'] {
   border-color: transparent;
   background: var(--app-accent);
-  color: var(--app-on-accent, #fff);
+  color: var(--app-button-fg);
 }
 .card-tidy-body { display: grid; gap: 14px; padding: 14px 18px 20px; }
 .card-tidy-notice {
