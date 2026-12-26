@@ -1,0 +1,136 @@
+name: Item Footprint PoC APK
+
+on:
+  push:
+    branches:
+      - 'feat/item-footprint-poc'
+
+permissions:
+  contents: write
+
+jobs:
+  build-poc:
+    name: Build & Publish Item Footprint PoC APKs
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Cache JDK 17 and Android SDK libraries
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.local/jdks/microsoft-jdk-17.0.20.1
+            android/sdk
+          key: shiguang-android-sdk-v2-${{ hashFiles('android/prepare-brouter.sh', 'scripts/setup-android-env.sh') }}
+
+      - name: Prepare Android build environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v rg >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq ripgrep
+          fi
+          bash scripts/setup-android-env.sh
+          echo "JAVA_HOME=$HOME/.local/jdks/microsoft-jdk-17.0.20.1" >> "$GITHUB_ENV"
+          echo "$HOME/.local/jdks/microsoft-jdk-17.0.20.1/bin" >> "$GITHUB_PATH"
+          if [[ -n "${ANDROID_HOME:-}" ]]; then
+            echo "ANDROID_HOME=${ANDROID_HOME}" >> "$GITHUB_ENV"
+          fi
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Restore release signing keystore (if configured)
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${ANDROID_KEYSTORE_BASE64}" && -n "${ANDROID_KEYSTORE_PASSWORD}" ]]; then
+            umask 077
+            mkdir -p android/.signing
+            printf '%s' "${ANDROID_KEYSTORE_BASE64}" | tr -d '\r\n ' | base64 -d > android/.signing/test-release.p12
+            printf '%s' "${ANDROID_KEYSTORE_PASSWORD}" > android/.signing/test-release.password
+            echo "已载入正式签名证书（可无缝覆盖安装现有拾光）。"
+          else
+            echo "未配置正式签名 Secrets，将使用本地测试签名。"
+          fi
+
+      - name: Build offline-only & standard PoC APKs
+        id: build
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' android/AndroidManifest.xml | head -n 1)"
+          npm run apk:offline
+          npm run apk
+
+          OFFLINE_APK="android/build/Shiguang-${VERSION}-poc-offline-signed.apk"
+          FULL_APK="android/build/Shiguang-${VERSION}-poc-signed.apk"
+          cp -f "android/build/Shiguang-${VERSION}-debug-offline.apk" "$OFFLINE_APK"
+          cp -f "android/build/Shiguang-${VERSION}.apk" "$FULL_APK"
+
+          OFFLINE_SHA="$(shasum -a 256 "$OFFLINE_APK" | cut -d ' ' -f 1)"
+          FULL_SHA="$(shasum -a 256 "$FULL_APK" | cut -d ' ' -f 1)"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "offline_apk=${OFFLINE_APK}" >> "$GITHUB_OUTPUT"
+          echo "full_apk=${FULL_APK}" >> "$GITHUB_OUTPUT"
+          echo "offline_sha=${OFFLINE_SHA}" >> "$GITHUB_OUTPUT"
+          echo "full_sha=${FULL_SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub Pre-release (never changes Latest)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.build.outputs.version }}
+          OFFLINE_APK: ${{ steps.build.outputs.offline_apk }}
+          FULL_APK: ${{ steps.build.outputs.full_apk }}
+          OFFLINE_SHA: ${{ steps.build.outputs.offline_sha }}
+          FULL_SHA: ${{ steps.build.outputs.full_sha }}
+        run: |
+          set -euo pipefail
+          TAG="poc-item-footprint"
+          BODY_FILE="$(mktemp)"
+          trap 'rm -f "$BODY_FILE"' EXIT
+          cat > "$BODY_FILE" <<EOF
+          来自实验分支 \`feat/item-footprint-poc\`（Commit \`${GITHUB_SHA:0:7}\`），标记为 Pre-release，**不会覆盖正式版 \`Latest\` 与 OTA 更新**。
+
+          ### 下载选择
+          1. **\`Shiguang-${VERSION}-poc-offline-signed.apk\`（推荐 T01 飞行模式验收）**
+             - 已彻底剥离 \`INTERNET\` 与 \`ACCESS_NETWORK_STATE\` 权限
+             - 预置 MobileNetV3 Small 与 BlazePose Lite 模型（非压缩 mmap）
+             - SHA-256: \`${OFFLINE_SHA}\`
+          2. **\`Shiguang-${VERSION}-poc-signed.apk\`（日常使用 + 实验室完整版）**
+             - 保留完整拾光正式功能（在线地图/天气等）+ 物品足迹 PoC（M0 + M1）
+             - 使用原正式证书签名，可直接覆盖安装现有拾光保留数据
+             - SHA-256: \`${FULL_SHA}\`
+          EOF
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$OFFLINE_APK" "$FULL_APK" --clobber
+            gh release edit "$TAG" \
+              --title "拾光 · 物品足迹 PoC 预发布版 (M0 + M1)" \
+              --notes-file "$BODY_FILE" \
+              --prerelease \
+              --latest=false \
+              --draft=false
+          else
+            gh release create "$TAG" "$OFFLINE_APK" "$FULL_APK" \
+              --target "$GITHUB_SHA" \
+              --title "拾光 · 物品足迹 PoC 预发布版 (M0 + M1)" \
+              --notes-file "$BODY_FILE" \
+              --prerelease \
+              --latest=false
+          fi
+
+      - name: Clean up signing material
+        if: always()
+        run: rm -rf android/.signing
