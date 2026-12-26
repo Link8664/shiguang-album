@@ -1,7 +1,8 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { BarChart3, CalendarDays, ChevronRight, CloudSun, Layers3, LoaderCircle, MapPin, MapPinOff, Pause, Play, Trash2, Volume2, VolumeX, X } from 'lucide-react';
+import { BarChart3, CalendarDays, ChevronRight, CloudSun, Layers3, LoaderCircle, MapPin, MapPinOff, Pause, Play, ScanSearch, Trash2, Volume2, VolumeX, X } from 'lucide-react';
 import type { Photo } from '../../src/data';
 import { formatPhotoDate } from '../../src/lib/photos';
+import { screenPointToNormalized } from '../../src/lib/itemFootprint';
 import { formatVideoDuration } from './library';
 import type { Celebration } from './photoContext';
 import type { WeatherDisplay } from './weatherDisplay';
@@ -40,6 +41,7 @@ type PhotoViewerProps = {
   lastTidied?: Photo | null;
   onUndoTidied?: (photo: Photo) => void;
   onRemoveFromGeoAlbum?: (photo: Photo) => void;
+  onInspectItem?: (photo: Photo, touchNorm?: { x: number; y: number } | null) => void;
   address?: string;
   onResolveAddress?: () => void;
   resolvingAddress?: boolean;
@@ -80,6 +82,7 @@ export default function PhotoViewer({
   lastTidied,
   onUndoTidied,
   onRemoveFromGeoAlbum,
+  onInspectItem,
   address,
   onResolveAddress,
   resolvingAddress = false,
@@ -107,6 +110,8 @@ export default function PhotoViewer({
   const dayBack = useRef<HTMLButtonElement>(null);
   const openDayButton = useRef<HTMLButtonElement>(null);
   const flight = useRef<ReturnType<typeof capturePhotoFlight> | null>(null);
+  const longPressTimer = useRef<number | null>(null);
+  const longPressStart = useRef<{ x: number; y: number } | null>(null);
   const showingDay = Boolean(day);
   const [failedSource, setFailedSource] = useState('');
   const [failedVideo, setFailedVideo] = useState('');
@@ -131,6 +136,12 @@ export default function PhotoViewer({
     setVideoCurrent(0);
     setVideoDuration(photo.durationMs ? photo.durationMs / 1000 : 0);
     setVideoPlaying(true);
+    return () => {
+      if (longPressTimer.current !== null) {
+        window.clearTimeout(longPressTimer.current);
+        longPressTimer.current = null;
+      }
+    };
   }, [photo.id, photo.durationMs]);
 
   useEffect(() => {
@@ -278,8 +289,19 @@ export default function PhotoViewer({
             });
           }}><Layers3 size={15} strokeWidth={1.75}/>{showLayers ? tx(locale, 'viewer.layersOn') : tx(locale, 'viewer.layers')}</button>}
         </div>
-        {onOpenTidy || onRemoveFromGeoAlbum || (photo.source !== 'demo' && (deleteUrl || onDelete)) ? (
+        {onInspectItem || onOpenTidy || onRemoveFromGeoAlbum || (photo.source !== 'demo' && (deleteUrl || onDelete)) ? (
           <span className="photo-viewer__top-actions">
+            {onInspectItem && photo.source === 'local' && !isVideo && !privacyCover && (
+              <button
+                className="photo-viewer__icon"
+                type="button"
+                onClick={() => onInspectItem(photo, null)}
+                aria-label="寻找衣物足迹"
+                title="寻找衣物足迹（也可长按衣物）"
+              >
+                <ScanSearch size={19} aria-hidden="true" />
+              </button>
+            )}
             {onOpenTidy && (
               <button
                 className={`photo-viewer__icon photo-viewer__tidy-btn${pendingTidyCount > 0 ? ' has-pending' : ''}`}
@@ -438,6 +460,54 @@ export default function PhotoViewer({
           src={imageSource}
           alt={photo.title}
           draggable="false"
+          onPointerDown={event => {
+            if (!onInspectItem || photo.source !== 'local' || !event.isPrimary) return;
+            const imgEl = event.currentTarget;
+            const startX = event.clientX;
+            const startY = event.clientY;
+            longPressStart.current = { x: startX, y: startY };
+            if (longPressTimer.current !== null) window.clearTimeout(longPressTimer.current);
+            longPressTimer.current = window.setTimeout(() => {
+              longPressTimer.current = null;
+              const rect = imgEl.getBoundingClientRect();
+              const norm = rect.width > 0 && rect.height > 0
+                ? screenPointToNormalized(startX - rect.left, startY - rect.top, {
+                    containerWidth: rect.width,
+                    containerHeight: rect.height,
+                    imageWidth: imgEl.naturalWidth || rect.width,
+                    imageHeight: imgEl.naturalHeight || rect.height,
+                    scale: 1,
+                    panX: 0,
+                    panY: 0,
+                  })
+                : null;
+              onHaptic?.('card-swipe');
+              onInspectItem(photo, norm);
+            }, 560);
+          }}
+          onPointerMove={event => {
+            const s = longPressStart.current;
+            if (!s || longPressTimer.current === null) return;
+            if (Math.hypot(event.clientX - s.x, event.clientY - s.y) > 12) {
+              window.clearTimeout(longPressTimer.current);
+              longPressTimer.current = null;
+            }
+          }}
+          onPointerUp={() => {
+            if (longPressTimer.current !== null) {
+              window.clearTimeout(longPressTimer.current);
+              longPressTimer.current = null;
+            }
+          }}
+          onPointerCancel={() => {
+            if (longPressTimer.current !== null) {
+              window.clearTimeout(longPressTimer.current);
+              longPressTimer.current = null;
+            }
+          }}
+          onContextMenu={event => {
+            if (onInspectItem && photo.source === 'local') event.preventDefault();
+          }}
           onError={() => imageSource !== photo.thumbnail && setFailedSource(photo.src)}
         />}
         {shredding && (

@@ -1513,6 +1513,56 @@ final class DeviceLibrary {
         }
     }
 
+    static final class ItemPhotoSnapshot {
+        final String photoId;
+        final Uri uri;
+        final String revision;
+        final long takenAt;
+        final boolean captured;
+        final boolean hasGps;
+        final double lat;
+        final double lon;
+        final String displayName;
+
+        ItemPhotoSnapshot(String photoId, Uri uri, String revision, long takenAt, boolean captured,
+                boolean hasGps, double lat, double lon, String displayName) {
+            this.photoId = photoId;
+            this.uri = uri;
+            this.revision = revision;
+            this.takenAt = takenAt;
+            this.captured = captured;
+            this.hasGps = hasGps;
+            this.lat = lat;
+            this.lon = lon;
+            this.displayName = displayName;
+        }
+    }
+
+    ItemPhotoSnapshot resolveItemPhotoSnapshot(String id) throws Exception {
+        if (!isPhotoId(id) || isVideoId(id)) return null;
+        long requestGeneration = currentGeneration();
+        Catalog current = catalogFor(requestGeneration);
+        Photo photo = current.photosById.get(id);
+        if (photo == null || photo.isVideo) return null;
+        String revision = photo.identity != null
+                ? (photo.identity.mediaVersion + ":" + photo.identity.changeToken)
+                : ("t:" + photo.takenAt);
+        boolean hasGps = false;
+        double lat = 0d;
+        double lon = 0d;
+        if (photo.identity != null && hasPermission(Manifest.permission.ACCESS_MEDIA_LOCATION)) {
+            PhotoLocationCache.Location loc = cachedLocations(Collections.singletonList(photo)).get(photo.identity.key());
+            if (loc != null && loc.hasGps) {
+                hasGps = true;
+                lat = loc.latitude;
+                lon = loc.longitude;
+            }
+        }
+        ensureActive(requestGeneration);
+        return new ItemPhotoSnapshot(photo.id, photo.uri, revision, photo.takenAt, photo.captured,
+                hasGps, lat, lon, photo.albumName);
+    }
+
     static final class WidgetMeta {
         final List<WidgetAlbumOption> albums;
         final List<Integer> years;

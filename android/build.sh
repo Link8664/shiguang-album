@@ -9,6 +9,8 @@ SOURCE_DIR="$ANDROID_DIR/src"
 WEB_DIR="$ANDROID_DIR/build/web"
 OUTPUT_DIR="$ANDROID_DIR/build"
 BUILD_MODE="${1:-release}"
+OFFLINE_ONLY=0
+WEB_BUILD_MODE="$BUILD_MODE"
 APK_BASENAME="Shiguang-1.0.66"
 AAPT2_OPTIONS=(--min-sdk-version 29 --target-sdk-version 36 --version-code 67 --version-name 1.0.66)
 JAVAC_OPTIONS=(--release 8 -encoding UTF-8)
@@ -21,7 +23,16 @@ case "$BUILD_MODE" in
     JAVAC_OPTIONS+=(-g)
     D8_MODE=--debug
     ;;
-  *) echo "错误：构建模式只支持 release 或 debug。" >&2; exit 1 ;;
+  debug-offline)
+    OFFLINE_ONLY=1
+    WEB_BUILD_MODE="debug"
+    APK_BASENAME="$APK_BASENAME-debug-offline"
+    WEB_DIR="$ANDROID_DIR/build/web-debug"
+    AAPT2_OPTIONS+=(--debug-mode)
+    JAVAC_OPTIONS+=(-g)
+    D8_MODE=--debug
+    ;;
+  *) echo "错误：构建模式只支持 release、debug 或 debug-offline。" >&2; exit 1 ;;
 esac
 APK_NAME="$APK_BASENAME.apk"
 if [[ -n "${SHIGUANG_AMAP_ANDROID_KEY:-}" ]]; then
@@ -41,14 +52,28 @@ fi
 OUTPUT_APK="$OUTPUT_DIR/$APK_NAME"
 AMAP_ABI="${SHIGUANG_ANDROID_ABI:-all}"
 case "$AMAP_ABI" in
-  all) AMAP_LIBS='lib/*/*.so' ;;
-  arm64-v8a) AMAP_LIBS='lib/arm64-v8a/*.so' ;;
+  all)
+    AMAP_LIBS='lib/*/*.so'
+    LITERT_ABIS=(arm64-v8a armeabi-v7a)
+    ;;
+  arm64-v8a)
+    AMAP_LIBS='lib/arm64-v8a/*.so'
+    LITERT_ABIS=(arm64-v8a)
+    ;;
   *) echo "错误：Android ABI 只支持 all 或 arm64-v8a。" >&2; exit 1 ;;
 esac
 AMAP_SDK="$ANDROID_DIR/sdk/amap-11.3.100.jar"
 AMAP_SHA="4a3bf1c9863a8853908cb8a5c9d0bf274d894dc3affcf0e38009402c8c2387a6"
 BROUTER_SDK="$ANDROID_DIR/sdk/brouter-1.7.10.jar"
 BROUTER_SHA="1400a9d9cf81988c5cdbb8a4b1185f0f9bdfd030d2de21ab3460cc643809b79c"
+LITERT_AAR="$ANDROID_DIR/sdk/litert-1.0.1.aar"
+LITERT_SHA="467679820f836fe70418f01c9f6689f328f79fbf2cbabe197eab70b209b43e8d"
+LITERT_API_AAR="$ANDROID_DIR/sdk/litert-api-1.0.1.aar"
+LITERT_API_SHA="b51b05d8160a9e59e5a6140a228421bd8c594f205a7a7dfa2028bfacaf5a74aa"
+MOBILENET_MODEL="$ANDROID_DIR/sdk/models/mobilenet_v3_small.tflite"
+MOBILENET_SHA="bbbb4c51a55a53905af1daec995ca1aae355046f8839bb8c9f5ce9271394bc40"
+POSE_TASK="$ANDROID_DIR/sdk/models/pose_landmarker_lite.task"
+POSE_TASK_SHA="59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a"
 SIGNING_DIR="$ANDROID_DIR/.signing"
 KEYSTORE="$SIGNING_DIR/test-release.p12"
 PASSWORD_FILE="$SIGNING_DIR/test-release.password"
@@ -88,6 +113,22 @@ if [[ ! -f "$BROUTER_SDK" ]] || [[ "$(shasum -a 256 "$BROUTER_SDK" | cut -d ' ' 
   echo "错误：BRouter 1.7.10 路由库缺失或 SHA-256 不匹配。参见 android/README.md。" >&2
   exit 1
 fi
+if [[ ! -f "$LITERT_AAR" ]] || [[ "$(shasum -a 256 "$LITERT_AAR" | cut -d ' ' -f 1)" != "$LITERT_SHA" ]]; then
+  echo "错误：LiteRT 1.0.1 运行时缺失或 SHA-256 不匹配。请运行 scripts/setup-android-env.sh。" >&2
+  exit 1
+fi
+if [[ ! -f "$LITERT_API_AAR" ]] || [[ "$(shasum -a 256 "$LITERT_API_AAR" | cut -d ' ' -f 1)" != "$LITERT_API_SHA" ]]; then
+  echo "错误：LiteRT API 1.0.1 缺失或 SHA-256 不匹配。请运行 scripts/setup-android-env.sh。" >&2
+  exit 1
+fi
+if [[ ! -f "$MOBILENET_MODEL" ]] || [[ "$(shasum -a 256 "$MOBILENET_MODEL" | cut -d ' ' -f 1)" != "$MOBILENET_SHA" ]]; then
+  echo "错误：MobileNetV3 Small 模型缺失或 SHA-256 不匹配。请运行 scripts/setup-android-env.sh。" >&2
+  exit 1
+fi
+if [[ ! -f "$POSE_TASK" ]] || [[ "$(shasum -a 256 "$POSE_TASK" | cut -d ' ' -f 1)" != "$POSE_TASK_SHA" ]]; then
+  echo "错误：Pose Landmarker Lite 模型缺失或 SHA-256 不匹配。请运行 scripts/setup-android-env.sh。" >&2
+  exit 1
+fi
 for command_name in npm javac keytool zip unzip; do
   if ! command -v "$command_name" >/dev/null 2>&1; then
     echo "错误：缺少命令：$command_name" >&2
@@ -100,7 +141,7 @@ if [[ "$(javac -version 2>&1)" != javac\ 17.* ]]; then
 fi
 
 cd "$ROOT_DIR"
-npm run build:android-web -- "$BUILD_MODE"
+npm run build:android-web -- "$WEB_BUILD_MODE"
 
 if [[ ! -f "$MANIFEST" ]]; then
   echo "错误：缺少 AndroidManifest.xml：$MANIFEST" >&2
@@ -135,6 +176,17 @@ cleanup() {
 }
 trap cleanup EXIT
 
+ACTIVE_MANIFEST="$MANIFEST"
+if [[ "$OFFLINE_ONLY" == "1" ]]; then
+  ACTIVE_MANIFEST="$BUILD_TMP/AndroidManifest.offline.xml"
+  sed \
+    -e '/android\.permission\.INTERNET/d' \
+    -e '/android\.permission\.ACCESS_NETWORK_STATE/d' \
+    -e 's|<application |<application |' \
+    -e 's|<uses-library android:name="richtap-api" android:required="false"/>|<uses-library android:name="richtap-api" android:required="false"/><meta-data android:name="cn.shiguang.album.OFFLINE_ONLY" android:value="true"/>|' \
+    "$MANIFEST" > "$ACTIVE_MANIFEST"
+fi
+
 COMPILED_RES="$BUILD_TMP/compiled-res.zip"
 UNALIGNED_APK="$BUILD_TMP/unaligned.apk"
 UNSIGNED_APK="$BUILD_TMP/unsigned.apk"
@@ -142,12 +194,17 @@ SIGNED_APK="$BUILD_TMP/$APK_NAME"
 CLASSES_DIR="$BUILD_TMP/classes"
 DEX_DIR="$BUILD_TMP/dex"
 AMAP_FILES="$BUILD_TMP/amap"
-mkdir -p "$CLASSES_DIR" "$DEX_DIR" "$AMAP_FILES"
+LITERT_DIR="$BUILD_TMP/litert"
+MODELS_TMP="$BUILD_TMP/models"
+mkdir -p "$CLASSES_DIR" "$DEX_DIR" "$AMAP_FILES" "$LITERT_DIR" "$MODELS_TMP/assets/models"
+
+unzip -q -p "$LITERT_AAR" classes.jar > "$LITERT_DIR/litert-classes.jar"
+unzip -q -p "$LITERT_API_AAR" classes.jar > "$LITERT_DIR/litert-api-classes.jar"
 
 "$AAPT2" compile --dir "$RES_DIR" -o "$COMPILED_RES"
 "$AAPT2" link \
   -o "$UNALIGNED_APK" \
-  --manifest "$MANIFEST" \
+  --manifest "$ACTIVE_MANIFEST" \
   -I "$ANDROID_JAR" \
   -A "$WEB_DIR" \
   "${AAPT2_OPTIONS[@]}" \
@@ -161,13 +218,14 @@ if [[ ${#java_sources[@]} -eq 0 ]]; then
   echo "错误：android/src 下没有 Java 源码。" >&2
   exit 1
 fi
-javac "${JAVAC_OPTIONS[@]}" -cp "$ANDROID_JAR:$AMAP_SDK:$BROUTER_SDK" -d "$CLASSES_DIR" "${java_sources[@]}"
+javac "${JAVAC_OPTIONS[@]}" -cp "$ANDROID_JAR:$AMAP_SDK:$BROUTER_SDK:$LITERT_DIR/litert-api-classes.jar:$LITERT_DIR/litert-classes.jar" -d "$CLASSES_DIR" "${java_sources[@]}"
 
 class_files=()
 while IFS= read -r -d '' class_file; do
   class_files+=("$class_file")
 done < <(find "$CLASSES_DIR" -type f -name '*.class' -print0)
-"$D8" "$D8_MODE" --min-api 29 --lib "$ANDROID_JAR" --output "$DEX_DIR" "$AMAP_SDK" "$BROUTER_SDK" "${class_files[@]}"
+"$D8" "$D8_MODE" --min-api 29 --lib "$ANDROID_JAR" --output "$DEX_DIR" \
+  "$AMAP_SDK" "$BROUTER_SDK" "$LITERT_DIR/litert-api-classes.jar" "$LITERT_DIR/litert-classes.jar" "${class_files[@]}"
 (
   cd "$DEX_DIR"
   zip -9 -q "$UNALIGNED_APK" classes*.dex
@@ -175,15 +233,56 @@ done < <(find "$CLASSES_DIR" -type f -name '*.class' -print0)
 (
   cd "$AMAP_FILES"
   unzip -q "$AMAP_SDK" 'assets/*' "$AMAP_LIBS"
+  for abi in "${LITERT_ABIS[@]}"; do
+    mkdir -p "lib/$abi"
+    unzip -q -p "$LITERT_AAR" "jni/$abi/libtensorflowlite_jni.so" > "lib/$abi/libtensorflowlite_jni.so"
+  done
   cp -R "$ANDROID_DIR/assets/brouter" assets/brouter
   cp "$ANDROID_DIR/assets/google-map.html" assets/google-map.html
-  if [[ -n "${SHIGUANG_AMAP_ANDROID_KEY:-}" ]]; then
-    (umask 077; printf '%s' "$SHIGUANG_AMAP_ANDROID_KEY" > assets/android-map-key.txt)
-  fi
-  if [[ -n "${SHIGUANG_GOOGLE_MAPS_ANDROID_KEY:-}" ]]; then
-    (umask 077; printf '%s' "$SHIGUANG_GOOGLE_MAPS_ANDROID_KEY" > assets/google-map-key.txt)
+  if [[ "$OFFLINE_ONLY" != "1" ]]; then
+    if [[ -n "${SHIGUANG_AMAP_ANDROID_KEY:-}" ]]; then
+      (umask 077; printf '%s' "$SHIGUANG_AMAP_ANDROID_KEY" > assets/android-map-key.txt)
+    fi
+    if [[ -n "${SHIGUANG_GOOGLE_MAPS_ANDROID_KEY:-}" ]]; then
+      (umask 077; printf '%s' "$SHIGUANG_GOOGLE_MAPS_ANDROID_KEY" > assets/google-map-key.txt)
+    fi
   fi
   zip -9 -q -r "$UNALIGNED_APK" assets lib
+)
+(
+  cp "$MOBILENET_MODEL" "$MODELS_TMP/assets/models/mobilenet_v3_small.tflite"
+  unzip -q -o "$POSE_TASK" pose_detector.tflite pose_landmarks_detector.tflite -d "$MODELS_TMP/assets/models"
+  POSE_DET_SHA="$(shasum -a 256 "$MODELS_TMP/assets/models/pose_detector.tflite" | cut -d ' ' -f 1)"
+  POSE_LM_SHA="$(shasum -a 256 "$MODELS_TMP/assets/models/pose_landmarks_detector.tflite" | cut -d ' ' -f 1)"
+  cat > "$MODELS_TMP/assets/models/manifest.json" <<EOF
+{
+  "runtime": "com.google.ai.edge.litert:1.0.1",
+  "runtimeLicense": "Apache-2.0",
+  "embedder": {
+    "asset": "models/mobilenet_v3_small.tflite",
+    "version": "mediapipe-mobilenet_v3_small-float32",
+    "sha256": "$MOBILENET_SHA",
+    "source": "https://storage.googleapis.com/mediapipe-models/image_embedder/mobilenet_v3_small/float32/latest/mobilenet_v3_small.tflite",
+    "license": "Apache-2.0",
+    "inputSize": 224,
+    "normMean": 0.0,
+    "normStd": 255.0
+  },
+  "pose": {
+    "taskVersion": "mediapipe-pose_landmarker_lite-float16",
+    "taskSha256": "$POSE_TASK_SHA",
+    "source": "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/latest/pose_landmarker_lite.task",
+    "license": "Apache-2.0",
+    "detectorAsset": "models/pose_detector.tflite",
+    "detectorSha256": "$POSE_DET_SHA",
+    "landmarkerAsset": "models/pose_landmarks_detector.tflite",
+    "landmarkerSha256": "$POSE_LM_SHA"
+  }
+}
+EOF
+  cd "$MODELS_TMP"
+  # Store TFLite models uncompressed (-0) so Android AssetFileDescriptor mmap avoids extra heap/PSS copies.
+  zip -0 -q -r "$UNALIGNED_APK" assets/models
 )
 
 "$ZIPALIGN" -f -p 4 "$UNALIGNED_APK" "$UNSIGNED_APK"
@@ -230,10 +329,21 @@ if ! grep -Fq "package: name='cn.shiguang.album'" "$BADGING"; then
   echo "错误：APK 包名不是 cn.shiguang.album。" >&2
   exit 1
 fi
+if [[ "$OFFLINE_ONLY" == "1" ]]; then
+  if grep -Fq "android.permission.INTERNET" "$BADGING"; then
+    echo "错误：离线调试包仍包含 INTERNET 权限。" >&2
+    exit 1
+  fi
+fi
 APK_ENTRIES="$BUILD_TMP/apk-entries.txt"
 unzip -Z1 "$SIGNED_APK" > "$APK_ENTRIES"
 required_entries=(classes.dex lib/arm64-v8a/libAMapSDK_MAP_v11_3_100.so
+  lib/arm64-v8a/libtensorflowlite_jni.so
   assets/google-map.html
+  assets/models/manifest.json
+  assets/models/mobilenet_v3_small.tflite
+  assets/models/pose_detector.tflite
+  assets/models/pose_landmarks_detector.tflite
   assets/brouter/LICENSE assets/brouter/profiles2/lookups.dat
   assets/brouter/profiles2/car-vario.brf assets/brouter/profiles2/hiking-mountain.brf)
 for required_web_file in "${required_web_files[@]}"; do

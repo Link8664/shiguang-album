@@ -65,6 +65,7 @@ public final class MainActivity extends Activity {
     private static final int REQUEST_ROAD_FILES = 45;
     private static final int REQUEST_BIRTHDAY_CALENDAR = 46;
     private static final int REQUEST_PRIVACY_COVER = 47;
+    private static final int REQUEST_ITEM_FOOTPRINT_PHOTOS = 48;
     private static final String IMAGES = Build.VERSION.SDK_INT >= 33
             ? Manifest.permission.READ_MEDIA_IMAGES : Manifest.permission.READ_EXTERNAL_STORAGE;
     private static final String VIDEOS = Manifest.permission.READ_MEDIA_VIDEO;
@@ -123,6 +124,10 @@ public final class MainActivity extends Activity {
     private String roadNetworkError;
     private boolean choosingRoadFiles;
     private Session roadImportSession;
+    private boolean offlineOnlyBuild;
+    private ItemFootprintEngine itemFootprint;
+    private boolean choosingItemFootprintPhotos;
+    private boolean itemFootprintPersistablePick;
     private volatile boolean cacheResetting;
     private AlertDialog cacheResetDialog;
     private AlertDialog addressConsentDialog;
@@ -204,9 +209,11 @@ public final class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle savedState) {
         super.onCreate(savedState);
+        offlineOnlyBuild = isOfflineOnlyBuild();
         rememberWidgetOpen(getIntent());
         choosingAvatar = savedState != null && savedState.getBoolean("choosingTrailAvatar");
         choosingPrivacyCover = savedState != null && savedState.getBoolean("choosingPrivacyCover");
+        choosingItemFootprintPhotos = savedState != null && savedState.getBoolean("choosingItemFootprintPhotos");
         trailAvatar = new TrailAvatar(getApplicationContext());
         privacyCover = new TrailAvatar(getApplicationContext(), "privacy-cover.jpg");
         locationCache = new PhotoLocationCache(getApplicationContext());
@@ -228,7 +235,7 @@ public final class MainActivity extends Activity {
         deviceLocation = new DeviceLocation(this);
         photoAddressLookup = new PhotoAddressLookup(getApplicationContext());
         if ((session.permissions & 4) == 0) photoAddressLookup.clear();
-        weather.resume();
+        if (!offlineOnlyBuild) weather.resume();
         photoTrash = new PhotoTrash(this, new PhotoTrash.Callback() {
             @Override public void removed(DeviceLibrary.TrashTarget target) {
                 Session active = session;
@@ -296,18 +303,22 @@ public final class MainActivity extends Activity {
         });
         content.addView(browser);
         String defaultKey = "";
-        try {
-            String bundled = new String(asset("android-map-key.txt"), StandardCharsets.UTF_8).trim();
-            if (bundled.matches("(?i)[a-f0-9]{32}")) defaultKey = bundled;
-        } catch (IOException ignored) { }
+        if (!offlineOnlyBuild) {
+            try {
+                String bundled = new String(asset("android-map-key.txt"), StandardCharsets.UTF_8).trim();
+                if (bundled.matches("(?i)[a-f0-9]{32}")) defaultKey = bundled;
+            } catch (IOException ignored) { }
+        }
         haptics = new HapticFeedback(this);
         haptics.attachView(browser);
         nativeMap = new NativeMap(this, content, this, defaultKey);
         String defaultGoogleKey = "";
-        try {
-            String bundledGoogle = new String(asset("google-map-key.txt"), StandardCharsets.UTF_8).trim();
-            if (GoogleMapProjection.isValidApiKey(bundledGoogle)) defaultGoogleKey = bundledGoogle;
-        } catch (IOException ignored) { }
+        if (!offlineOnlyBuild) {
+            try {
+                String bundledGoogle = new String(asset("google-map-key.txt"), StandardCharsets.UTF_8).trim();
+                if (GoogleMapProjection.isValidApiKey(bundledGoogle)) defaultGoogleKey = bundledGoogle;
+            } catch (IOException ignored) { }
+        }
         googleMap = new GoogleNativeMap(this, content, this, defaultGoogleKey);
         replayRecorder = new ReplayRecorder(this, browser,
                 () -> activityResumed && hasWindowFocus() && browser.isShown()
@@ -333,6 +344,7 @@ public final class MainActivity extends Activity {
         settings.setMediaPlaybackRequiresUserGesture(false);
         browser.addJavascriptInterface(posterExport, PosterExportBridge.JS_NAME);
         browser.addJavascriptInterface(new ReplayControls(), "AlbumReplay");
+        browser.addJavascriptInterface(new ItemFootprintBridge(), "AlbumItemFootprint");
         browser.setWebViewClient(new LocalClient());
         if (Build.VERSION.SDK_INT >= 33) {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
@@ -828,6 +840,51 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private boolean isOfflineOnlyBuild() {
+        try {
+            ApplicationInfo appInfo = getPackageManager().getApplicationInfo(
+                    getPackageName(), PackageManager.GET_META_DATA);
+            return appInfo.metaData != null
+                    && appInfo.metaData.getBoolean("cn.shiguang.album.OFFLINE_ONLY", false);
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private synchronized ItemFootprintEngine itemFootprintLocked() {
+        if (itemFootprint == null) {
+            itemFootprint = new ItemFootprintEngine(getApplicationContext(), offlineOnlyBuild, this::nativeEvent);
+        }
+        return itemFootprint;
+    }
+
+    private void chooseItemFootprintPhotos(boolean persistableDocs) {
+        if (choosingItemFootprintPhotos) return;
+        choosingItemFootprintPhotos = true;
+        itemFootprintPersistablePick = persistableDocs;
+        if (!persistableDocs && Build.VERSION.SDK_INT >= 33) {
+            Intent picker = new Intent(MediaStore.ACTION_PICK_IMAGES)
+                    .setType("image/*")
+                    .putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, 100);
+            try {
+                startActivityForResult(picker, REQUEST_ITEM_FOOTPRINT_PHOTOS);
+                return;
+            } catch (ActivityNotFoundException ignored) { }
+        }
+        Intent docs = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .setType("image/*")
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        itemFootprintPersistablePick = true;
+        try {
+            startActivityForResult(docs, REQUEST_ITEM_FOOTPRINT_PHOTOS);
+        } catch (ActivityNotFoundException unavailable) {
+            choosingItemFootprintPhotos = false;
+            nativeEvent("item-footprint-picked", "{\"error\":\"系统照片选择器不可用\"}");
+        }
+    }
+
     private synchronized OfflineRoadNetwork roadNetworkLocked(boolean create) {
         if (roadNetwork != null || !create) return roadNetwork;
         try {
@@ -896,6 +953,7 @@ public final class MainActivity extends Activity {
         state.putBoolean("choosingPrivacyCover", choosingPrivacyCover);
         state.putBoolean("requestingDeviceLocation", requestingDeviceLocation);
         state.putBoolean("choosingRoadFiles", choosingRoadFiles);
+        state.putBoolean("choosingItemFootprintPhotos", choosingItemFootprintPhotos);
         photoTrash.save(state);
         super.onSaveInstanceState(state);
     }
@@ -904,6 +962,39 @@ public final class MainActivity extends Activity {
         super.onActivityResult(request, result, data);
         if (request == REQUEST_TRASH_PHOTO) {
             photoTrash.onActivityResult(result);
+            return;
+        }
+        if (request == REQUEST_ITEM_FOOTPRINT_PHOTOS) {
+            choosingItemFootprintPhotos = false;
+            boolean persistable = itemFootprintPersistablePick;
+            if (result != RESULT_OK || data == null) {
+                nativeEvent("item-footprint-picked", "{\"cancelled\":true}");
+                return;
+            }
+            final java.util.List<Uri> picked = new java.util.ArrayList<>();
+            ClipData clip = data.getClipData();
+            if (clip != null) {
+                for (int i = 0; i < clip.getItemCount() && picked.size() < 300; i++) {
+                    Uri u = clip.getItemAt(i).getUri();
+                    if (u != null) picked.add(u);
+                }
+            } else if (data.getData() != null) {
+                picked.add(data.getData());
+            }
+            if (picked.isEmpty()) {
+                nativeEvent("item-footprint-picked", "{\"cancelled\":true}");
+                return;
+            }
+            ItemFootprintEngine engine = itemFootprintLocked();
+            engine.rpcExecutor().execute(() -> {
+                try {
+                    JSONObject summary = engine.addPickedUris(picked, persistable, true);
+                    nativeEvent("item-footprint-picked", summary.toString());
+                } catch (Throwable err) {
+                    String msg = err.getMessage() != null ? err.getMessage() : "导入所选照片失败";
+                    nativeEvent("item-footprint-picked", "{\"error\":" + JSONObject.quote(msg) + "}");
+                }
+            });
             return;
         }
         if (request == REQUEST_ROAD_FILES) {
@@ -1000,7 +1091,7 @@ public final class MainActivity extends Activity {
             PhotoBackfillJobService.cancel(this, false);
             weather.permissionsChanged();
         }
-        weather.resume();
+        if (!offlineOnlyBuild) weather.resume();
         old.library.retire();
         nativeMap.close();
         googleMap.close();
@@ -1049,7 +1140,8 @@ public final class MainActivity extends Activity {
     @Override protected void onStop() {
         activityResumed = false;
         weather.foregroundStopped();
-        if (!requesting && !requestingDeviceLocation && !choosingAvatar && !choosingRoadFiles && !photoTrash.active()) {
+        if (!requesting && !requestingDeviceLocation && !choosingAvatar && !choosingRoadFiles
+                && !choosingItemFootprintPhotos && !photoTrash.active()) {
             backgrounded = true;
         }
         super.onStop();
@@ -1069,7 +1161,7 @@ public final class MainActivity extends Activity {
         googleMap.setResumed(true);
         replayRecorder.setResumed(true);
         PhotoWidgetProvider.refreshAll(this);
-        weather.foregroundStarted();
+        if (!offlineOnlyBuild) weather.foregroundStarted();
         contextPreference(true, null);
     }
 
@@ -1143,12 +1235,17 @@ public final class MainActivity extends Activity {
             roadNetwork.close();
             roadNetwork = null;
         }
+        if (itemFootprint != null) {
+            itemFootprint.close();
+            itemFootprint = null;
+        }
         nativeMap.destroy();
         googleMap.destroy();
         replayRecorder.close();
         posterExport.close();
         browser.removeJavascriptInterface(PosterExportBridge.JS_NAME);
         browser.removeJavascriptInterface("AlbumReplay");
+        browser.removeJavascriptInterface("AlbumItemFootprint");
         browser.destroy();
         super.onDestroy();
     }
@@ -1403,6 +1500,142 @@ public final class MainActivity extends Activity {
         }
     }
 
+    public final class ItemFootprintBridge {
+        private boolean validOnUi(String path) {
+            Session current = session;
+            return current != null && current.path.equals(path) && !cacheResetting
+                    && (LOCAL + "/").equals(browser.getUrl());
+        }
+
+        private void reply(String requestId, boolean ok, Object dataOrError) {
+            try {
+                JSONObject env = new JSONObject()
+                        .put("requestId", requestId)
+                        .put("ok", ok);
+                if (ok) env.put("data", dataOrError == null ? JSONObject.NULL : dataOrError);
+                else env.put("error", dataOrError == null ? "操作失败" : dataOrError.toString());
+                nativeEvent("item-footprint-rpc", env.toString());
+            } catch (Exception ignored) { }
+        }
+
+        @android.webkit.JavascriptInterface public void invoke(String path, String requestId, String action, String payloadJson) {
+            runOnUiThread(() -> {
+                if (!validOnUi(path)) {
+                    reply(requestId, false, "页面会话已失效，请重试");
+                    return;
+                }
+                final Session active = session;
+                if ("pickSystemPhotos".equals(action)) {
+                    boolean persistable = false;
+                    try {
+                        if (payloadJson != null && !payloadJson.isEmpty()) {
+                            persistable = new JSONObject(payloadJson).optBoolean("persistableDocs", false);
+                        }
+                    } catch (Exception ignored) { }
+                    chooseItemFootprintPhotos(persistable);
+                    reply(requestId, true, new JSONObject());
+                    return;
+                }
+                final ItemFootprintEngine engine = itemFootprintLocked();
+                engine.rpcExecutor().execute(() -> {
+                    try {
+                        JSONObject payload = (payloadJson != null && !payloadJson.isEmpty())
+                                ? new JSONObject(payloadJson) : new JSONObject();
+                        JSONObject result;
+                        if ("workspace".equals(action)) {
+                            result = engine.getWorkspaceState();
+                        } else if ("addAlbumPhotos".equals(action)) {
+                            JSONArray ids = payload.optJSONArray("photoIds");
+                            if (ids == null) ids = new JSONArray();
+                            result = engine.addAlbumPhotos(active != null ? active.library : null,
+                                    ids, payload.optBoolean("enqueue", true));
+                        } else if ("ensureAlbumPhoto".equals(action)) {
+                            result = engine.ensureAlbumPhoto(active != null ? active.library : null,
+                                    payload.getString("photoId"));
+                        } else if ("revalidate".equals(action)) {
+                            result = engine.revalidatePhotos();
+                        } else if ("startScan".equals(action)) {
+                            result = engine.startScan(payload.optBoolean("autoPose", true),
+                                    payload.optBoolean("includeNeedsInput", false));
+                        } else if ("pauseScan".equals(action)) {
+                            result = engine.pauseScan(payload.optString("reason", "已手动暂停"));
+                        } else if ("resumeScan".equals(action)) {
+                            result = engine.resumeScan();
+                        } else if ("cancelScan".equals(action)) {
+                            result = engine.cancelScan();
+                        } else if ("detectRegions".equals(action)) {
+                            result = engine.detectRegionsForPhoto(payload.getString("photoId"));
+                        } else if ("saveManualRegion".equals(action)) {
+                            JSONObject box = payload.getJSONObject("box");
+                            result = engine.saveManualRegion(
+                                    payload.getString("photoId"),
+                                    payload.optString("regionId", ""),
+                                    (float) box.getDouble("left"),
+                                    (float) box.getDouble("top"),
+                                    (float) box.getDouble("right"),
+                                    (float) box.getDouble("bottom"),
+                                    payload.optString("personTag", "unknown"),
+                                    payload.optString("category", "upper_garment"));
+                        } else if ("deleteRegion".equals(action)) {
+                            result = engine.deleteRegion(payload.getString("regionId"));
+                        } else if ("setRegionPersonTag".equals(action)) {
+                            result = engine.setRegionPersonTag(
+                                    payload.getString("regionId"),
+                                    payload.getString("personTag"));
+                        } else if ("search".equals(action)) {
+                            result = engine.search(
+                                    payload.getString("queryRegionId"),
+                                    payload.optString("itemId", ""),
+                                    payload.optString("scoringMode", "visual_color"),
+                                    payload.optString("personFilter", "all"),
+                                    payload.optBoolean("excludeSameDate", false));
+                        } else if ("createItem".equals(action)) {
+                            result = engine.createItem(
+                                    payload.getString("name"),
+                                    payload.optString("initialRegionId", ""));
+                        } else if ("renameItem".equals(action)) {
+                            result = engine.renameItem(
+                                    payload.getString("itemId"),
+                                    payload.getString("name"));
+                        } else if ("deleteItem".equals(action)) {
+                            result = engine.deleteItem(payload.getString("itemId"));
+                        } else if ("setDecision".equals(action)) {
+                            result = engine.setDecision(
+                                    payload.getString("itemId"),
+                                    payload.getString("regionId"),
+                                    payload.getString("decision"));
+                        } else if ("undoDecision".equals(action)) {
+                            result = engine.undoDecision(
+                                    payload.getString("itemId"),
+                                    payload.getString("regionId"));
+                        } else if ("setItemCover".equals(action)) {
+                            result = engine.setItemCover(
+                                    payload.getString("itemId"),
+                                    payload.getString("regionId"));
+                        } else if ("getItemDetail".equals(action)) {
+                            result = engine.getItemDetail(payload.getString("itemId"));
+                        } else if ("diagnostics".equals(action)) {
+                            result = engine.diagnosticsJson();
+                        } else if ("runBenchmark".equals(action)) {
+                            result = engine.runSpeedBenchmark(
+                                    payload.optInt("vectorCount", 3000),
+                                    payload.optInt("runs", 30));
+                        } else if ("clearAll".equals(action)) {
+                            result = engine.clearAllData();
+                        } else {
+                            reply(requestId, false, "未知操作：" + action);
+                            return;
+                        }
+                        reply(requestId, true, result);
+                    } catch (Throwable err) {
+                        String msg = err.getMessage() != null ? err.getMessage() : err.getClass().getSimpleName();
+                        reply(requestId, false, msg);
+                    }
+                });
+            });
+        }
+    }
+
     void nativeEvent(String name, String detailJson) {
         runOnUiThread(() -> {
             if (session != null && (LOCAL + "/").equals(browser.getUrl())) {
@@ -1574,6 +1807,7 @@ public final class MainActivity extends Activity {
     }
 
     String activeMapProvider() {
+        if (offlineOnlyBuild) return "offline";
         String saved = mapPrefs().getString("map-provider", "");
         if ("google".equals(saved)) return googleMap.hasKey() ? "google" : "offline";
         if ("amap".equals(saved)) return nativeMap.hasKey() ? "amap" : "offline";
@@ -1589,12 +1823,12 @@ public final class MainActivity extends Activity {
     }
 
     boolean setMapProviderPreference(String provider) {
-        if ("offline".equals(provider)) {
+        if ("offline".equals(provider) || offlineOnlyBuild) {
             mapPrefs().edit().putString("map-provider", "offline").apply();
             nativeMap.preferOnline(false);
             nativeMap.close();
             googleMap.close();
-            return true;
+            return "offline".equals(provider);
         }
         if ("amap".equals(provider)) {
             if (!nativeMap.hasKey()) return false;
@@ -1840,9 +2074,40 @@ public final class MainActivity extends Activity {
         return failure(404);
     }
 
+    private WebResourceResponse itemFootprintMedia(Session active, String route) throws Exception {
+        if (active != session || cacheResetting) return failure(403);
+        ItemFootprintEngine engine = itemFootprintLocked();
+        if (route.startsWith("item-footprint/thumb/")) {
+            String photoId = route.substring("item-footprint/thumb/".length());
+            int q = photoId.indexOf('?');
+            if (q >= 0) photoId = photoId.substring(0, q);
+            if (photoId.isEmpty() || photoId.length() > 128) return failure(400);
+            byte[] jpeg = engine.photoImageBytes(photoId, false);
+            return jpeg == null ? failure(404) : response("image/jpeg", jpeg, null);
+        }
+        if (route.startsWith("item-footprint/photo/")) {
+            String photoId = route.substring("item-footprint/photo/".length());
+            int q = photoId.indexOf('?');
+            if (q >= 0) photoId = photoId.substring(0, q);
+            if (photoId.isEmpty() || photoId.length() > 128) return failure(400);
+            byte[] jpeg = engine.photoImageBytes(photoId, true);
+            return jpeg == null ? failure(404) : response("image/jpeg", jpeg, null);
+        }
+        if (route.startsWith("item-footprint/crop/")) {
+            String regionId = route.substring("item-footprint/crop/".length());
+            int q = regionId.indexOf('?');
+            if (q >= 0) regionId = regionId.substring(0, q);
+            if (regionId.isEmpty() || regionId.length() > 128) return failure(400);
+            byte[] jpeg = engine.regionCropBytes(regionId);
+            return jpeg == null ? failure(404) : response("image/jpeg", jpeg, null);
+        }
+        return failure(404);
+    }
+
     private WebResourceResponse media(Session active, String route, Map<String, String> requestHeaders) throws Exception {
         if (route.startsWith("ota-")) return otaMedia(route);
         if (route.startsWith("road-")) return roadMedia(active, route);
+        if (route.startsWith("item-footprint/")) return itemFootprintMedia(active, route);
         if (route.equals("weather-status")) return json(weather.status().toString());
         if (route.equals("weather-log")) return json(weather.diagnostics().toString());
         if (route.startsWith("weather-request/")) {

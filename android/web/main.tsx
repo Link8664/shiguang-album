@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ArrowLeft, BarChart3, Check, Download, Images, Image as ImageIcon, CalendarDays, CloudSun, Search, Play, Pause, Maximize2, Minimize2, X, Database, ChevronRight, Settings, Share2, PanelsTopLeft, Pin, Map, Train, MoreHorizontal, Shuffle, Sparkles, Palette, Compass, Layers, ShieldCheck, Globe } from 'lucide-react';
+import { ArrowLeft, BarChart3, Check, Download, FlaskConical, Images, Image as ImageIcon, CalendarDays, CloudSun, Search, Play, Pause, Maximize2, Minimize2, X, Database, ChevronRight, Settings, Share2, PanelsTopLeft, Pin, Map, Train, MoreHorizontal, Shuffle, Sparkles, Palette, Compass, Layers, ShieldCheck, Globe } from 'lucide-react';
 import { demoAlbums, type Photo } from '../../src/data';
 import { localDemoPhotos } from '../../src/localExamples';
 import { filterPhotos, formatPhotoDate, haversineKm } from '../../src/lib/photos';
@@ -14,6 +14,7 @@ import {
   readGoogleMapElements, readMapStyle, type GoogleMapElements,
 } from './mapStyle';
 import PhotoViewer from './PhotoViewer';
+import ItemFootprintLab, { type ItemFootprintLaunchTarget } from './ItemFootprintLab';
 import RandomPhotoHome from './RandomPhotoHome';
 import CardTidySheet from './CardTidySheet';
 import {
@@ -435,6 +436,11 @@ function App() {
   const [deletedNotice, setDeletedNotice] = useState('');
   const deleteRef = useRef<PendingDelete | null>(null);
   const [cacheOpen, setCacheOpen] = useState(false);
+  const [labItemFootprintEnabled, setLabItemFootprintEnabled] = useState(() => {
+    try { return localStorage.getItem('shiguang-lab-item-footprint') !== 'false'; } catch { return true; }
+  });
+  const [itemFootprintOpen, setItemFootprintOpen] = useState(false);
+  const [itemFootprintLaunch, setItemFootprintLaunch] = useState<ItemFootprintLaunchTarget | null>(null);
   const [roadOpen, setRoadOpen] = useState(false);
   const [preferredRoadTiles, setPreferredRoadTiles] = useState<readonly string[]>();
   const openRoadNetwork = (tiles?: string | readonly string[]) => {
@@ -2072,6 +2078,7 @@ function App() {
       if (cardTidyClose) { cardTidyClose.click(); return true; }
       const roadDialog = document.querySelector<HTMLElement>('.road-network-dialog[open] [aria-label="关闭离线路网"]');
       if (roadDialog) roadDialog.click();
+      else if (itemFootprintOpen) { setItemFootprintOpen(false); setItemFootprintLaunch(null); }
       else if (connectionsOpen) setConnectionsOpen(false);
       else if (roadOpen) setRoadOpen(false);
       else if (guideOpen) dismissGuide();
@@ -2128,7 +2135,7 @@ function App() {
     };
     return () => { delete window.albumBack; };
   });
-  usePageSwipe(Boolean(album) && !startup && !randomHomeVisible && !dayOnMap && !panel && !albumPickerOpen && !cacheOpen && !roadOpen && !guideOpen && !connectionsOpen && !searching && !calendarOpen && !weatherFilterOpen && !iconPicker && !speedPicker && !choiceOpen && !playbackOptionsOpen && !mapTextSettingsOpen && !trailStyleOpen && !privacyCoverOpen && !opened && !shareSource,
+  usePageSwipe(Boolean(album) && !startup && !randomHomeVisible && !dayOnMap && !panel && !albumPickerOpen && !cacheOpen && !itemFootprintOpen && !roadOpen && !guideOpen && !connectionsOpen && !searching && !calendarOpen && !weatherFilterOpen && !iconPicker && !speedPicker && !choiceOpen && !playbackOptionsOpen && !mapTextSettingsOpen && !trailStyleOpen && !privacyCoverOpen && !opened && !shareSource,
     discoveryOpen, openDiscovery, () => setDiscoveryOpen(false));
   const listItem = (item: Album) => {
     const cover = item.coverId ? path + 'thumb/' + item.coverId : newestDemo.find(p => p.albumId === item.id)?.thumbnail;
@@ -2196,7 +2203,7 @@ function App() {
     { value: 'feed', label: t('setting.startupHome.feed') },
   ];
   const langChoices = localeOptions(locale);
-  const settings = panel && <section className="chooser settings-page" aria-label={t('settings.title')} inert={cacheOpen || roadOpen || iconPicker || festivalPicker || mapTextSettingsOpen || trailStyleOpen || privacyCoverOpen}>
+  const settings = panel && <section className="chooser settings-page" aria-label={t('settings.title')} inert={cacheOpen || itemFootprintOpen || roadOpen || iconPicker || festivalPicker || mapTextSettingsOpen || trailStyleOpen || privacyCoverOpen}>
     <header>
       <button className="icon-button settings-back" aria-label={t('settings.back')} onClick={() => setPanel(false)}><ArrowLeft/></button>
       <strong>{t('settings.title')}</strong>
@@ -2621,6 +2628,48 @@ function App() {
         <MapDiagnostics path={path} direct={mapConfigured} entries={mapLog} providerLabel={mapProviderLabel}/>
       </div>
     </details>
+
+    {/* Layer 6: Lab (On-Device Experimental Features) */}
+    {!isiOS && (
+      <details className="settings-group" data-settings-group="lab" open>
+        <summary className="settings-group__summary">
+          <span className="settings-group__icon"><FlaskConical size={17}/></span>
+          <span className="settings-group__titles">
+            <strong>实验室</strong>
+            <small>100% 本地离线端侧计算，独立索引库不改动原相册</small>
+          </span>
+          <ChevronRight size={17} className="settings-group__chevron"/>
+        </summary>
+        <div className="settings-group__body">
+          <label className="native-setting-row">
+            <span className="setting-label-wrap">启用物品足迹（PoC）</span>
+            <input
+              type="checkbox"
+              checked={labItemFootprintEnabled}
+              onChange={event => {
+                const next = event.target.checked;
+                setLabItemFootprintEnabled(next);
+                try { localStorage.setItem('shiguang-lab-item-footprint', String(next)); } catch { /* ignore */ }
+              }}
+            />
+          </label>
+          {labItemFootprintEnabled && (
+            <button
+              className="native-setting-row settings-entry"
+              type="button"
+              onClick={() => {
+                setPanel(false);
+                setItemFootprintLaunch(null);
+                setItemFootprintOpen(true);
+              }}
+            >
+              <span className="setting-label-wrap"><FlaskConical size={18}/> 物品足迹（寻找衣物足迹）</span>
+              <span className="settings-row-status">M0 + M1<ChevronRight size={18}/></span>
+            </button>
+          )}
+        </div>
+      </details>
+    )}
   </section>;
   const iconDialog = iconPicker && <TrailIconPicker icon={trailIcon} photoUrl={avatarUrl} hasPhoto={hasAvatar}
     onChoose={chooseTrailIcon} choosePhotoUrl={path + 'pick-trail-avatar'} chooseGifUrl={path + 'pick-trail-gif'}
@@ -2631,6 +2680,19 @@ function App() {
   const cacheDialog = cacheOpen && <CacheDialog path={path} progress={coordinateProgress} revision={cacheRevision}
     working={cacheWorking} paused={scanPaused} onPause={pauseScan}
     onRoadNetwork={() => { setCacheOpen(false); openRoadNetwork(); }} onClose={() => setCacheOpen(false)}/>;
+  const itemFootprintDialog = !isiOS && itemFootprintOpen && <ItemFootprintLab
+    path={path}
+    albumPhotos={photos}
+    initialLaunch={itemFootprintLaunch}
+    onClose={() => { setItemFootprintOpen(false); setItemFootprintLaunch(null); }}
+    onOpenOriginalPhoto={photoId => {
+      const target = photos.find(item => item.id === photoId);
+      if (target) {
+        setItemFootprintOpen(false);
+        setItemFootprintLaunch(null);
+        openPhoto(target);
+      }
+    }}/>;
   const roadDialog = roadOpen && <RoadNetworkDialog path={path} photos={tripStops?.length ? tripStops.map(stop => stop.photo) : roadLibrary}
     preferredDownloads={preferredRoadTiles}
     onClose={() => setRoadOpen(false)} onChanged={() => { setRouteRevision(value => value + 1); setLivePrepPulse(value => value + 1); }}/>;
@@ -2669,7 +2731,7 @@ function App() {
       setMapWeatherOpacity(value); localStorage.setItem('shiguang-map-weather-opacity', String(value));
     }}/>;
   const discoveryProgress = discoverySeparate ? discoveryReader.current?.progress() : coordinateProgress;
-  const discoveryPage = discoveryOpen && <div className="discovery-wrapper" inert={panel || cacheOpen || Boolean(shareSource)}>
+  const discoveryPage = discoveryOpen && <div className="discovery-wrapper" inert={panel || cacheOpen || itemFootprintOpen || Boolean(shareSource)}>
     <DiscoveryPage photos={resolvedDiscovery} geoState={discoveryReadError ? { ...geoState, error: '部分照片读取失败' } : geoState}
       geoAvailable={Boolean(access?.allowed && access.location && allAlbum)} albumLoading={discoveryBusy}
       photosPending={Boolean(discoveryProgress && discoveryProgress.resolved < discoveryProgress.total && !scanPaused && !positionError && !discoveryError)}
@@ -2685,7 +2747,7 @@ function App() {
   const trailStyleDialog = trailStyleOpen && <TrailStyleSettings value={trailStyle} dark={nativeMapDark}
     onChange={setTrailStyle} onClose={() => setTrailStyleOpen(false)}/>;
   if (!album) return <PrivacyCoverContext.Provider value={activePrivacyCover}>
-    {chooser}{settings}{iconDialog}{cacheDialog}{roadDialog}{guideDialog}{festivalDialog}{mapTextDialog}{privacyDialog}{trailStyleDialog}{welcome}
+    {chooser}{settings}{iconDialog}{cacheDialog}{itemFootprintDialog}{roadDialog}{guideDialog}{festivalDialog}{mapTextDialog}{privacyDialog}{trailStyleDialog}{welcome}
   </PrivacyCoverContext.Provider>;
 
   const title = loading ? '正在打开相册…' : scrolled && visible[0] ? formatPhotoDate(visible[0])
@@ -3134,6 +3196,14 @@ function App() {
       deleteUrl={geoAlbumId ? undefined : path + 'trash-photo/' + preview.id}
       onDelete={geoAlbumId ? undefined : queueDelete} deletePending={Boolean(pendingDelete) || removingGeoPhoto}
       onRemoveFromGeoAlbum={geoAlbumId ? removeFromGeoAlbum : undefined}
+      onInspectItem={!isiOS && labItemFootprintEnabled && preview.source === 'local' && preview.mediaType !== 'video'
+        ? (target, touchNorm) => {
+            setViewerFullscreen(false);
+            setOpened(undefined);
+            setItemFootprintLaunch({ photoId: target.id, touchNorm: touchNorm ?? null });
+            setItemFootprintOpen(true);
+          }
+        : undefined}
       address={preview.positionEstimated ? undefined : cachedAddress?.address} approximateAddress={cachedAddress?.approximate} addressError={cachedAddress?.error}
       addressEnabled={!preview.positionEstimated && cachedAddress?.enabled !== false && preview.source === 'local' && previewLat !== undefined && previewLng !== undefined}
       addressRequestUrl={path + 'resolve-photo-address/' + preview.id}
@@ -3206,6 +3276,7 @@ function App() {
       onConfirm={event => { event.preventDefault(); replay.exportMovie(replayReview); setReplayReview(undefined); }}
       onClose={() => setReplayReview(undefined)}/>}
     {cacheDialog}
+    {itemFootprintDialog}
     {roadDialog}
     {guideDialog}
     {connectionsDialog}

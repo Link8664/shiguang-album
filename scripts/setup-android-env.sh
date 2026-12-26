@@ -50,7 +50,8 @@ mkdir -p "$ROOT_DIR/android/sdk"
 AMAP_JAR="$ROOT_DIR/android/sdk/amap-11.3.100.jar"
 AMAP_SHA="4a3bf1c9863a8853908cb8a5c9d0bf274d894dc3affcf0e38009402c8c2387a6"
 if [[ ! -f "$AMAP_JAR" ]] || [[ "$(shasum -a 256 "$AMAP_JAR" | cut -d ' ' -f 1)" != "$AMAP_SHA" ]]; then
-  curl -fSL "https://repo1.maven.org/maven2/com/amap/api/3dmap-location-search/11.3.100_loc11.3.101_sea9.8.1/3dmap-location-search-11.3.100_loc11.3.101_sea9.8.1.jar" -o "$AMAP_JAR"
+  curl -fSL "https://repo1.maven.org/maven2/com/amap/api/3dmap-location-search/11.3.100_loc11.3.101_sea9.8.1/3dmap-location-search-11.3.100_loc11.3.101_sea9.8.1.jar" -o "$AMAP_JAR" \
+    || curl -fSL "https://maven-central.storage-download.googleapis.com/maven2/com/amap/api/3dmap-location-search/11.3.100_loc11.3.101_sea9.8.1/3dmap-location-search-11.3.100_loc11.3.101_sea9.8.1.jar" -o "$AMAP_JAR"
 fi
 
 BROUTER_JAR="$ROOT_DIR/android/sdk/brouter-1.7.10.jar"
@@ -61,6 +62,31 @@ if [[ ! -f "$BROUTER_JAR" ]] || [[ "$(shasum -a 256 "$BROUTER_JAR" | cut -d ' ' 
   curl -fSL "https://github.com/abrensch/brouter/archive/refs/tags/v1.7.10.zip" -o "$tmp_brouter"
   bash "$ROOT_DIR/android/prepare-brouter.sh" "$tmp_brouter"
   rm -f "$tmp_brouter"
+fi
+
+LITERT_AAR="$ROOT_DIR/android/sdk/litert-1.0.1.aar"
+LITERT_SHA="467679820f836fe70418f01c9f6689f328f79fbf2cbabe197eab70b209b43e8d"
+if [[ ! -f "$LITERT_AAR" ]] || [[ "$(shasum -a 256 "$LITERT_AAR" | cut -d ' ' -f 1)" != "$LITERT_SHA" ]]; then
+  curl -fSL "https://dl.google.com/dl/android/maven2/com/google/ai/edge/litert/litert/1.0.1/litert-1.0.1.aar" -o "$LITERT_AAR"
+fi
+
+LITERT_API_AAR="$ROOT_DIR/android/sdk/litert-api-1.0.1.aar"
+LITERT_API_SHA="b51b05d8160a9e59e5a6140a228421bd8c594f205a7a7dfa2028bfacaf5a74aa"
+if [[ ! -f "$LITERT_API_AAR" ]] || [[ "$(shasum -a 256 "$LITERT_API_AAR" | cut -d ' ' -f 1)" != "$LITERT_API_SHA" ]]; then
+  curl -fSL "https://dl.google.com/dl/android/maven2/com/google/ai/edge/litert/litert-api/1.0.1/litert-api-1.0.1.aar" -o "$LITERT_API_AAR"
+fi
+
+mkdir -p "$ROOT_DIR/android/sdk/models"
+MOBILENET_MODEL="$ROOT_DIR/android/sdk/models/mobilenet_v3_small.tflite"
+MOBILENET_SHA="bbbb4c51a55a53905af1daec995ca1aae355046f8839bb8c9f5ce9271394bc40"
+if [[ ! -f "$MOBILENET_MODEL" ]] || [[ "$(shasum -a 256 "$MOBILENET_MODEL" | cut -d ' ' -f 1)" != "$MOBILENET_SHA" ]]; then
+  curl -fSL "https://storage.googleapis.com/mediapipe-models/image_embedder/mobilenet_v3_small/float32/latest/mobilenet_v3_small.tflite" -o "$MOBILENET_MODEL"
+fi
+
+POSE_TASK="$ROOT_DIR/android/sdk/models/pose_landmarker_lite.task"
+POSE_TASK_SHA="59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a"
+if [[ ! -f "$POSE_TASK" ]] || [[ "$(shasum -a 256 "$POSE_TASK" | cut -d ' ' -f 1)" != "$POSE_TASK_SHA" ]]; then
+  curl -fSL "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/latest/pose_landmarker_lite.task" -o "$POSE_TASK"
 fi
 
 LOCK_SHA="$(shasum -a 256 "$ROOT_DIR/package-lock.json" | cut -d ' ' -f 1)"

@@ -7,6 +7,7 @@
   "scripts": {
     "apk": "bash android/build.sh",
     "apk:debug": "bash android/build.sh debug",
+    "apk:offline": "bash android/build.sh debug-offline",
     "build:android-web": "tsc -b && node android/build-web.mjs",
     "build:ios-web": "tsc -b && node ios/build-web.mjs",
     "ota:pack": "node scripts/package-web-ota.mjs",
