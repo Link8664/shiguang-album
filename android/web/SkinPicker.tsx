@@ -24,6 +24,15 @@ function SkinPreviewArt({ skin }: { skin: Skin }) {
           <span className="sp-gl-pill" />
         </div>
       );
+    case 'book':
+      return (
+        <div className="sp-art sp-art--book" aria-hidden="true">
+          <i className="sp-bk-sun" />
+          <span className="sp-bk-peaks" />
+          <i className="sp-bk-road" />
+          <i className="sp-bk-seal" />
+        </div>
+      );
     case 'vintage':
       return (
         <div className="sp-art sp-art--vintage" aria-hidden="true">

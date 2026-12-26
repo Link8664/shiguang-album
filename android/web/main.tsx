@@ -106,6 +106,7 @@ import './theme.css';
 import './skeuomorphicThemes.css';
 import './photoContext.css';
 import './applePolish.css';
+import './bookTheme.css';
 
 declare global { interface Window { albumBack?: () => boolean } }
 const newestDemo = [...localDemoPhotos].reverse();
@@ -2670,7 +2671,7 @@ function App() {
     }}/>;
   const discoveryProgress = discoverySeparate ? discoveryReader.current?.progress() : coordinateProgress;
   const discoveryPage = discoveryOpen && <div className="discovery-wrapper" inert={panel || cacheOpen || Boolean(shareSource)}>
-    <DiscoveryPage photos={resolvedDiscovery} geoState={discoveryReadError ? { ...geoState, error: '部分照片读取失败' } : geoState}
+    <DiscoveryPage skin={skin} photos={resolvedDiscovery} geoState={discoveryReadError ? { ...geoState, error: '部分照片读取失败' } : geoState}
       geoAvailable={Boolean(access?.allowed && access.location && allAlbum)} albumLoading={discoveryBusy}
       photosPending={Boolean(discoveryProgress && discoveryProgress.resolved < discoveryProgress.total && !scanPaused && !positionError && !discoveryError)}
       onBack={() => setDiscoveryOpen(false)} onSettings={openSettings} onSelectGeo={selectGeoAlbum}

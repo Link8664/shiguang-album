@@ -401,6 +401,109 @@
   box-shadow: 0 18px 46px rgb(0 0 0 / .62), inset 0 1.5px 0 rgb(255 255 255 / .24);
 }
 
+/* 9. WOODCUT FOLIO (朝花书衣): Book-paper press + amber sun + indigo peaks + cinnabar chop */
+.theme-fx--book {
+  background: rgb(247 244 235 / .94);
+}
+:root[data-color-scheme='dark'] .theme-fx--book {
+  background: rgb(22 21 19 / .95);
+}
+.theme-fx__book-sun {
+  position: absolute;
+  width: 52vmin;
+  height: 52vmin;
+  border-radius: 50%;
+  background: #e5a238;
+  transform: translateY(-6vmin);
+  animation: tfx-book-sun 620ms cubic-bezier(.22, 1, .36, 1) forwards;
+}
+@keyframes tfx-book-sun {
+  0% { transform: translateY(10vmin) scale(.5); opacity: 0; }
+  40% { transform: translateY(-6vmin) scale(1); opacity: .94; }
+  80% { transform: translateY(-6vmin) scale(1); opacity: .94; }
+  100% { transform: translateY(-10vmin) scale(1.06); opacity: 0; }
+}
+.theme-fx__book-peaks {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 44%;
+  background:
+    linear-gradient(156deg, transparent 42%, #425e69 42.5% 100%) left/56% 100% no-repeat,
+    linear-gradient(204deg, transparent 38%, #425e69 38.5% 100%) right/58% 100% no-repeat,
+    linear-gradient(180deg, transparent 62%, #697b60 62% 100%);
+  animation: tfx-book-peaks 620ms cubic-bezier(.22, 1, .36, 1) forwards;
+}
+@keyframes tfx-book-peaks {
+  0% { transform: translateY(28%); opacity: 0; }
+  42% { transform: translateY(0%); opacity: .94; }
+  82% { transform: translateY(0%); opacity: .94; }
+  100% { transform: translateY(10%); opacity: 0; }
+}
+.theme-fx__book-plaque {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 14px 28px;
+  background: #25231f;
+  color: #f7f4eb;
+  border-radius: 2px;
+  box-shadow: 0 12px 32px rgb(37 35 31 / .26);
+  animation: tfx-book-plaque 620ms cubic-bezier(.22, 1, .36, 1) both;
+}
+:root[data-color-scheme='dark'] .theme-fx__book-plaque {
+  background: #ece6d8;
+  color: #161513;
+}
+.theme-fx__book-plaque strong {
+  font-family: "Shiguang Memory Serif", "Noto Serif SC", serif;
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: .16em;
+}
+.theme-fx__book-plaque small {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: .24em;
+  opacity: .72;
+}
+@keyframes tfx-book-plaque {
+  0% { transform: translateY(10px) scale(.94); opacity: 0; }
+  32% { transform: translateY(0) scale(1); opacity: 1; }
+  80% { transform: translateY(0) scale(1); opacity: 1; }
+  100% { transform: translateY(-6px) scale(.98); opacity: 0; }
+}
+.theme-fx__book-chop {
+  position: relative;
+  z-index: 4;
+  margin-top: 14px;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 2px;
+  background: #ac392d;
+  color: #f7f4eb;
+  font-family: "Shiguang Memory Serif", "Noto Serif SC", serif;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+  writing-mode: vertical-rl;
+  letter-spacing: .06em;
+  transform: rotate(-4deg);
+  animation: tfx-book-chop 620ms cubic-bezier(.22, 1.25, .36, 1) both;
+}
+@keyframes tfx-book-chop {
+  0%, 26% { transform: scale(1.75) rotate(-10deg); opacity: 0; }
+  48% { transform: scale(1) rotate(-4deg); opacity: 1; }
+  82% { transform: scale(1) rotate(-4deg); opacity: 1; }
+  100% { transform: scale(.92) rotate(-4deg); opacity: 0; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .theme-fx,
   .theme-fx * {

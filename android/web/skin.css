@@ -79,6 +79,33 @@
   box-shadow: 0 3px 8px rgb(15 23 42 / .12), inset 0 1px 0 #fff;
 }
 
+/* Book Woodcut Folio (朝花书衣) */
+.sp-art--book {
+  background: #f7f4eb;
+  border-color: rgb(37 35 31 / .22);
+}
+.sp-bk-sun {
+  position: absolute; top: 3px; left: 50%; width: 14px; height: 14px;
+  transform: translateX(-50%); border-radius: 999px; background: #e5a238;
+}
+.sp-bk-peaks {
+  position: absolute; inset: auto 0 0; height: 15px;
+  background:
+    linear-gradient(150deg, transparent 42%, #425e69 43% 100%) left/56% 100% no-repeat,
+    linear-gradient(212deg, transparent 40%, #425e69 41% 100%) right/58% 100% no-repeat,
+    linear-gradient(180deg, transparent 58%, #697b60 58% 100%);
+}
+.sp-bk-road {
+  position: absolute; left: 50%; bottom: 0; width: 4px; height: 12px;
+  transform: translateX(-50%) skewX(-16deg);
+  border-radius: 99px 99px 0 0;
+  background: #ac392d;
+}
+.sp-bk-seal {
+  position: absolute; top: 3px; right: 3px; width: 6px; height: 6px;
+  border-radius: 1px; background: #ac392d;
+}
+
 /* Vintage */
 .sp-art--vintage { background:linear-gradient(160deg, #f6ead4, #e3d0b0); display:flex; }
 .sp-vt-spine {

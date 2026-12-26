@@ -14,6 +14,7 @@ import useMemoryHomeGestures from './useMemoryHomeGestures';
 import type { CardHapticCue } from './haptics';
 import type { Skin } from './skin';
 import GameBoyConsole from './GameBoyConsole';
+import { BookCoverStage } from './BookCoverStage';
 import {
   DeLoreanStage, NixieDivergenceStage, PolaroidCameraStage, PortalGunStage, VintageAlbumStage,
 } from './TimeMachineThemes';
@@ -206,7 +207,7 @@ export default function RandomPhotoHome({ source, catalog, filter, skin, preferr
 
   const gbConsole = skin === 'gameboy' && !wall && !feedMode;
   const customStage = !wall && !feedMode && (
-    skin === 'vintage' || skin === 'polaroid' || skin === 'nixie' || skin === 'delorean' || skin === 'portal'
+    skin === 'book' || skin === 'vintage' || skin === 'polaroid' || skin === 'nixie' || skin === 'delorean' || skin === 'portal'
   );
   const prevSelected = index > 0 ? visibleOrder[index - 1] : visibleOrder[visibleOrder.length - 1];
   const stageProps = {
@@ -241,7 +242,7 @@ export default function RandomPhotoHome({ source, catalog, filter, skin, preferr
           {activeGroup && <span className="memory-wall__group-size">{tx(locale, 'home.photosCountFull', { n: activeGroup.photos.length.toLocaleString() })}</span>}
         </div>
       </div>
-      {activeGroup && (poem || (skin && skin !== 'warm' && skin !== 'glass' && skin !== 'vintage')) && (
+      {activeGroup && (poem || (skin && skin !== 'warm' && skin !== 'glass' && skin !== 'book' && skin !== 'vintage')) && (
         <DayPoetry key={activeGroup.id} poem={poem} skin={skin} photo={poemPhoto ?? activeGroup.photos[0]}/>
       )}
       <div className="random-photo-home__tools">
@@ -311,6 +312,12 @@ export default function RandomPhotoHome({ source, catalog, filter, skin, preferr
         onOpenTrail={onTrail}
         onSettings={onSettings}
         onHaptic={onHaptic}
+      />
+    ) : skin === 'book' ? (
+      <BookCoverStage
+        {...stageProps}
+        poem={selected ? poemFor(selected) : undefined}
+        onSwitchToFeed={() => switchHomeMode('feed')}
       />
     ) : skin === 'vintage' ? (
       <VintageAlbumStage {...stageProps} />

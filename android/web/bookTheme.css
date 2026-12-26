@@ -1,0 +1,914 @@
+/* ============================================================================
+ * Flagship C: 朝花书衣 (Woodcut Folio) — [data-skin='book']
+ * Inspired by Lu Xun's 1920s book typography, Tao Yuanqing's woodblock covers
+ * (1928 Zhaohua Xishi), and Republic-era Chinese cartography.
+ *
+ * Principles:
+ *  - Book-paper ivory (#F7F4EB) & Pine-soot ink (#25231F)
+ *  - Cinnabar red (#AC392D) strictly reserved for trails, active state & seals
+ *  - Woodcut amber (#E5A238), indigo (#425E69), moss (#697B60) for low-frequency art
+ *  - Crisp 1px ink hairlines, generous whitespace, zero heavy drop shadows or fake grime
+ * ============================================================================ */
+
+/* ---------- Shared Book Typography Tokens (Plaque & Seal) ---------- */
+.book-plaque {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 10px 5px;
+  border-radius: 2px;
+  background: var(--book-ink, #25231f);
+  color: var(--book-paper, #f7f4eb);
+  font-family: "Shiguang Memory Serif", "Noto Serif SC", "Songti SC", serif;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: .14em;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+
+.book-seal {
+  display: inline-grid;
+  place-items: center;
+  padding: 4px 3px;
+  min-width: 24px;
+  min-height: 30px;
+  border-radius: 2px;
+  background: var(--book-cinnabar, #ac392d);
+  color: #f7f4eb;
+  font-family: "Shiguang Memory Serif", "Noto Serif SC", "Songti SC", serif;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.05;
+  writing-mode: vertical-rl;
+  letter-spacing: .08em;
+  user-select: none;
+}
+
+/* ---------- 1. Home Editorial Stage (BookCoverStage) ---------- */
+.book-stage {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  width: 100%;
+  height: 100dvh;
+  background: var(--book-paper, #f7f4eb);
+  color: var(--book-ink, #25231f);
+  overflow: hidden;
+}
+
+.book-stage__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: calc(10px + var(--app-safe-top, 0px)) 20px 10px;
+  border-bottom: 1px solid var(--book-hairline, rgb(37 35 31 / .15));
+}
+
+.book-stage__brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.book-stage__issue {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--app-muted);
+  letter-spacing: .04em;
+}
+
+.book-stage__issue em {
+  font-style: normal;
+  font-size: 11.5px;
+  opacity: .72;
+}
+
+.book-stage__header-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.book-stage__icon-btn {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border: 1px solid var(--book-hairline, rgb(37 35 31 / .15));
+  border-radius: 3px;
+  background: transparent;
+  color: var(--book-ink, #25231f);
+  transition: background 160ms ease, transform 160ms ease;
+}
+
+.book-stage__icon-btn:active {
+  background: var(--app-control-fill);
+  transform: scale(.93);
+}
+
+.book-stage__main {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 0;
+  padding: 14px 20px 10px;
+  overflow: hidden;
+  touch-action: pan-y;
+}
+
+.book-stage__sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: min(100%, 420px);
+  margin: 0 auto;
+  transition: transform 220ms cubic-bezier(.22, 1, .36, 1);
+}
+
+.book-stage__frame-wrap {
+  position: relative;
+  width: 100%;
+}
+
+.book-stage__frame {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 4.45;
+  max-height: calc(100dvh - 300px);
+  padding: 5px;
+  border: 1px solid var(--book-hairline, rgb(37 35 31 / .18));
+  border-radius: 2px;
+  background: var(--app-surface-raised, #fbf9f3);
+  overflow: hidden;
+  text-align: left;
+}
+
+.book-stage__frame img,
+.book-stage__frame video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 1px;
+}
+
+.book-stage__seal {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 3;
+  transform: rotate(-3deg);
+  box-shadow: 0 2px 6px rgb(37 35 31 / .22);
+  pointer-events: none;
+}
+
+.book-stage__video-tag {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 7px;
+  border-radius: 2px;
+  background: rgb(37 35 31 / .82);
+  color: #f7f4eb;
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.book-stage__caption {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 2px;
+}
+
+.book-stage__title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.book-stage__title {
+  margin: 0;
+  font-family: "Shiguang Memory Serif", "Noto Serif SC", "Songti SC", serif;
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: .04em;
+  color: var(--book-ink, #25231f);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.book-stage__pager {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--book-hairline, rgb(37 35 31 / .18));
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+
+.book-stage__pager button {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 30px;
+  border: 0;
+  background: transparent;
+  color: var(--book-ink, #25231f);
+}
+
+.book-stage__pager button + button {
+  border-left: 1px solid var(--book-hairline, rgb(37 35 31 / .18));
+}
+
+.book-stage__pager button:active {
+  background: var(--app-control-fill);
+}
+
+.book-stage__meta {
+  margin: 0;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--app-muted);
+  letter-spacing: .02em;
+}
+
+.book-stage__verse {
+  margin: 4px 0 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--book-hairline, rgb(37 35 31 / .14));
+  font-family: "Shiguang Verse Serif", "Shiguang Memory Serif", serif;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--book-ink, #25231f);
+  opacity: .84;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.book-stage__empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  width: min(100%, 340px);
+  margin: 0 auto;
+  text-align: center;
+  color: var(--app-muted);
+}
+
+.book-stage__empty-art {
+  width: 100%;
+  height: 180px;
+  border: 1px solid var(--book-hairline, rgb(37 35 31 / .16));
+  border-radius: 2px;
+}
+
+.book-stage__footer {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  padding: 6px 8px calc(8px + var(--app-safe-bottom, 0px));
+  border-top: 1px solid var(--book-hairline, rgb(37 35 31 / .16));
+  background: var(--book-paper, #f7f4eb);
+}
+
+.book-stage__footer button {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 46px;
+  padding: 4px 2px;
+  border: 0;
+  background: transparent;
+  color: var(--book-ink, #25231f);
+  font-size: 11px;
+  font-weight: 600;
+  opacity: .76;
+  transition: color 160ms ease, opacity 160ms ease;
+}
+
+.book-stage__footer button[data-active='true'],
+.book-stage__footer button:active {
+  color: var(--book-cinnabar, #ac392d);
+  opacity: 1;
+}
+
+.book-stage__footer button[data-active='true']::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  width: 20px;
+  height: 2px;
+  background: var(--book-cinnabar, #ac392d);
+}
+
+/* ---------- 2. Douyin-Style MemoryFeed Adaptation ---------- */
+:root[data-skin='book'] .memory-feed__icon-btn {
+  border-radius: 3px;
+  border-color: rgb(247 244 235 / .28);
+  background: rgb(37 35 31 / .68);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+:root[data-skin='book'] .memory-feed__filter-pill {
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  padding: 5px 8px 6px;
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  color: rgb(247 244 235 / .74);
+  font-family: "Shiguang Memory Serif", "Noto Serif SC", serif;
+  font-size: 13.5px;
+  letter-spacing: .04em;
+}
+
+:root[data-skin='book'] .memory-feed__filter-pill[data-active='true'] {
+  border-bottom-color: var(--book-cinnabar, #ac392d);
+  background: transparent;
+  color: #f7f4eb;
+  font-weight: 700;
+}
+
+:root[data-skin='book'] .memory-feed__kind-pill {
+  border-radius: 2px;
+  border-color: rgb(247 244 235 / .24);
+  background: rgb(37 35 31 / .82);
+  color: #f7f4eb;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+:root[data-skin='book'] .memory-feed__kind-pill[data-kind='day'],
+:root[data-skin='book'] .memory-feed__kind-pill[data-kind='city'],
+:root[data-skin='book'] .memory-feed__kind-pill[data-kind='region'] {
+  background: var(--book-cinnabar, #ac392d);
+  border-color: transparent;
+  color: #f7f4eb;
+}
+
+:root[data-skin='book'] .memory-feed__counter {
+  border-radius: 2px;
+  background: rgb(37 35 31 / .76);
+  border-color: rgb(247 244 235 / .22);
+  color: #f7f4eb;
+}
+
+:root[data-skin='book'] .memory-feed__rail-icon {
+  border-radius: 3px;
+  background: rgb(37 35 31 / .68);
+  border-color: rgb(247 244 235 / .24);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow: none;
+}
+
+:root[data-skin='book'] .memory-feed__rail-btn--group .memory-feed__rail-icon {
+  background: var(--book-cinnabar, #ac392d);
+  border-color: rgb(247 244 235 / .32);
+}
+
+:root[data-skin='book'] .memory-feed__rail-badge {
+  border-radius: 2px;
+  background: #f7f4eb;
+  color: #25231f;
+}
+
+:root[data-skin='book'] .memory-feed__video-fill,
+:root[data-skin='book'] .memory-feed__segment[data-active='true'] {
+  background: var(--book-cinnabar, #ac392d);
+  box-shadow: none;
+}
+
+:root[data-skin='book'] .memory-feed__video-fill::after {
+  background: #f7f4eb;
+  border: 1.5px solid var(--book-cinnabar, #ac392d);
+}
+
+:root[data-skin='book'] .memory-feed__scrub-readout {
+  border-radius: 2px;
+  background: #25231f;
+  color: #f7f4eb;
+  border-color: rgb(247 244 235 / .22);
+}
+
+/* ---------- 3. Map Album, Controls, Photo Bubbles & Trail Playback ---------- */
+:root[data-skin='book'] .native-map-tools {
+  background: var(--book-paper, #f7f4eb);
+  border-bottom: 1px solid var(--book-hairline, rgb(37 35 31 / .15));
+}
+
+:root[data-skin='book'] .native-map-island,
+:root[data-skin='book'] .native-map-search-pill,
+:root[data-skin='book'] .native-map-tools button,
+:root[data-skin='book'] .map-tools button {
+  border-radius: 3px;
+  background: var(--book-paper, #f7f4eb);
+  border: 1px solid var(--book-hairline, rgb(37 35 31 / .18));
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  color: var(--book-ink, #25231f);
+}
+
+:root[data-skin='book'] .photo-sheet {
+  border-radius: 0;
+  border-top: 1px solid var(--book-hairline, rgb(37 35 31 / .18));
+  background: var(--book-paper, #f7f4eb);
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+:root[data-skin='book'] .photo-sheet__header h1,
+:root[data-skin='book'] .photo-sheet__header strong {
+  font-family: "Shiguang Memory Serif", "Noto Serif SC", serif;
+  letter-spacing: .04em;
+}
+
+:root[data-skin='book'] .day-heading {
+  background: var(--book-paper, #f7f4eb);
+  border-bottom: 1px solid var(--book-hairline, rgb(37 35 31 / .12));
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  font-family: "Shiguang Memory Serif", "Noto Serif SC", serif;
+}
+
+:root[data-skin='book'] .map-photo-bubble {
+  border-radius: 3px;
+  border: 2.5px solid #f7f4eb;
+  box-shadow: 0 3px 10px rgb(37 35 31 / .22);
+}
+
+:root[data-skin='book'] .map-photo-bubble img,
+:root[data-skin='book'] .map-photo-bubble video {
+  border-radius: 1px;
+}
+
+:root[data-skin='book'] .playback-dock,
+:root[data-skin='book'] .trail-controls,
+:root[data-skin='book'] .trail-dock {
+  border-radius: 0;
+  border-top: 1px solid var(--book-hairline, rgb(37 35 31 / .18));
+  background: var(--book-paper, #f7f4eb);
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+:root[data-skin='book'] .playback-dock .play-toggle,
+:root[data-skin='book'] .trail-play-button {
+  background: var(--book-ink, #25231f);
+  color: var(--book-paper, #f7f4eb);
+  border-radius: 999px;
+  box-shadow: none;
+}
+
+:root[data-skin='book'] .trail-progress input[type='range'],
+:root[data-skin='book'] .playback-dock input[type='range'] {
+  accent-color: var(--book-cinnabar, #ac392d);
+}
+
+/* ---------- 4. PhotoViewer (Book Folio Plate + Cinnabar Seals) ---------- */
+.photo-viewer[data-skin-viewer='book'] {
+  --viewer-surface: #f7f4eb;
+  background: #f7f4eb;
+  color: #25231f;
+}
+:root[data-color-scheme='dark'] .photo-viewer[data-skin-viewer='book'] {
+  --viewer-surface: #161513;
+  background: #161513;
+  color: #ece6d8;
+}
+.photo-viewer[data-skin-viewer='book'] .photo-viewer__ambient {
+  display: none;
+}
+.photo-viewer[data-skin-viewer='book'] .photo-viewer__topbar {
+  background: var(--book-paper, #f7f4eb);
+  border-bottom: 1px solid var(--book-hairline, rgb(37 35 31 / .15));
+  color: var(--book-ink, #25231f);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.photo-viewer[data-skin-viewer='book'] .photo-viewer__icon,
+.photo-viewer[data-skin-viewer='book'] .photo-viewer__layer-toggle {
+  color: var(--book-ink, #25231f);
+  background: transparent;
+  border: 1px solid var(--book-hairline, rgb(37 35 31 / .18));
+  border-radius: 3px;
+}
+.photo-viewer[data-skin-viewer='book'] .photo-viewer__position {
+  color: var(--app-muted);
+  font-variant-numeric: tabular-nums;
+}
+.photo-viewer[data-skin-viewer='book']:not(.photo-viewer--immersive) .photo-viewer__image {
+  padding: 6px;
+  background: var(--app-surface-raised, #fbf9f3);
+  border: 1px solid var(--book-hairline, rgb(37 35 31 / .18));
+  border-radius: 2px;
+  box-shadow: none;
+}
+.photo-viewer[data-skin-viewer='book'] .photo-viewer__details {
+  background: var(--book-paper, #f7f4eb);
+  border-top: 1px solid var(--book-hairline, rgb(37 35 31 / .16));
+  color: var(--book-ink, #25231f);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.photo-viewer[data-skin-viewer='book'] .photo-viewer__heading h2 {
+  font-family: "Shiguang Memory Serif", "Noto Serif SC", serif;
+  color: var(--book-ink, #25231f);
+  font-weight: 700;
+}
+.photo-viewer[data-skin-viewer='book'] .photo-viewer__location,
+.photo-viewer[data-skin-viewer='book'] .photo-context-date {
+  color: var(--app-muted);
+}
+.photo-viewer[data-skin-viewer='book'] .photo-viewer__scene-code,
+.photo-viewer[data-skin-viewer='book'] .photo-context-chip {
+  border-radius: 2px;
+  background: var(--book-cinnabar, #ac392d);
+  color: #f7f4eb;
+  border: 0;
+  font-family: "Shiguang Memory Serif", "Noto Serif SC", serif;
+  font-weight: 600;
+}
+.photo-viewer[data-skin-viewer='book'] .photo-viewer__day-button {
+  border-radius: 3px;
+  background: var(--book-ink, #25231f);
+  color: var(--book-paper, #f7f4eb);
+  box-shadow: none;
+}
+.photo-viewer[data-skin-viewer='book'] .photo-viewer__undo-bar {
+  border-radius: 2px;
+  background: var(--book-ink, #25231f);
+  color: var(--book-paper, #f7f4eb);
+  border: 0;
+}
+.photo-viewer[data-skin-viewer='book'] .photo-viewer__undo-bar button.is-accent {
+  border-radius: 2px;
+  background: var(--book-cinnabar, #ac392d);
+  color: #f7f4eb;
+}
+
+/* ---------- 5. Discovery & "拾光年鉴" Woodcut Yearbook ---------- */
+:root[data-skin='book'] .discovery-page,
+:root[data-skin='book'] .discovery-page header {
+  background: var(--book-paper, #f7f4eb);
+  color: var(--book-ink, #25231f);
+}
+
+:root[data-skin='book'] .discovery-page header {
+  border-bottom: 1px solid var(--book-hairline, rgb(37 35 31 / .15));
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+:root[data-skin='book'] .discovery-page h1,
+:root[data-skin='book'] .discovery-page h2 {
+  font-family: "Shiguang Memory Serif", "Noto Serif SC", serif;
+  font-weight: 700;
+  letter-spacing: .04em;
+}
+
+:root[data-skin='book'] .discovery-card,
+:root[data-skin='book'] .discovery-memory-card {
+  border-radius: 2px;
+  border: 0;
+  border-bottom: 1px solid var(--book-hairline, rgb(37 35 31 / .15));
+  background: transparent;
+  box-shadow: none;
+}
+
+.discovery-year-card--book {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px 18px 20px;
+  border-radius: 2px;
+  border: 1px solid var(--book-hairline, rgb(37 35 31 / .18));
+  background: var(--book-paper, #f7f4eb);
+  box-shadow: none;
+}
+
+.book-yearbook__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.book-yearbook__plaque {
+  font-size: 15px;
+  padding: 5px 12px 6px;
+}
+
+.book-yearbook__share {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--book-hairline, rgb(37 35 31 / .18));
+  border-radius: 2px;
+  background: transparent;
+  color: var(--book-ink, #25231f);
+}
+
+.book-yearbook__hero {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+}
+
+.book-yearbook__year-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.book-yearbook__year {
+  font-family: "Shiguang Memory Serif", Georgia, "Noto Serif SC", serif;
+  font-size: 52px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -.01em;
+  font-variant-numeric: tabular-nums;
+  color: var(--book-ink, #25231f);
+}
+
+.book-yearbook__seal {
+  min-width: 26px;
+  min-height: 36px;
+  font-size: 11px;
+  transform: rotate(-2deg);
+}
+
+.book-yearbook__art {
+  width: 100%;
+  height: 196px;
+  display: block;
+  border-radius: 2px;
+  border: 1px solid var(--book-hairline, rgb(37 35 31 / .14));
+}
+
+.book-yearbook__metrics {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  padding: 8px 0 4px;
+  border-top: 1px solid var(--book-hairline, rgb(37 35 31 / .14));
+}
+
+.book-yearbook__metrics > div {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+
+.book-yearbook__metrics > div + div {
+  border-left: 1px solid var(--book-hairline, rgb(37 35 31 / .15));
+}
+
+.book-yearbook__metrics b {
+  font-family: "Shiguang Memory Serif", Georgia, serif;
+  font-size: 24px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+  color: var(--book-ink, #25231f);
+}
+
+.book-yearbook__metrics small {
+  font-size: 12px;
+  color: var(--app-muted);
+}
+
+.book-yearbook__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.book-yearbook__cta {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 2px;
+  background: var(--book-ink, #25231f);
+  color: var(--book-paper, #f7f4eb);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: .06em;
+}
+
+.book-yearbook__secondary {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--book-hairline, rgb(37 35 31 / .22));
+  border-radius: 2px;
+  background: transparent;
+  color: var(--book-ink, #25231f);
+}
+
+/* ---------- 6. CardTidySheet Ledger (书账风格整理统计) ---------- */
+:root[data-skin='book'] .card-tidy-dialog {
+  border-radius: 4px;
+  border: 1px solid var(--book-hairline, rgb(37 35 31 / .24));
+  background: var(--book-paper, #f7f4eb);
+  box-shadow: 0 16px 40px rgb(37 35 31 / .18);
+}
+
+:root[data-skin='book'] .card-tidy-dialog[data-tab='stats'] {
+  background: var(--book-paper, #f7f4eb);
+}
+
+:root[data-skin='book'] .card-tidy-header {
+  background: var(--book-paper, #f7f4eb);
+  border-bottom: 1px solid var(--book-hairline, rgb(37 35 31 / .14));
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+:root[data-skin='book'] .card-tidy-tabs {
+  gap: 0;
+  padding: 0 18px;
+  border-bottom: 1px solid var(--book-hairline, rgb(37 35 31 / .16));
+}
+
+:root[data-skin='book'] .card-tidy-tabs button {
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--app-muted);
+}
+
+:root[data-skin='book'] .card-tidy-tabs button[aria-selected='true'] {
+  border-bottom-color: var(--book-cinnabar, #ac392d);
+  background: transparent;
+  color: var(--book-ink, #25231f);
+}
+
+:root[data-skin='book'] .tidy-stats-stack {
+  --tidy-blue: var(--book-indigo, #425e69);
+  --tidy-red: var(--book-cinnabar, #ac392d);
+  --tidy-lime: var(--book-amber, #e5a238);
+}
+
+:root[data-skin='book'] .tidy-hero-banner {
+  border-radius: 2px;
+  background: var(--book-ink, #25231f);
+  border: 0;
+  color: var(--book-paper, #f7f4eb);
+  box-shadow: none;
+}
+
+:root[data-skin='book'] .tidy-hero-banner strong {
+  color: var(--book-paper, #f7f4eb);
+  font-style: normal;
+  letter-spacing: .12em;
+}
+
+:root[data-skin='book'] .tidy-hero-banner span {
+  border-radius: 2px;
+  background: var(--book-cinnabar, #ac392d);
+  border: 0;
+  color: #f7f4eb;
+}
+
+:root[data-skin='book'] .tidy-bento-card {
+  border-radius: 2px;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--book-hairline, rgb(37 35 31 / .15));
+  padding: 12px 4px 14px;
+  box-shadow: none;
+}
+
+:root[data-skin='book'] .tidy-metric strong,
+:root[data-skin='book'] .tidy-space-total {
+  font-family: "Shiguang Memory Serif", Georgia, serif;
+}
+
+/* ---------- 7. Layered Settings Page (Book Table of Contents) ---------- */
+:root[data-skin='book'] .settings-page,
+:root[data-skin='book'] .settings-page > header {
+  background: var(--book-paper, #f7f4eb);
+}
+
+:root[data-skin='book'] .settings-page > header {
+  border-bottom: 1px solid var(--book-hairline, rgb(37 35 31 / .16));
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+:root[data-skin='book'] .settings-page > header strong {
+  font-family: "Shiguang Memory Serif", "Noto Serif SC", serif;
+  letter-spacing: .06em;
+}
+
+:root[data-skin='book'] .settings-group {
+  border-radius: 2px;
+  border: 0;
+  border-bottom: 1px solid var(--book-hairline, rgb(37 35 31 / .16));
+  background: transparent;
+  box-shadow: none;
+}
+
+:root[data-skin='book'] .settings-group__icon {
+  border-radius: 2px;
+  background: var(--book-ink, #25231f) !important;
+  color: var(--book-paper, #f7f4eb) !important;
+  box-shadow: none !important;
+}
+
+:root[data-skin='book'] .settings-group__titles strong {
+  font-family: "Shiguang Memory Serif", "Noto Serif SC", serif;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+:root[data-skin='book'] .skin-card {
+  border-radius: 3px;
+  background: var(--book-paper, #f7f4eb);
+  border-color: var(--book-hairline, rgb(37 35 31 / .18));
+}
+
+:root[data-skin='book'] .skin-card.is-active {
+  border-color: var(--book-cinnabar, #ac392d);
+  background: rgb(172 57 45 / .07);
+  box-shadow: inset 0 0 0 1px var(--book-cinnabar, #ac392d);
+}
+
+:root[data-skin='book'] .skin-picker__segmented {
+  border-radius: 3px;
+  border: 1px solid var(--book-hairline, rgb(37 35 31 / .16));
+  background: var(--app-control-fill);
+}
+
+:root[data-skin='book'] .skin-picker__seg-thumb {
+  border-radius: 2px;
+  box-shadow: none;
+  border: 1px solid var(--book-hairline, rgb(37 35 31 / .14));
+}
+
+/* Keep crisp 48x28 switch geometry without knob overflow */
+:root[data-skin='book'] .native-setting-row input[type=checkbox]:checked,
+:root[data-skin='book'] .map-option input[type=checkbox]:checked,
+:root[data-skin='book'] .context-switch input[type=checkbox]:checked {
+  background: var(--book-cinnabar, #ac392d);
+}
+
+:root[data-skin='book'] .memory-wall__header {
+  background: var(--book-paper, #f7f4eb);
+  border-bottom: 1px solid var(--book-hairline, rgb(37 35 31 / .15));
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+:root[data-skin='book'] .memory-wall__filters button {
+  border-radius: 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+}
+
+:root[data-skin='book'] .memory-wall__filters button[aria-pressed='true'] {
+  border-bottom-color: var(--book-cinnabar, #ac392d);
+  color: var(--book-cinnabar, #ac392d);
+  background: transparent;
+}

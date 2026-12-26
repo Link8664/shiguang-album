@@ -28,6 +28,7 @@ const EXTRA_ZH_CN = {
 
   'skin.badge.warm': '温润人文',
   'skin.badge.glass': '极简通透',
+  'skin.badge.book': '版画·舆图',
   'skin.badge.vintage': '硫酸纸·邮戳',
   'skin.badge.polaroid': '快门吐片显影',
   'skin.badge.gameboy': '掌机·贪吃蛇',
@@ -37,6 +38,7 @@ const EXTRA_ZH_CN = {
 
   'skin.desc.warm': '温润象牙纸感、墨绿克制点缀与衬线排版美学',
   'skin.desc.glass': '纯净冷白与暗夜纯黑，高透折射液态玻璃浮岛',
+  'skin.desc.book': '书纸白与松烟墨，民国装帧反白字标、套色版画与朱砂行迹',
   'skin.desc.vintage': '皮质书脊、半透硫酸纸、城市邮戳与火漆翻页',
   'skin.desc.polaroid': 'SX-70 复古机身，按快门吐片并在镜头下慢慢显影',
   'skin.desc.gameboy': '经典 DMG-01 掌机按键与贪吃蛇像素地图足迹',
@@ -356,6 +358,7 @@ const EXTRA_ZH_TW: Record<ExtraI18nKey, string> = {
 
   'skin.badge.warm': '溫潤人文',
   'skin.badge.glass': '極簡通透',
+  'skin.badge.book': '版畫·輿圖',
   'skin.badge.vintage': '硫酸紙·郵戳',
   'skin.badge.polaroid': '快門吐片顯影',
   'skin.badge.gameboy': '掌機·貪食蛇',
@@ -365,6 +368,7 @@ const EXTRA_ZH_TW: Record<ExtraI18nKey, string> = {
 
   'skin.desc.warm': '溫潤象牙紙感、墨綠克制點綴與襯線排版美學',
   'skin.desc.glass': '純淨冷白與暗夜純黑，高透折射液態玻璃浮島',
+  'skin.desc.book': '書紙白與松煙墨，民國裝幀反白字標、套色版畫與朱砂行跡',
   'skin.desc.vintage': '皮質書脊、半透硫酸紙、城市郵戳與火漆翻頁',
   'skin.desc.polaroid': 'SX-70 復古機身，按快門吐片並在鏡頭下慢慢顯影',
   'skin.desc.gameboy': '經典 DMG-01 掌機按鍵與貪食蛇像素地圖足跡',
@@ -682,6 +686,7 @@ const EXTRA_EN: Record<ExtraI18nKey, string> = {
 
   'skin.badge.warm': 'Warm Editorial',
   'skin.badge.glass': 'Liquid Glass',
+  'skin.badge.book': 'Woodcut · Atlas',
   'skin.badge.vintage': 'Vellum · Stamp',
   'skin.badge.polaroid': 'SX-70 Develop',
   'skin.badge.gameboy': 'Handheld · Snake',
@@ -691,6 +696,7 @@ const EXTRA_EN: Record<ExtraI18nKey, string> = {
 
   'skin.desc.warm': 'Warm ivory paper, pine green accents & editorial serif craft',
   'skin.desc.glass': 'Crisp white & OLED black with translucent specular Liquid Glass islands',
+  'skin.desc.book': 'Book-paper ivory, pine soot ink, woodblock plates & cinnabar map trails',
   'skin.desc.vintage': 'Leather spine, translucent vellum, postmark & wax seal',
   'skin.desc.polaroid': 'Retro SX-70 instant camera with developing prints',
   'skin.desc.gameboy': 'Classic DMG-01 handheld controls & pixel snake trail',
@@ -1008,6 +1014,7 @@ const EXTRA_JA: Record<ExtraI18nKey, string> = {
 
   'skin.badge.warm': '温もり人文',
   'skin.badge.glass': '透明グラス',
+  'skin.badge.book': '版画・古地図',
   'skin.badge.vintage': '硫酸紙・消印',
   'skin.badge.polaroid': 'SX-70 現像',
   'skin.badge.gameboy': '携帯機・スネーク',
@@ -1017,6 +1024,7 @@ const EXTRA_JA: Record<ExtraI18nKey, string> = {
 
   'skin.desc.warm': 'アイボリーと深緑の温かみあるクラシックカードウォール',
   'skin.desc.glass': '純白と漆黒に浮かぶ高透過リキッドグラスの極簡デザイン',
+  'skin.desc.book': '書紙白と松煙墨、白抜き扁額と木版画・朱砂軌跡の装幀美学',
   'skin.desc.vintage': '革の背表紙、半透明トレーシング紙、消印と封蝋',
   'skin.desc.polaroid': 'レトロな SX-70 カメラとゆっくり現像される写真',
   'skin.desc.gameboy': 'DMG-01 風操作キーとスネーク軌跡マップ',
@@ -1334,6 +1342,7 @@ const EXTRA_KO: Record<ExtraI18nKey, string> = {
 
   'skin.badge.warm': '따뜻한 인문',
   'skin.badge.glass': '리퀴드 글래스',
+  'skin.badge.book': '판화 · 여지도',
   'skin.badge.vintage': '트레이싱지·소인',
   'skin.badge.polaroid': 'SX-70 현상',
   'skin.badge.gameboy': '휴대기·스네이크',
@@ -1343,6 +1352,7 @@ const EXTRA_KO: Record<ExtraI18nKey, string> = {
 
   'skin.desc.warm': '아이보리와 딥그린의 따뜻하고 클래식한 카드 월',
   'skin.desc.glass': '순백과 OLED 블랙 위의 투명한 리퀴드 글래스 플로팅 UI',
+  'skin.desc.book': '서지 백색과 송연먹, 흑백 명판·목판화 일러스트·주사 경로 미학',
   'skin.desc.vintage': '가죽 책등, 반투명 트레이싱지, 우편 소인과 왁스 실',
   'skin.desc.polaroid': '레트로 SX-70 카메라와 천천히 현상되는 인화 사진',
   'skin.desc.gameboy': 'DMG-01 감성 버튼과 픽셀 스네이크 발자취 지도',
