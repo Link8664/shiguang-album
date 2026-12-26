@@ -1,8 +1,8 @@
 <div align="center">
   <img src="public/touch-icon.png" width="104" height="104" alt="拾光相册图标" />
   <h1>拾光 · Shiguang Album</h1>
-  <p><strong>把照片、时间、足迹、天气与诗词装进同一幅地图的跨平台本机相册</strong></p>
-  <p>按地点与日期翻阅旧照 · 沿离线路网重走旅程 · 双指捏合展开当天相片墙 · 一键生成旅迹海报与视频</p>
+  <p><strong>把照片、视频、时间、足迹、天气与诗词装进同一幅地图的跨平台本机相册</strong></p>
+  <p>8 套「时光容器」拟物主题 · 抖音式垂直推荐流 · 原生视频全链路 · 上滑碎纸整理 · 离线路网回放 · 跨版本 Web 热更新</p>
 
   <p>
     <a href="https://github.com/Link8664/shiguang-album/releases/latest">
@@ -22,7 +22,8 @@
   <p>
     <a href="https://github.com/Link8664/shiguang-album/releases/latest"><strong>立即下载 Android APK</strong></a> ·
     <a href="#-界面预览">界面预览</a> ·
-    <a href="#-核心特性">核心特性</a> ·
+    <a href="#-8-套时光容器主题">时光容器主题</a> ·
+    <a href="#-特色功能亮点">特色功能</a> ·
     <a href="#-多底图引擎">多底图引擎</a> ·
     <a href="#-本地构建与开发">本地开发</a> ·
     <a href="#-开源协议">GPLv3 协议</a>
@@ -56,42 +57,74 @@
 
 ---
 
-## 🌟 核心特性
+## 🎨 8 套「时光容器」主题
+
+不止是简单的配色切换——每套主题均深度定制了**首页拟物交互舞台、专属切换转场动效、大图查看器装帧与台词/元素、以及轨迹回放视觉风格**，并全面支持 **跟随系统 / 浅色 / 深色** 配色模式切换：
+
+| 主题 | 标签 | 拟物交互、转场与专属特色 |
+| :--- | :---: | :--- |
+| **拾光原色** (`warm`) | 温润人文 | 象牙白与松墨绿的经典纸墨人文美学，柔和背景光晕与光学磨砂悬浮底栏。 |
+| **液态玻璃** (`glass`) | 极简通透 | 纯净冷白与暗夜纯黑，Apple 风格高透折射液态玻璃胶囊、弹簧微动效与分组设置卡片。 |
+| **怀旧手账** (`vintage`) | 硫酸纸 · 邮戳 | 复古皮质书脊与城市邮戳；独创**半透硫酸纸遮罩**与**仿真书页卷角 3D 翻页动画**，全屏任意位置左右滑动翻阅。 |
+| **拍立得** (`polaroid`) | 快门吐片显影 | 复刻 SX-70 经典机身与彩虹色带，按下快门「吐片」并在镜头下缓缓曝光显影，大图配复古相纸白框。 |
+| **Game Boy** (`gameboy`) | 掌机 · 贪吃蛇 | 经典 DMG-01 灰绿点阵像素屏 + 可交互方向键/A·B 按键操控翻图；**轨迹回放变身复古像素贪吃蛇模式**，每经过一站蛇身加长一格。 |
+| **世界线仪** (`nixie`) | 辉光管 · 闪回 | 拟真发光 Nixie 辉光管变动率数字、CRT 扫描线质感、世界线跃迁闪回动效与专属台词氛围。 |
+| **回到未来** (`delorean`) | 88 MPH 火焰 | DMC-12 三排时间电路（目标/当前/上次）、通量电容器脉冲与 88 MPH 电弧火焰穿越转场。 |
+| **传送门枪** (`portal`) | 虫洞漩涡 | 荧光传送液玻璃管、维度编号刻度与螺旋虫洞吞吐切换特效。 |
+
+---
+
+## 🌟 特色功能亮点
 
 <table>
   <tr>
     <td width="50%" valign="top">
-      <h3>🃏 随机回忆卡片墙 · 双指捏合 · 古诗词</h3>
+      <h3>📱 抖音式垂直推荐流 · 图组横滑</h3>
       <ul>
-        <li><strong>沉浸卡片首页</strong>：按地点与日期智能抽取回忆卡片，支持横滑切换、下拉刷新与一键直达当天足迹。</li>
-        <li><strong>双指捏合照片墙</strong>：卡片页或大图预览双指捏合，平滑缩进当天完整相片墙，支持<strong>叠影双曝</strong>浏览。</li>
-        <li><strong>15,663 首离线古诗词</strong>：含 11,731 首宋词，按季节、天气与城市智能配词，竖排衬线背景并支持离线读全文。</li>
+        <li><strong>沉浸竖屏刷图</strong>：首页右上角极简图标一键在「卡片」与「推荐流」之间切换，亦可在「设置 → 启动首页」设为冷启动直达推荐流。</li>
+        <li><strong>同日 / 同城 / 同省图组</strong>：自动将同一天、同一城市、同一省份的照片与视频聚合成<strong>可左右滑动的图组</strong>，顶部支持按全部/同日/城市/省份筛选，底部配分段指示条与视频进度条。</li>
+        <li><strong>窗口化流畅滚动</strong>：上下全屏强制吸附并仅挂载相邻屏，数千张相册也能保持 60fps 低内存与线性马达微震动。</li>
       </ul>
     </td>
     <td width="50%" valign="top">
-      <h3>🗺️ 多底图引擎 · 离线路网回放</h3>
+      <h3>🎬 本地视频全链路 · 地图与卡片直播</h3>
       <ul>
-        <li><strong>多平台自由切换底图</strong>：内置离线轮廓底图，支持 <strong>谷歌地图、高德地图、Apple MapKit</strong>，标准/卫星样式一键切换。</li>
-        <li><strong>内置 BRouter 离线步行/驾车算路</strong>：无需联网或消耗路径 API 配额，本机离线还原真实沿街轨迹，跨城自动平滑拉远转场。</li>
-        <li><strong>全平台桌面小组件</strong>：Android 与 iOS 17+ 桌面足迹地图小组件，点击直达对应相册、时段或区域。</li>
+        <li><strong>原生视频索引与流式播放</strong>：Android 端接入 <code>MediaStore.Video</code> 扫描、封面帧解码、ISO 6709 视频定位解析及支持 <code>HTTP 206 Range</code> 断点拖拽的本地视频流。</li>
+        <li><strong>全场景无缝呈现</strong>：<strong>推荐流</strong>自动循环播放配底部拖拽进度条与静音键；<strong>随机卡片</strong>与<strong>离线地图气泡</strong>静音预览播放；原生高德/谷歌地图气泡带视频角标，点击直达大图带声播放。</li>
       </ul>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <h3>🌧️ 镜头感天气特效 · 日出日落 · 历年今日</h3>
+      <h3>🗑️ 上滑碎纸机清理 · Bento 整理统计</h3>
       <ul>
-        <li><strong>摄影级天气动效</strong>：雨天模拟镜头折射水珠、重力滑落水痕与玻璃撞击水花；雪天焦外柔光、晴天光学光晕与多层体积雾。</li>
-        <li><strong>时间与天气记忆</strong>：自动关联拍摄当日的逐小时天气、日出日落、传统节气/节日与系统日历生日，支持按天气多选筛选。</li>
-        <li><strong>回忆维度</strong>：「历年今日」「地点相册」「欢愉时光」与年度足迹回顾，随时重温不同年份的同一天。</li>
+        <li><strong>直觉式上滑碎纸</strong>：在大图查看器中向上滑动不想保留的截屏、杂图或模糊照，触发<strong>碎裂动效 + 线性马达震动</strong>并收入待清理队列，同时立即从主页、地图与推荐流隐藏（支持随时撤销）。</li>
+        <li><strong>批量回收站 &amp; 数据看板</strong>：支持一键批量移入系统回收站（30 天内可恢复）或仅移出推荐；内置随主题色自适应的 <strong>Bento 整理统计看板</strong>，记录累计/今日整理、已释放空间占比与每日趋势。</li>
       </ul>
     </td>
     <td width="50%" valign="top">
-      <h3>📳 旗舰级线性马达触感 · 本地隐私优先</h3>
+      <h3>⚡ 跨版本 Web OTA 热更新</h3>
       <ul>
-        <li><strong>原生高精触感反馈</strong>：Android 适配小米 <strong>MiHaptic / RichTap 48kHz HD</strong> 频幅包络与 5ms 细粒度波形；iOS 接入 <strong>CoreHaptics（Taptic Engine）</strong>。</li>
-        <li><strong>节奏与路径同步</strong>：卡片滑切、下拉/捏合阈值均有清脆回弹，轨迹移动随距离长短与动画时长实时变化触感。</li>
-        <li><strong>本地优先与安全隔离</strong>：相册索引、缩略图、热力图、离线路网与导出均在本机完成；支持演示封面、马赛克与导出位置精度控制。</li>
+        <li><strong>30 秒极速更新界面</strong>：纯 Web 界面与交互迭代通过 <code>ota-*</code> 通道发布，在 App「设置 → 应用更新与热更新」即可一键检查、下载并热重载，无需反复重装 APK。</li>
+        <li><strong>跨版本兼容与安全回滚</strong>：内置 <code>ota-compat.json</code> 原生最低版本校验、启动看门狗自动回滚保护与自定义 GitHub 加速镜像配置。</li>
+      </ul>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>🃏 卡片墙 · 双指捏合 · 15,663 首古诗词</h3>
+      <ul>
+        <li><strong>双指捏合照片墙</strong>：卡片页或大图双指捏合平滑缩进当天完整相片墙，支持<strong>叠影双曝</strong>浏览与纯黑沉浸全屏。</li>
+        <li><strong>15,663 首离线古诗词</strong>：含 11,731 首宋词，按季节、天气与城市智能配词，竖排衬线呈现并支持离线读全文；切换科幻/电影主题时切换对应场景语录与编号。</li>
+        <li><strong>双独立桌面小组件</strong>：支持「地图足迹小组件」（路线回放/暂停 + 气泡点开直达大图）与独立「回忆卡片小组件」（随机抽取 + 古诗词排版）。</li>
+      </ul>
+    </td>
+    <td width="50%" valign="top">
+      <h3>🌧️ 镜头感天气 · 二十四节气 · 5 语言</h3>
+      <ul>
+        <li><strong>摄影级天气动效</strong>：雨天模拟镜头折射水珠与滑落水痕，雪天焦外柔光、晴天光学光晕与多层体积雾；自动关联拍摄当日逐小时天气与日出日落。</li>
+        <li><strong>节气、节日与历年今日</strong>：离线识别中外节日、法定假期与日历生日，简体/繁体中文专属支持<strong>二十四节气</strong>；支持「历年今日」「地点相册」「欢愉时光」与年度回顾。</li>
+        <li><strong>5 语言 &amp; 旗舰线性马达</strong>：完整适配简中 / 繁中 / English / 日本語 / 한국어；Android 适配小米 <strong>MiHaptic / RichTap 48kHz HD</strong>，iOS 接入 <strong>CoreHaptics</strong>。</li>
       </ul>
     </td>
   </tr>
@@ -103,27 +136,27 @@
 
 | 底图选项 | 支持平台 | 特点与适配说明 |
 | :--- | :---: | :--- |
-| **离线底图** | Android / iOS / Web | 内置 Natural Earth 轮廓与城市索引，零网络、零 Key、零配额限制。 |
+| **离线底图** | Android / iOS / Web | 内置 Natural Earth 轮廓与城市索引，零网络、零 Key、零配额限制；搭配 BRouter 离线路网可完全离线算路回放。 |
 | **谷歌地图** | Android / iOS | 独立隔离 WebView 渲染；**中国大陆道路自动 WGS-84 ↔ GCJ-02 纠偏**（排除港澳台及海外，卫星图纯 WGS-84）；支持 **6 项底图元素自定义**与内置贴合热力图；运行期配置个人 API Key。 |
 | **高德地图** | Android / iOS | 原生 SDK 高帧率渲染，支持深浅色与卫星底图、标注密度控制与地点搜索。 |
 | **苹果地图** | iOS | 系统原生 MapKit 渲染与 `MKLocalSearch`，免 Key 即开即用。 |
 
 ---
 
-## ⚙️ 设置与定制能力
+## ⚙️ 分层设置与定制能力
+
+设置页按 **外观与启动 / 卡片与触感 / 底图与轨迹 / 天气节日与隐私 / 数据小组件与热更新** 五大分组收拢，每项功能均配备克制的 `i` 信息提示按钮：
 
 <details>
 <summary>点击展开完整设置选项说明</summary>
 
-| 场景 | 设置入口与可调项 |
+| 分组 | 设置入口与可调项 |
 | :--- | :--- |
-| **启动体验与主题** | **设置 → 外观 / 启动首页 / 启动默认相册**：暖阳、远海、石墨三套深浅主题；支持以「地图相册」或「随机回忆卡片墙」启动；指定固定相册或记住上次浏览。 |
-| **卡片墙与触感反馈** | **设置 / 回放选项**：自定义回忆地点范围、当天照片数、封面标注（地点/季节/天气）；独立开关「卡片与捏合触感反馈」与「轨迹移动触感反馈」。 |
-| **底图与显示元素** | **设置 → 地图底图 / 地图样式**：切换底图源与标准/卫星样式；谷歌标准底图可单独控制城市地名、道路、商户 POI、公交地铁、公园绿地与柔和配色。 |
-| **轨迹、镜头与图标** | **设置 / 回放选项 / 轨迹线样式**：切换照片连线或沿道路步行/驾车；调节镜头速度、自动取景、跨城缩放、气泡形状/大小、轨迹颜色/粗细/微光，回放图标支持位置点、Emoji、本机头像与 GIF。 |
-| **地图文字与天气** | **设置 → 地图文字样式**：分别定制日期（公历/星期/农历、简繁体）、节日、天气、地名、日出日落的字号、位置、横竖排及天气特效浓度。 |
-| **海报导出与隐私演示** | **隐私演示 / 分享编辑器**：「旅迹图册」「风物手账」「城市夜航」三套模板；支持演示封面、气泡马赛克、位置精度降级，导出图片 / GIF / 视频及回放同步录屏。 |
-| **离线数据与缓存** | **设置 → 离线路网 / 缓存管理**：按地区下载或导入 BRouter `.rd5` 路网；随时查看、后台补全、暂停或清理位置索引、地址、历史天气与路线缓存。 |
+| **外观、语言与启动** | **8 套时光容器主题**横向滑动预览与转场；**深浅色模式**（跟随系统/浅色/深色）；**5 种界面语言**实时切换；**启动首页**（地图相册 / 随机照片 / 推荐流）；指定启动默认相册、启动动画与沉浸全屏。 |
+| **卡片墙与触感反馈** | 自定义回忆地点范围、当天照片数、封面标注（地点/季节/天气）；独立开关「卡片与捏合触感反馈」与「轨迹移动触感反馈」。 |
+| **底图与轨迹回放** | 切换离线/高德/谷歌底图与标准/暗夜/卫星样式；谷歌底图 6 项元素精简；离线路网（BRouter `.rd5`）批量下载与导入；路线方式（直线/沿道路驾车或步行）、镜头速度、气泡样式、轨迹线样式与回放图标（位置点/Emoji/头像/GIF）。 |
+| **天气、节日与隐私** | 历史天气与后台缓存、地图天气样式与特效浓度；节日标记与节假日自定义（含简繁体二十四节气）、系统日历生日；隐私演示封面、马赛克与导出位置精度控制。 |
+| **整理统计、小组件与热更新** | **照片整理与清理统计**（待清理队列 + Bento 统计看板）；一键添加桌面小组件；**新手引导与准备清单**；缓存管理与后台补全诊断；**应用更新与热更新**（Web OTA 在线拉取、回滚与镜像配置）。 |
 
 </details>
 
@@ -137,9 +170,10 @@
 ```text
 shiguang-album/
 ├── android/
-│   ├── src/cn/shiguang/album/   # Android 原生 Java（AMap/Google 地图、MiHaptic 触感、天气、小组件、录屏导出）
-│   ├── web/                     # Android & iOS 共用的移动端 React + TypeScript 界面源码
+│   ├── src/cn/shiguang/album/   # Android 原生 Java（AMap/Google 地图、视频 Range 流、MiHaptic 触感、天气、小组件、Web OTA、录屏导出）
+│   ├── web/                     # Android & iOS 共用的移动端 React + TypeScript 界面源码（8 套主题、推荐流、大图播放器、整理统计）
 │   ├── assets/                  # google-map.html、古诗词库、字体等内置静态资源
+│   ├── ota-compat.json          # Web OTA 跨版本原生兼容性声明
 │   └── build.sh                 # 无 Gradle 轻量原生 Android APK 构建脚本
 ├── ios/
 │   ├── ShiguangShared/          # iOS 正式版 Swift 源码（WKWebView、MapKit/AMap/Google、CoreHaptics、镜头天气）
@@ -147,9 +181,9 @@ shiguang-album/
 │   ├── BRouter/                 # iOS 原生 BRouter 离线算路静态库构建脚本
 │   ├── Shiguang.xcodeproj       # Xcode 工程（真机选 Shiguang，模拟器选 Shiguang Shared）
 │   └── build-web.mjs            # 打包共享移动端界面与 google-map.html 至 MobileWeb
-├── src/                         # 独立 Web 版与全平台共享核心库 + 单元测试（206 项）
-├── scripts/                     # 环境初始化（setup-android-env.sh）与构建工具脚本
-├── .github/workflows/           # GitHub Actions 自动测试、签名构建与 Release 发布流水线
+├── src/                         # 独立 Web 版与全平台共享核心库 + 单元测试（211 项）
+├── scripts/                     # 环境初始化（setup-android-env.sh）、Web OTA 打包与构建工具脚本
+├── .github/workflows/           # GitHub Actions 完整 APK 签名发布（android-release.yml）与快速 Web OTA 热更新（web-ota-release.yml）
 └── LICENSE                      # GNU GPL v3.0 开源协议
 ```
 
@@ -163,20 +197,20 @@ shiguang-album/
 
 ```bash
 npm ci
-npm test                 # 运行 206 项核心算法与跨平台逻辑单元测试
+npm test                 # 运行 211 项核心算法与跨平台逻辑单元测试
 ```
 
 ### 2. 各平台构建入口
 
 | 平台 | 运行要求 | 常用命令 / 文档 |
 | :--- | :--- | :--- |
-| **Android** | Linux / macOS + JDK 17 + Android SDK 36 | `bash scripts/setup-android-env.sh` 一键初始化环境<br>`npm run build:android-web` 构建前端，`npm run apk` / `npm run apk:debug` 构建 APK<br>详见 [Android 构建与签名说明](android/README.md) |
+| **Android** | Linux / macOS + JDK 17 + Android SDK 36 | `bash scripts/setup-android-env.sh` 一键初始化环境<br>`npm run build:android-web` 构建前端，`npm run ota:pack` 打包 Web OTA<br>`npm run apk` / `npm run apk:debug` 构建 APK，详见 [Android 构建与签名说明](android/README.md) |
 | **iOS** | macOS + Xcode + CocoaPods（iOS 16+） | `npm run build:ios-web` 构建共享界面，再按 [iOS 工程与构建说明](ios/README.md) 在 Xcode 中选择 `Shiguang` 或 `Shiguang Shared` 运行 |
 | **Web** | Node.js 22+ | `npm run dev` 本地开发，`npm run build:web` 构建静态网页版 |
 
-### 3. 安装正式版 Android APK
+### 3. 安装正式版 Android APK 与热更新
 
-前往 [GitHub Releases](https://github.com/Link8664/shiguang-album/releases/latest) 下载最新的签名安装包 `Shiguang-<version>-signed.apk`（支持 **Android 10 及以上**，同签名版本可直接覆盖升级）。发布流程由 [GitHub Actions](.github/workflows/android-release.yml) 自动完成测试、签名打包与源码归档。
+前往 [GitHub Releases](https://github.com/Link8664/shiguang-album/releases/latest) 下载最新的签名安装包 `Shiguang-<version>-signed.apk`（支持 **Android 10 及以上**，同签名版本可直接覆盖升级）。安装 `v1.0.65` 及以上版本后，日常纯前端界面与功能更新可直接在 App 内「设置 → 应用更新与热更新」一键获取，无需重新下载安装包。发布流程由 [Android Release](.github/workflows/android-release.yml) 与 [Web OTA Hot Update](.github/workflows/web-ota-release.yml) 两条 GitHub Actions 流水线自动完成。
 
 <details>
 <summary>独立下载站部署（Cloudflare Worker）</summary>
