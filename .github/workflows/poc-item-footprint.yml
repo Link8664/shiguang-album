@@ -71,6 +71,7 @@ jobs:
         run: |
           set -euo pipefail
           VERSION="$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' android/AndroidManifest.xml | head -n 1)"
+          VERSION_CODE="$(sed -n 's/.*android:versionCode="\([^"]*\)".*/\1/p' android/AndroidManifest.xml | head -n 1)"
           npm run apk
 
           FULL_APK="android/build/Shiguang-${VERSION}-signed.apk"
@@ -91,6 +92,7 @@ jobs:
 
           FULL_SHA="$(shasum -a 256 "$FULL_APK" | cut -d ' ' -f 1)"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
           echo "full_apk=${FULL_APK}" >> "$GITHUB_OUTPUT"
           echo "full_sha=${FULL_SHA}" >> "$GITHUB_OUTPUT"
 
@@ -99,6 +101,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.build.outputs.version }}
+          VERSION_CODE: ${{ steps.build.outputs.version_code }}
           FULL_APK: ${{ steps.build.outputs.full_apk }}
           FULL_SHA: ${{ steps.build.outputs.full_sha }}
         run: |
@@ -107,7 +110,7 @@ jobs:
           BODY_FILE="$(mktemp)"
           trap 'rm -f "$BODY_FILE"' EXIT
           cat > "$BODY_FILE" <<EOF
-          基于 \`v1.0.67\` 的 \`feat/item-footprint-poc\` 重构版（\`${VERSION}\` / \`versionCode=70\`，Commit \`${GITHUB_SHA:0:7}\`），标记为 Pre-release，**不会覆盖正式版 \`Latest\` 与 OTA 更新**。
+          基于 \`v1.0.67\` 的 \`feat/item-footprint-poc\` 重构版（\`${VERSION}\` / \`versionCode=${VERSION_CODE}\`，Commit \`${GITHUB_SHA:0:7}\`），标记为 Pre-release，**不会覆盖正式版 \`Latest\` 与 OTA 更新**。
 
           ### 本版重大升级（全部 100% 端侧离线推理，完整兼容拾光原有功能）
           - ✅ **100% 兼容拾光原有能力**：高德地图 / Google 地图 / 离线地图自由切换、天气、轨迹回放、朝花书衣与动态图标全部保持完好；

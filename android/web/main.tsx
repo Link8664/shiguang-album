@@ -999,13 +999,13 @@ function App() {
     return () => { active = false; controller.abort(); window.clearTimeout(timer); };
   }, [path, access?.allowed, activePage, cacheWorking, guideOpen, cacheOpen, roadOpen, routeRevision, cacheRevision, livePrepPulse]);
   useEffect(() => {
-    if (coldGuideAutoChecked.current || startup || !album || !access?.allowed || panel || discoveryOpen || shareSource || opened || playback) return;
+    if (coldGuideAutoChecked.current || startup || !album || !access?.allowed || panel || discoveryOpen || itemFootprintOpen || shareSource || opened || playback) return;
     coldGuideAutoChecked.current = true;
     try {
       if (localStorage.getItem('shiguang-cold-start-guide-v1') === 'done') return;
     } catch { return; }
     setGuideOpen(true);
-  }, [startup, album, access?.allowed, panel, discoveryOpen, shareSource, opened, playback]);
+  }, [startup, album, access?.allowed, panel, discoveryOpen, itemFootprintOpen, shareSource, opened, playback]);
   useEffect(() => {
     const resetSession = (newPath: string) => {
       reader.current?.close(); reader.current = undefined;
@@ -1533,7 +1533,7 @@ function App() {
     return photoTrail(playbackPhotos.map(photoPosition)
       .filter(photo => insidePlaybackArea(photo, area)));
   };
-  const needsScan = !scanPaused && !cacheWorking && !discoverySeparate && Boolean(place || bounds || target || anniversary || cacheOpen || discoveryOpen || geoAlbumId || (!panel && !searching && !opened && !calendarOpen));
+  const needsScan = !scanPaused && !cacheWorking && !discoverySeparate && Boolean(place || bounds || target || anniversary || cacheOpen || discoveryOpen || geoAlbumId || (!panel && !itemFootprintOpen && !searching && !opened && !calendarOpen));
   useEffect(() => {
     if (cacheWorking || discoverySeparate) { reader.current?.focus([]); return; }
     if (scanPaused) { reader.current?.focus(selectedPhoto ? [selectedPhoto] : []); return; }
@@ -1690,7 +1690,7 @@ function App() {
   const slowBasemap = tileWait?.slow || (!mapReady && mapInitialSlow);
   const mapLoading = waitingForBasemap ? (slowBasemap ? 'slow' : 'loading') : undefined;
   useEffect(() => {
-    if (playback?.status !== 'playing' || roadMatching || choiceOpen || playbackOptionsOpen || mapTextSettingsOpen || trailStyleOpen || privacyCoverOpen || seekDraft !== null || !activePage || startup || randomHomeVisible || panel || discoveryOpen || albumPickerOpen || opened || searching || calendarOpen || weatherFilterOpen || iconPicker || speedPicker || cacheOpen || roadOpen || guideOpen || connectionsOpen || shareSource
+    if (playback?.status !== 'playing' || roadMatching || choiceOpen || playbackOptionsOpen || mapTextSettingsOpen || trailStyleOpen || privacyCoverOpen || seekDraft !== null || !activePage || startup || randomHomeVisible || panel || discoveryOpen || albumPickerOpen || opened || searching || calendarOpen || weatherFilterOpen || iconPicker || speedPicker || cacheOpen || itemFootprintOpen || roadOpen || guideOpen || connectionsOpen || shareSource
         || !deliveryReady || waitingForBasemap) return;
     const advance = () => setPlayback(current => {
       if (!current || current.status !== 'playing') return current;
@@ -1699,7 +1699,7 @@ function App() {
     });
     const timer = window.setTimeout(advance, intervalMs);
     return () => window.clearTimeout(timer);
-  }, [playback?.id, playback?.step, playback?.seek, playback?.status, roadMatching, choiceOpen, playbackOptionsOpen, mapTextSettingsOpen, trailStyleOpen, privacyCoverOpen, seekDraft !== null, deliveryReady, activePage, startup, randomHomeVisible, panel, discoveryOpen, albumPickerOpen, opened, searching, calendarOpen, weatherFilterOpen, iconPicker, speedPicker, cacheOpen, roadOpen, guideOpen, connectionsOpen, shareSource, waitingForBasemap, intervalMs]);
+  }, [playback?.id, playback?.step, playback?.seek, playback?.status, roadMatching, choiceOpen, playbackOptionsOpen, mapTextSettingsOpen, trailStyleOpen, privacyCoverOpen, seekDraft !== null, deliveryReady, activePage, startup, randomHomeVisible, panel, discoveryOpen, albumPickerOpen, opened, searching, calendarOpen, weatherFilterOpen, iconPicker, speedPicker, cacheOpen, itemFootprintOpen, roadOpen, guideOpen, connectionsOpen, shareSource, waitingForBasemap, intervalMs]);
 
   const activeStop = playback?.stops[playback.step];
   const showPlaybackPlace = Boolean(activeStop && mapText.placeEnabled);
@@ -1864,7 +1864,7 @@ function App() {
     }
     return false;
   }, [playback?.status, playbackArea, playbackPhotos, heatRevision]);
-  const isMapCovered = startup || randomHomeVisible || panel || discoveryOpen || albumPickerOpen || searching || calendarOpen || weatherFilterOpen || iconPicker || speedPicker || cacheOpen || roadOpen || guideOpen || connectionsOpen || choiceOpen || playbackOptionsOpen || mapTextSettingsOpen || trailStyleOpen || privacyCoverOpen || Boolean(opened || shareSource || replayReview);
+  const isMapCovered = startup || randomHomeVisible || panel || discoveryOpen || albumPickerOpen || searching || calendarOpen || weatherFilterOpen || iconPicker || speedPicker || cacheOpen || itemFootprintOpen || roadOpen || guideOpen || connectionsOpen || choiceOpen || playbackOptionsOpen || mapTextSettingsOpen || trailStyleOpen || privacyCoverOpen || Boolean(opened || shareSource || replayReview);
   const offlineHapticStep = useRef<{ id: number; seek: number; step: number } | undefined>(undefined);
   useEffect(() => {
     if (online) return;
@@ -2229,7 +2229,7 @@ function App() {
     </>}
     {access && (!access.allowed || albums) && <><h2>{tx(locale, 'chooser.sampleAlbums')}</h2><div className="album-group">{samples.map(listItem)}</div></>}
   </>;
-  const chooser = (albumPickerOpen || !album) && <section className="chooser album-picker-panel" aria-label={tx(locale, 'chooser.title')} inert={panel || cacheOpen || roadOpen}>
+  const chooser = (albumPickerOpen || !album) && <section className="chooser album-picker-panel" aria-label={tx(locale, 'chooser.title')} inert={panel || cacheOpen || itemFootprintOpen || roadOpen}>
     <header><AlbumMark className="settings-brand-mark"/><strong>{album ? tx(locale, 'chooser.title') : tx(locale, 'app.name')}</strong>
       <button className="icon-button" aria-label={album ? tx(locale, 'chooser.backToPhotos') : tx(locale, 'chooser.openSettings')} onClick={() => album ? setAlbumPickerOpen(false) : openSettings()}>{album ? <X/> : <Settings/>}</button>
     </header>

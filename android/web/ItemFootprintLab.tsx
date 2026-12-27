@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle, ArrowLeft, Check, CheckCircle2, ChevronDown, ChevronRight,
   Clock, Edit3, Eye, EyeOff, FolderInput, MapPin, Merge, Pause, Play, Plus,
@@ -233,14 +233,24 @@ export default function ItemFootprintLab({
     }
   }, [tab, wardrobePersonFilter, wardrobeCatFilter, loadWardrobe]);
 
+  const lastFaceRefreshRef = useRef({ activePeople: -1, totalFaces: -1 });
+
   // Live native scan event listeners
   useEffect(() => {
     const onFaceScan = (e: Event) => {
       const status = (e as CustomEvent)?.detail as FaceScanStatus | undefined;
       if (!status) return;
       setOverview(prev => (prev ? { ...prev, faceScan: status } : prev));
-      // Refresh people grid live whenever new people appear or scan completes
-      if (!status.running || status.activePeople !== overview?.faceScan.activePeople) {
+      const last = lastFaceRefreshRef.current;
+      if (
+        !status.running
+        || status.activePeople !== last.activePeople
+        || Math.abs(status.totalFaces - last.totalFaces) >= 20
+      ) {
+        lastFaceRefreshRef.current = {
+          activePeople: status.activePeople,
+          totalFaces: status.totalFaces,
+        };
         void loadOverview(true);
       }
     };
@@ -279,7 +289,7 @@ export default function ItemFootprintLab({
       window.removeEventListener('item-footprint-wardrobe-scan', onWardrobeScan);
       window.removeEventListener('item-footprint-picked', onPicked);
     };
-  }, [path, overview?.faceScan.activePeople, personDetail, tab, wardrobePersonFilter, wardrobeCatFilter, loadOverview, loadWardrobe]);
+  }, [path, personDetail, tab, wardrobePersonFilter, wardrobeCatFilter, loadOverview, loadWardrobe]);
 
   // Support launching from PhotoViewer long-press ("找这件衣服")
   useEffect(() => {
@@ -736,10 +746,14 @@ export default function ItemFootprintLab({
                       <button
                         type="button"
                         className="ifp-btn-primary"
-                        disabled={importing || albumImageCount === 0}
+                        disabled={importing}
                         onClick={() => startAlbumFaceScan(0)}
                       >
-                        <Sparkles size={16}/> {importing ? '正在接入相册…' : `一键扫描全部相册（${albumImageCount.toLocaleString()} 张）`}
+                        <Sparkles size={16}/> {importing
+                          ? '正在接入相册…'
+                          : albumImageCount > 0
+                            ? `一键扫描全部相册（${albumImageCount.toLocaleString()} 张）`
+                            : '一键扫描全部相册'}
                       </button>
                     )}
                   </div>

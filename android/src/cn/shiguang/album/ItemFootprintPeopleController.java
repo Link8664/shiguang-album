@@ -235,6 +235,7 @@ final class ItemFootprintPeopleController {
     private void runFaceScanLoop() {
         int newFacesSinceCluster = 0;
         int photosSinceEmit = 0;
+        boolean clusteredOnce = false;
         try {
             while (true) {
                 synchronized (faceLock) {
@@ -278,12 +279,14 @@ final class ItemFootprintPeopleController {
                 newFacesSinceCluster += foundFaces;
                 photosSinceEmit++;
 
-                if (newFacesSinceCluster >= LIVE_CLUSTER_INTERVAL) {
+                int clusterBatch = clusteredOnce ? LIVE_CLUSTER_INTERVAL : 12;
+                if (newFacesSinceCluster >= clusterBatch) {
                     store.runOfflineClustering(CLUSTER_ASSIGN_THRESHOLD, CLUSTER_MERGE_THRESHOLD);
+                    clusteredOnce = true;
                     newFacesSinceCluster = 0;
                     emitFaceScanEvent();
                     photosSinceEmit = 0;
-                } else if (photosSinceEmit >= 8) {
+                } else if (photosSinceEmit >= 6) {
                     emitFaceScanEvent();
                     photosSinceEmit = 0;
                 }

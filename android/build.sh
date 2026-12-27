@@ -11,8 +11,8 @@ OUTPUT_DIR="$ANDROID_DIR/build"
 BUILD_MODE="${1:-release}"
 OFFLINE_ONLY=0
 WEB_BUILD_MODE="$BUILD_MODE"
-APK_BASENAME="Shiguang-1.0.67-poc2"
-AAPT2_OPTIONS=(--min-sdk-version 29 --target-sdk-version 36 --version-code 70 --version-name 1.0.67-poc2)
+APK_BASENAME="Shiguang-1.0.67-poc3"
+AAPT2_OPTIONS=(--min-sdk-version 29 --target-sdk-version 36 --version-code 71 --version-name 1.0.67-poc3)
 JAVAC_OPTIONS=(--release 8 -encoding UTF-8)
 case "$BUILD_MODE" in
   release) D8_MODE=--release ;;
