@@ -331,6 +331,13 @@ const EXTRA_ZH_CN = {
   'feed.openGroup': '整组',
   'feed.actionsLabel': '推荐流操作',
   'feed.emptyFilter': '当前分类暂无可推荐的照片组',
+  'appIcon.title': '桌面图标',
+  'appIcon.tip': '切换手机桌面与启动器中的拾光图标样式。部分系统桌面需要 1～2 秒刷新生效，不会影响相册数据。',
+  'appIcon.switched': '已切换为「{name}」，桌面稍候片刻即更新',
+  'appIcon.classic': '经典拾光',
+  'appIcon.book-sun': '朝花行迹',
+  'appIcon.book-plaque': '呐喊牌匾',
+  'appIcon.book-map': '舆图印记',
 } as const;
 
 export type ExtraI18nKey = keyof typeof EXTRA_ZH_CN;
@@ -661,6 +668,13 @@ const EXTRA_ZH_TW: Record<ExtraI18nKey, string> = {
   'feed.openGroup': '整組',
   'feed.actionsLabel': '推薦流操作',
   'feed.emptyFilter': '目前分類暫無可推薦的照片組',
+  'appIcon.title': '桌面圖示',
+  'appIcon.tip': '切換手機桌面與啟動器中的拾光圖示樣式。部分系統桌面需要 1～2 秒重新整理生效，不會影響相簿資料。',
+  'appIcon.switched': '已切換為「{name}」，桌面稍候片刻即更新',
+  'appIcon.classic': '經典拾光',
+  'appIcon.book-sun': '朝花行跡',
+  'appIcon.book-plaque': '吶喊牌匾',
+  'appIcon.book-map': '輿圖印記',
 };
 
 const EXTRA_EN: Record<ExtraI18nKey, string> = {
@@ -989,6 +1003,13 @@ const EXTRA_EN: Record<ExtraI18nKey, string> = {
   'feed.openGroup': 'Album',
   'feed.actionsLabel': 'Feed Actions',
   'feed.emptyFilter': 'No photo sets in this category yet',
+  'appIcon.title': 'App Icon',
+  'appIcon.tip': 'Switch Shiguang’s home-screen launcher icon. Some launchers take 1–2 seconds to refresh; your album data is unaffected.',
+  'appIcon.switched': 'Switched to “{name}”. Home screen updates shortly.',
+  'appIcon.classic': 'Classic',
+  'appIcon.book-sun': 'Dawn Trail',
+  'appIcon.book-plaque': 'Ink Plaque',
+  'appIcon.book-map': 'Atlas Seal',
 };
 
 const EXTRA_JA: Record<ExtraI18nKey, string> = {
@@ -1317,6 +1338,13 @@ const EXTRA_JA: Record<ExtraI18nKey, string> = {
   'feed.openGroup': '全件',
   'feed.actionsLabel': 'フィード操作',
   'feed.emptyFilter': 'この分類のおすすめ写真グループはありません',
+  'appIcon.title': 'アプリアイコン',
+  'appIcon.tip': 'ホーム画面の拾光アイコンを切り替えます。反映には 1〜2 秒かかる場合があります。アルバムデータには影響しません。',
+  'appIcon.switched': '「{name}」に切り替えました。まもなく反映されます',
+  'appIcon.classic': 'クラシック',
+  'appIcon.book-sun': '朝花の軌跡',
+  'appIcon.book-plaque': '墨額',
+  'appIcon.book-map': '輿図印',
 };
 
 const EXTRA_KO: Record<ExtraI18nKey, string> = {
@@ -1645,6 +1673,13 @@ const EXTRA_KO: Record<ExtraI18nKey, string> = {
   'feed.openGroup': '전체',
   'feed.actionsLabel': '추천 스트림 작업',
   'feed.emptyFilter': '이 분류에 추천할 사진 그룹이 없습니다',
+  'appIcon.title': '앱 아이콘',
+  'appIcon.tip': '홈 화면의 시광 앱 아이콘을 변경합니다. 런처 반영까지 1~2초 걸릴 수 있으며 앨범 데이터는 유지됩니다.',
+  'appIcon.switched': '「{name}」 아이콘으로 변경했습니다. 잠시 후 반영됩니다',
+  'appIcon.classic': '클래식',
+  'appIcon.book-sun': '조화 여정',
+  'appIcon.book-plaque': '묵패',
+  'appIcon.book-map': '여도 인장',
 };
 
 const EXTRA_DICTS: Record<ResolvedLocale, ExtraDict> = {

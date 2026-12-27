@@ -114,6 +114,46 @@
     { featureType: 'water', elementType: 'labels.text.stroke', stylers: [{ color: '#111b28' }] }
   ];
 
+  // Republic-era Chinese atlas palette for Woodcut Folio ('book') skin
+  var BOOK_LIGHT_STYLES = [
+    { elementType: 'geometry', stylers: [{ color: '#f7f4eb' }] },
+    { featureType: 'landscape', elementType: 'geometry', stylers: [{ color: '#f7f4eb' }] },
+    { featureType: 'landscape.man_made', elementType: 'geometry.fill', stylers: [{ color: '#eee9dc' }] },
+    { featureType: 'landscape.man_made', elementType: 'geometry.stroke', stylers: [{ color: '#ddd6c7' }] },
+    { featureType: 'landscape.natural', elementType: 'geometry', stylers: [{ color: '#ebe7da' }] },
+    { featureType: 'poi.park', elementType: 'geometry', stylers: [{ color: '#98aa8c' }] },
+    { featureType: 'poi.park', elementType: 'labels.text.fill', stylers: [{ color: '#455640' }] },
+    { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#8fa9b8' }] },
+    { featureType: 'water', elementType: 'labels.text.fill', stylers: [{ color: '#f7f4eb' }] },
+    { featureType: 'water', elementType: 'labels.text.stroke', stylers: [{ color: '#647f8e' }, { weight: 2 }] },
+    { featureType: 'road', elementType: 'geometry.fill', stylers: [{ color: '#e9e3d5' }] },
+    { featureType: 'road', elementType: 'geometry.stroke', stylers: [{ color: '#d7d0c0' }] },
+    { featureType: 'road.arterial', elementType: 'geometry.fill', stylers: [{ color: '#e5dfd0' }] },
+    { featureType: 'road.highway', elementType: 'geometry.fill', stylers: [{ color: '#dfd5c0' }] },
+    { featureType: 'road.highway', elementType: 'geometry.stroke', stylers: [{ color: '#c8beaa' }] },
+    { featureType: 'administrative', elementType: 'geometry.stroke', stylers: [{ color: '#c8c0af' }] },
+    { elementType: 'labels.text.fill', stylers: [{ color: '#25231f' }] },
+    { elementType: 'labels.text.stroke', stylers: [{ color: '#f7f4eb' }, { weight: 3 }] }
+  ];
+
+  var BOOK_DARK_STYLES = [
+    { elementType: 'geometry', stylers: [{ color: '#1a1815' }] },
+    { featureType: 'landscape', elementType: 'geometry', stylers: [{ color: '#1a1815' }] },
+    { featureType: 'landscape.man_made', elementType: 'geometry.fill', stylers: [{ color: '#221f1b' }] },
+    { featureType: 'poi.park', elementType: 'geometry', stylers: [{ color: '#263324' }] },
+    { featureType: 'poi.park', elementType: 'labels.text.fill', stylers: [{ color: '#8aa282' }] },
+    { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#23343e' }] },
+    { featureType: 'water', elementType: 'labels.text.fill', stylers: [{ color: '#8ea9b8' }] },
+    { featureType: 'water', elementType: 'labels.text.stroke', stylers: [{ color: '#18242b' }] },
+    { featureType: 'road', elementType: 'geometry.fill', stylers: [{ color: '#2c2823' }] },
+    { featureType: 'road', elementType: 'geometry.stroke', stylers: [{ color: '#1d1a16' }] },
+    { featureType: 'road.highway', elementType: 'geometry.fill', stylers: [{ color: '#39332b' }] },
+    { featureType: 'road.highway', elementType: 'geometry.stroke', stylers: [{ color: '#221f1a' }] },
+    { featureType: 'administrative', elementType: 'geometry.stroke', stylers: [{ color: '#443e35' }] },
+    { elementType: 'labels.text.fill', stylers: [{ color: '#e6dfd0' }] },
+    { elementType: 'labels.text.stroke', stylers: [{ color: '#161513' }, { weight: 3 }] }
+  ];
+
   var DEFAULT_ELEMENTS = {
     cities: true,
     roads: false,
@@ -145,10 +185,12 @@
     }
   }
 
-  function mapStyles(dark, simplifyLabels, cityNames, rawElements) {
+  function mapStyles(dark, simplifyLabels, cityNames, rawElements, themeSkin) {
     var el = normalizeElements(rawElements);
     var list = [];
-    if (dark) {
+    if (themeSkin === 'book') {
+      list = list.concat(dark ? BOOK_DARK_STYLES : BOOK_LIGHT_STYLES);
+    } else if (dark) {
       list = list.concat(DARK_STYLES);
     } else if (el.soften) {
       list = list.concat(SOFT_LIGHT_STYLES);
@@ -493,7 +535,7 @@
       center: { lat: cfg.lat, lng: cfg.lng },
       zoom: cfg.zoom,
       mapTypeId: mapTypeFor(cfg.satellite),
-      styles: mapStyles(cfg.dark, cfg.simplifyLabels, cfg.cityNames, cfg.elements),
+      styles: mapStyles(cfg.dark, cfg.simplifyLabels, cfg.cityNames, cfg.elements, cfg.themeSkin),
       disableDefaultUI: true,
       gestureHandling: cfg.posterMode ? 'none' : 'greedy',
       clickableIcons: false,
@@ -504,7 +546,7 @@
       heading: 0,
       minZoom: 2,
       maxZoom: 20,
-      backgroundColor: cfg.dark ? '#171a1f' : '#e9e4da',
+      backgroundColor: cfg.themeSkin === 'book' ? (cfg.dark ? '#161513' : '#f7f4eb') : (cfg.dark ? '#171a1f' : '#e9e4da'),
       renderingType: google.maps.RenderingType ? google.maps.RenderingType.RASTER : undefined
     };
     map = new google.maps.Map(document.getElementById('map'), options);
@@ -681,13 +723,13 @@
       document.head.appendChild(script);
     },
 
-    setStyle: function (dark, satellite, simplifyLabels, cityNames, elements) {
+    setStyle: function (dark, satellite, simplifyLabels, cityNames, elements, themeSkin) {
       document.body.classList.toggle('dark', Boolean(dark));
       if (!map) return;
       map.setOptions({
         mapTypeId: mapTypeFor(satellite),
-        styles: mapStyles(dark, simplifyLabels, cityNames, elements),
-        backgroundColor: dark ? '#171a1f' : '#e9e4da'
+        styles: mapStyles(dark, simplifyLabels, cityNames, elements, themeSkin),
+        backgroundColor: themeSkin === 'book' ? (dark ? '#161513' : '#f7f4eb') : (dark ? '#171a1f' : '#e9e4da')
       });
     },
 
@@ -721,7 +763,7 @@
       }
     },
 
-    preparePoster: function (lat, lng, zoom, dark, satellite, simplifyLabels, cityNames, elements) {
+    preparePoster: function (lat, lng, zoom, dark, satellite, simplifyLabels, cityNames, elements, themeSkin) {
       if (!map) return;
       if (posterTimer) {
         window.clearTimeout(posterTimer);
@@ -733,8 +775,8 @@
       document.body.classList.toggle('dark', Boolean(dark));
       map.setOptions({
         mapTypeId: mapTypeFor(satellite),
-        styles: mapStyles(dark, simplifyLabels, cityNames, elements),
-        backgroundColor: dark ? '#171a1f' : '#e9e4da'
+        styles: mapStyles(dark, simplifyLabels, cityNames, elements, themeSkin),
+        backgroundColor: themeSkin === 'book' ? (dark ? '#161513' : '#f7f4eb') : (dark ? '#171a1f' : '#e9e4da')
       });
       map.setCenter({ lat: lat, lng: lng });
       map.setZoom(zoom);

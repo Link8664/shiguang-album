@@ -874,6 +874,29 @@
   box-shadow: inset 0 0 0 1px var(--book-cinnabar, #ac392d);
 }
 
+:root[data-skin='book'] .app-icon-card {
+  border-radius: 3px;
+  background: var(--book-paper, #f7f4eb);
+  border-color: var(--book-hairline, rgb(37 35 31 / .18));
+}
+
+:root[data-skin='book'] .app-icon-card.is-active {
+  border-color: var(--book-cinnabar, #ac392d);
+  background: rgb(172 57 45 / .07);
+  box-shadow: inset 0 0 0 1px var(--book-cinnabar, #ac392d);
+}
+
+:root[data-skin='book'] .app-icon-card__thumb {
+  border-radius: 8px;
+  box-shadow: 0 1px 3px rgb(37 35 31 / .14), inset 0 0 0 1px rgb(37 35 31 / .12);
+}
+
+:root[data-skin='book'] .app-icon-card__check {
+  border-radius: 2px;
+  background: var(--book-cinnabar, #ac392d);
+  color: #f7f4eb;
+}
+
 :root[data-skin='book'] .skin-picker__segmented {
   border-radius: 3px;
   border: 1px solid var(--book-hairline, rgb(37 35 31 / .16));

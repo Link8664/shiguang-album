@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="cn.shiguang.album" android:versionCode="67" android:versionName="1.0.66">
+    package="cn.shiguang.album" android:versionCode="68" android:versionName="1.0.67">
     <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="36"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
@@ -23,11 +23,39 @@
             android:exported="false" android:grantUriPermissions="true"/>
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode">
+        </activity>
+        <activity-alias android:name=".LauncherClassic" android:targetActivity=".MainActivity"
+            android:enabled="true" android:exported="true" android:label="拾光"
+            android:icon="@mipmap/ic_album_adaptive" android:roundIcon="@mipmap/ic_album_adaptive">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
-        </activity>
+        </activity-alias>
+        <activity-alias android:name=".LauncherBookSun" android:targetActivity=".MainActivity"
+            android:enabled="false" android:exported="true" android:label="拾光"
+            android:icon="@mipmap/ic_album_book_sun_adaptive" android:roundIcon="@mipmap/ic_album_book_sun_adaptive">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".LauncherBookPlaque" android:targetActivity=".MainActivity"
+            android:enabled="false" android:exported="true" android:label="拾光"
+            android:icon="@mipmap/ic_album_book_plaque_adaptive" android:roundIcon="@mipmap/ic_album_book_plaque_adaptive">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".LauncherBookMap" android:targetActivity=".MainActivity"
+            android:enabled="false" android:exported="true" android:label="拾光"
+            android:icon="@mipmap/ic_album_book_map_adaptive" android:roundIcon="@mipmap/ic_album_book_map_adaptive">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
         <activity android:name=".PhotoWidgetConfigActivity" android:exported="true"
             android:theme="@style/AlbumTheme">
             <intent-filter>

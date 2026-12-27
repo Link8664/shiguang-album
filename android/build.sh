@@ -9,8 +9,8 @@ SOURCE_DIR="$ANDROID_DIR/src"
 WEB_DIR="$ANDROID_DIR/build/web"
 OUTPUT_DIR="$ANDROID_DIR/build"
 BUILD_MODE="${1:-release}"
-APK_BASENAME="Shiguang-1.0.66"
-AAPT2_OPTIONS=(--min-sdk-version 29 --target-sdk-version 36 --version-code 67 --version-name 1.0.66)
+APK_BASENAME="Shiguang-1.0.67"
+AAPT2_OPTIONS=(--min-sdk-version 29 --target-sdk-version 36 --version-code 68 --version-name 1.0.67)
 JAVAC_OPTIONS=(--release 8 -encoding UTF-8)
 case "$BUILD_MODE" in
   release) D8_MODE=--release ;;
@@ -176,6 +176,7 @@ done < <(find "$CLASSES_DIR" -type f -name '*.class' -print0)
   cd "$AMAP_FILES"
   unzip -q "$AMAP_SDK" 'assets/*' "$AMAP_LIBS"
   cp -R "$ANDROID_DIR/assets/brouter" assets/brouter
+  cp -R "$ANDROID_DIR/assets/app-icons" assets/app-icons
   cp "$ANDROID_DIR/assets/google-map.html" assets/google-map.html
   if [[ -n "${SHIGUANG_AMAP_ANDROID_KEY:-}" ]]; then
     (umask 077; printf '%s' "$SHIGUANG_AMAP_ANDROID_KEY" > assets/android-map-key.txt)
@@ -234,6 +235,8 @@ APK_ENTRIES="$BUILD_TMP/apk-entries.txt"
 unzip -Z1 "$SIGNED_APK" > "$APK_ENTRIES"
 required_entries=(classes.dex lib/arm64-v8a/libAMapSDK_MAP_v11_3_100.so
   assets/google-map.html
+  assets/app-icons/classic.webp assets/app-icons/book-sun.webp
+  assets/app-icons/book-plaque.webp assets/app-icons/book-map.webp
   assets/brouter/LICENSE assets/brouter/profiles2/lookups.dat
   assets/brouter/profiles2/car-vario.brf assets/brouter/profiles2/hiking-mountain.brf)
 for required_web_file in "${required_web_files[@]}"; do
@@ -251,16 +254,18 @@ if ! grep -Eq '^assets/assets/.+' "$APK_ENTRIES"; then
 fi
 RESOURCE_DUMP="$BUILD_TMP/resources.txt"
 "$AAPT2" dump resources "$SIGNED_APK" > "$RESOURCE_DUMP"
-for drawable in ic_album ic_album_foreground ic_album_monochrome trail_baby; do
+for drawable in ic_album ic_album_foreground ic_album_monochrome ic_album_book_bg ic_album_book_sun_fg ic_album_book_plaque_fg ic_album_book_map_fg trail_baby; do
   if ! grep -Fq "drawable/$drawable" "$RESOURCE_DUMP"; then
     echo "错误：APK 缺少 drawable/$drawable 图标资源。" >&2
     exit 1
   fi
 done
-if ! grep -Fq 'mipmap/ic_album_adaptive' "$RESOURCE_DUMP"; then
-  echo "错误：APK 缺少自适应启动图标。" >&2
-  exit 1
-fi
+for mipmap in ic_album_adaptive ic_album_book_sun_adaptive ic_album_book_plaque_adaptive ic_album_book_map_adaptive; do
+  if ! grep -Fq "mipmap/$mipmap" "$RESOURCE_DUMP"; then
+    echo "错误：APK 缺少 mipmap/$mipmap 自适应启动图标。" >&2
+    exit 1
+  fi
+done
 
 mkdir -p "$OUTPUT_DIR"
 if [[ "$APK_NAME" != *-personal.apk ]] && (rg -Fxq 'assets/android-map-key.txt' "$APK_ENTRIES" || rg -Fxq 'assets/google-map-key.txt' "$APK_ENTRIES"); then

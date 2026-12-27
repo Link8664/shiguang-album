@@ -299,20 +299,30 @@ public final class MemoryCardWidgetProvider extends AppWidgetProvider {
         return renderCardInternal(context, config, widthDp, heightDp).bitmap;
     }
 
+    private static boolean isBookTheme(Context context) {
+        return "book".equals(context.getSharedPreferences("shiguang-ui", Context.MODE_PRIVATE)
+                .getString("theme-skin", "warm"));
+    }
+
     private static RenderedCard renderCardInternal(Context context, CardConfig config, int widthDp, int heightDp) {
         boolean dark = (context.getResources().getConfiguration().uiMode
                 & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        boolean bookTheme = isBookTheme(context);
         float density = Math.min(2f, Math.min(680f / Math.max(120, widthDp), 520f / Math.max(120, heightDp)));
         int w = Math.max(200, Math.round(widthDp * density));
         int h = Math.max(160, Math.round(heightDp * density));
         Bitmap bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(bitmap);
 
-        int bgTop = dark ? 0xff1a2420 : 0xfff8f3ea;
-        int bgBot = dark ? 0xff121a17 : 0xffede5d5;
-        Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        bgPaint.setShader(new LinearGradient(0, 0, w, h, bgTop, bgBot, Shader.TileMode.CLAMP));
-        canvas.drawRect(0, 0, w, h, bgPaint);
+        if (bookTheme) {
+            canvas.drawColor(dark ? 0xff161513 : 0xfff7f4eb);
+        } else {
+            int bgTop = dark ? 0xff1a2420 : 0xfff8f3ea;
+            int bgBot = dark ? 0xff121a17 : 0xffede5d5;
+            Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            bgPaint.setShader(new LinearGradient(0, 0, w, h, bgTop, bgBot, Shader.TileMode.CLAMP));
+            canvas.drawRect(0, 0, w, h, bgPaint);
+        }
 
         if (!hasImagePermission(context)) {
             drawEmptyMessage(canvas, w, h, density, dark, "拾光回忆卡片", "打开拾光并授权相册即可展示精选旧照");
@@ -339,7 +349,15 @@ public final class MemoryCardWidgetProvider extends AppWidgetProvider {
             try {
                 boolean compact = widthDp < 210 && heightDp < 210;
                 boolean tall = heightDp >= 220;
-                if (compact) {
+                if (bookTheme) {
+                    if (compact) {
+                        drawBookCompactCard(canvas, w, h, density, dark, primary, primaryThumb, config);
+                    } else if (tall) {
+                        drawBookLargeCard(canvas, w, h, density, dark, primary, primaryThumb, config);
+                    } else {
+                        drawBookWideCard(canvas, w, h, density, dark, primary, primaryThumb, config);
+                    }
+                } else if (compact) {
                     drawCompactCard(canvas, w, h, density, dark, primary, primaryThumb, config);
                 } else if (tall) {
                     DeviceLibrary.WidgetCardPhoto second = candidates.size() > 1
@@ -367,6 +385,168 @@ public final class MemoryCardWidgetProvider extends AppWidgetProvider {
             cache.shutdown();
         }
         return new RenderedCard(bitmap, chosenPhotoId);
+    }
+
+    private static void drawBookPlaque(Canvas canvas, float x, float y, float d, boolean dark, String label) {
+        Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        textPaint.setTypeface(Typeface.create(Typeface.SERIF, Typeface.BOLD));
+        textPaint.setTextSize(10f * d);
+        textPaint.setLetterSpacing(0.12f);
+        float tw = textPaint.measureText(label);
+        float padX = 6.5f * d;
+        float boxH = 16.5f * d;
+        Paint box = new Paint(Paint.ANTI_ALIAS_FLAG);
+        box.setColor(dark ? 0xffece6d8 : 0xff25231f);
+        canvas.drawRoundRect(new RectF(x, y, x + tw + padX * 2f, y + boxH), 1.5f * d, 1.5f * d, box);
+        textPaint.setColor(dark ? 0xff161513 : 0xfff7f4eb);
+        canvas.drawText(label, x + padX, y + boxH - 4.5f * d, textPaint);
+    }
+
+    private static void drawBookSeal(Canvas canvas, float cx, float cy, float d, boolean dark, String text) {
+        int save = canvas.save();
+        canvas.rotate(-3f, cx, cy);
+        float w = 15f * d;
+        float h = 21f * d;
+        Paint bg = new Paint(Paint.ANTI_ALIAS_FLAG);
+        bg.setColor(dark ? 0xffd65547 : 0xffac392d);
+        canvas.drawRoundRect(new RectF(cx - w / 2f, cy - h / 2f, cx + w / 2f, cy + h / 2f), 1.5f * d, 1.5f * d, bg);
+        Paint tp = new Paint(Paint.ANTI_ALIAS_FLAG);
+        tp.setColor(0xfff7f4eb);
+        tp.setTypeface(Typeface.create(Typeface.SERIF, Typeface.BOLD));
+        tp.setTextSize(7.5f * d);
+        tp.setTextAlign(Paint.Align.CENTER);
+        String s = text != null && text.length() >= 2 ? text.substring(0, 2) : "拾光";
+        canvas.drawText(s.substring(0, 1), cx, cy - 1.2f * d, tp);
+        canvas.drawText(s.substring(1, 2), cx, cy + 7.2f * d, tp);
+        canvas.restoreToCount(save);
+    }
+
+    private static void drawBookFramedPhoto(Canvas canvas, Bitmap img, RectF frame, float d, boolean dark) {
+        Paint paper = new Paint(Paint.ANTI_ALIAS_FLAG);
+        paper.setColor(dark ? 0xff24211d : 0xfffbf9f3);
+        canvas.drawRoundRect(frame, 2f * d, 2f * d, paper);
+        float inset = 3.5f * d;
+        RectF inner = new RectF(frame.left + inset, frame.top + inset, frame.right - inset, frame.bottom - inset);
+        drawCoverPhoto(canvas, img, inner, 1f * d);
+        Paint border = new Paint(Paint.ANTI_ALIAS_FLAG);
+        border.setStyle(Paint.Style.STROKE);
+        border.setStrokeWidth(1f * d);
+        border.setColor(dark ? 0x33ece6d8 : 0x3025231f);
+        canvas.drawRoundRect(frame, 2f * d, 2f * d, border);
+    }
+
+    private static void drawBookCompactCard(Canvas canvas, int w, int h, float d, boolean dark,
+            DeviceLibrary.WidgetCardPhoto photo, Bitmap img, CardConfig cfg) {
+        float pad = 8f * d;
+        float foot = cfg.showMeta ? 24f * d : pad;
+        RectF frame = new RectF(pad, pad, w - pad, h - foot);
+        drawBookFramedPhoto(canvas, img, frame, d, dark);
+        drawBookPlaque(canvas, pad + 6f * d, pad + 6f * d, d, dark, "拾光");
+        drawBookSeal(canvas, frame.right - 12f * d, frame.top + 15f * d, d, dark, seasonLabel(photo.takenAt));
+        if (cfg.showMeta) {
+            Paint tp = new Paint(Paint.ANTI_ALIAS_FLAG);
+            tp.setTypeface(Typeface.create(Typeface.SERIF, Typeface.BOLD));
+            tp.setColor(dark ? 0xffece6d8 : 0xff25231f);
+            tp.setTextSize(10f * d);
+            canvas.drawText(formatDateShort(photo.takenAt), pad, h - 8f * d, tp);
+        }
+    }
+
+    private static void drawBookWideCard(Canvas canvas, int w, int h, float d, boolean dark,
+            DeviceLibrary.WidgetCardPhoto photo, Bitmap img, CardConfig cfg) {
+        float pad = 12f * d;
+        float photoH = h - pad * 2f;
+        float photoW = Math.min(w * 0.42f, photoH * 0.92f);
+        RectF frame = new RectF(pad, pad, pad + photoW, pad + photoH);
+        drawBookFramedPhoto(canvas, img, frame, d, dark);
+        drawBookSeal(canvas, frame.right - 12f * d, frame.top + 15f * d, d, dark, seasonLabel(photo.takenAt));
+
+        float colLeft = frame.right + 14f * d;
+        float colWidth = Math.max(70f, w - pad - colLeft);
+        String plaqueLabel = SOURCE_ON_THIS_DAY.equals(cfg.sourceMode) ? "历年今日" : "拾光";
+        drawBookPlaque(canvas, colLeft, pad + 2f * d, d, dark, plaqueLabel);
+
+        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        if (cfg.showPoem) {
+            String[] poem = pickPoem(photo.takenAt, cfg.seed);
+            List<String> lines = splitPoetryLines(poem[0]);
+            float poemStartY = pad + 37f * d;
+            float lineHeight = 18.5f * d;
+            Paint rule = new Paint(Paint.ANTI_ALIAS_FLAG);
+            rule.setColor(dark ? 0xffd65547 : 0xffac392d);
+            float ruleBottom = poemStartY + (Math.min(3, lines.size()) - 1) * lineHeight + 3f * d;
+            canvas.drawRect(colLeft, poemStartY - 10f * d, colLeft + 2f * d, ruleBottom, rule);
+
+            paint.setTypeface(Typeface.create(Typeface.SERIF, Typeface.NORMAL));
+            paint.setColor(dark ? 0xffece6d8 : 0xff25231f);
+            paint.setTextSize(12.5f * d);
+            paint.setLetterSpacing(0.05f);
+            float textX = colLeft + 8f * d;
+            float curY = poemStartY;
+            int drawn = 0;
+            for (String clause : lines) {
+                if (drawn >= 3) break;
+                curY = drawWrappedText(canvas, clause, textX, curY, colWidth - 8f * d, lineHeight, 3 - drawn, paint);
+                drawn++;
+            }
+            paint.setTypeface(Typeface.DEFAULT);
+            paint.setColor(dark ? 0xff9f988a : 0xff6c675d);
+            paint.setTextSize(9f * d);
+            canvas.drawText("— " + poem[1], textX, curY + 2f * d, paint);
+        }
+
+        if (cfg.showMeta) {
+            Paint divider = new Paint(Paint.ANTI_ALIAS_FLAG);
+            divider.setColor(dark ? 0x26ece6d8 : 0x2625231f);
+            canvas.drawLine(colLeft, h - 28f * d, w - pad, h - 28f * d, divider);
+            paint.setTypeface(Typeface.create(Typeface.SERIF, Typeface.BOLD));
+            paint.setColor(dark ? 0xffece6d8 : 0xff25231f);
+            paint.setTextSize(10.5f * d);
+            canvas.drawText(formatDateFull(photo.takenAt), colLeft, h - 13f * d, paint);
+        }
+    }
+
+    private static void drawBookLargeCard(Canvas canvas, int w, int h, float d, boolean dark,
+            DeviceLibrary.WidgetCardPhoto photo, Bitmap img, CardConfig cfg) {
+        float pad = 14f * d;
+        drawBookPlaque(canvas, pad, pad, d, dark, SOURCE_ON_THIS_DAY.equals(cfg.sourceMode) ? "历年今日" : "拾光");
+        drawBookSeal(canvas, w - pad - 9f * d, pad + 10f * d, d, dark, seasonLabel(photo.takenAt));
+
+        float frameTop = pad + 24f * d;
+        float frameH = h * 0.54f;
+        RectF frame = new RectF(pad, frameTop, w - pad, frameTop + frameH);
+        drawBookFramedPhoto(canvas, img, frame, d, dark);
+
+        float textY = frame.bottom + 18f * d;
+        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        if (cfg.showPoem) {
+            String[] poem = pickPoem(photo.takenAt, cfg.seed);
+            List<String> lines = splitPoetryLines(poem[0]);
+            Paint rule = new Paint(Paint.ANTI_ALIAS_FLAG);
+            rule.setColor(dark ? 0xffd65547 : 0xffac392d);
+            canvas.drawRect(pad, textY - 11f * d, pad + 2f * d, textY + (Math.min(2, lines.size()) - 1) * 19f * d + 3f * d, rule);
+            paint.setTypeface(Typeface.create(Typeface.SERIF, Typeface.NORMAL));
+            paint.setColor(dark ? 0xffece6d8 : 0xff25231f);
+            paint.setTextSize(13f * d);
+            paint.setLetterSpacing(0.05f);
+            float curY = textY;
+            for (int i = 0; i < Math.min(2, lines.size()); i++) {
+                curY = drawWrappedText(canvas, lines.get(i), pad + 9f * d, curY, w - pad * 2f - 9f * d, 19f * d, 1, paint);
+            }
+            paint.setTypeface(Typeface.DEFAULT);
+            paint.setColor(dark ? 0xff9f988a : 0xff6c675d);
+            paint.setTextSize(9.5f * d);
+            canvas.drawText("— " + poem[1], pad + 9f * d, curY + 2f * d, paint);
+        }
+        if (cfg.showMeta) {
+            Paint divider = new Paint(Paint.ANTI_ALIAS_FLAG);
+            divider.setColor(dark ? 0x26ece6d8 : 0x2625231f);
+            canvas.drawLine(pad, h - 28f * d, w - pad, h - 28f * d, divider);
+            paint.setTypeface(Typeface.create(Typeface.SERIF, Typeface.BOLD));
+            paint.setColor(dark ? 0xffece6d8 : 0xff25231f);
+            paint.setTextSize(11f * d);
+            canvas.drawText(formatDateFull(photo.takenAt), pad, h - 12f * d, paint);
+        }
     }
 
     /** Full-bleed heavily blurred bokeh wash + warm archival paper veil — zero hard vertical seams. */
