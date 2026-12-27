@@ -514,6 +514,39 @@ final class ItemFootprintPeopleController {
         return wardrobeScanStatusJson();
     }
 
+    JSONObject deleteCutoutJson(String regionId) throws Exception {
+        String maskPath = store.deleteCutout(regionId);
+        if (maskPath != null && !maskPath.isEmpty()) {
+            File f = new File(cacheDir, maskPath);
+            if (f.exists()) f.delete();
+        }
+        engine.invalidateVectorIndexPublic();
+        return new JSONObject().put("ok", true).put("regionId", regionId);
+    }
+
+    JSONObject reextractWardrobeJson(final String clusterId) throws Exception {
+        if (!segmenter.isAvailable()) {
+            throw new IllegalStateException("离线服饰抠图模型不可用");
+        }
+        synchronized (wardrobeLock) {
+            wardrobeCancelRequested = true;
+        }
+        Future<?> prev;
+        synchronized (wardrobeLock) { prev = wardrobeFuture; }
+        if (prev != null) {
+            try { prev.get(); } catch (Exception ignored) { }
+        }
+        List<String> staleFiles = store.resetWardrobeForCluster(clusterId);
+        for (String name : staleFiles) {
+            if (name != null && !name.isEmpty()) {
+                File f = new File(cacheDir, name);
+                if (f.exists()) f.delete();
+            }
+        }
+        engine.invalidateVectorIndexPublic();
+        return startWardrobeExtract(clusterId);
+    }
+
     private void runWardrobeExtractLoop(String clusterId, boolean isMe) {
         String pv = engine.pipelineVersion();
         int step = 0;
@@ -547,7 +580,7 @@ final class ItemFootprintPeopleController {
                 extractCutoutsForSinglePhoto(clusterId, isMe, batch.get(0), pv);
                 engine.invalidateVectorIndexPublic();
                 step++;
-                if (step % 2 == 0) emitWardrobeEvent();
+                if (step <= 2 || step % 2 == 0) emitWardrobeEvent();
             }
         } finally {
             synchronized (wardrobeLock) {
@@ -564,13 +597,27 @@ final class ItemFootprintPeopleController {
             String pv) {
         Bitmap bmp = null;
         try {
+            ItemFootprintMath.Box faceBox = new ItemFootprintMath.Box(
+                    item.face.left, item.face.top, item.face.right, item.face.bottom);
+
+            // Inspect all detected faces in the same photo for Voronoi separation & crowd-sliver filtering
+            List<ItemFootprintPeopleStore.FaceRow> allPhotoFaces = store.listFacesForPhoto(item.photo.photoId);
+            if (allPhotoFaces.size() >= 4 && faceBox.width() < 0.068f && faceBox.height() < 0.068f) {
+                // Skip tiny faces in large group photos (shoulder-to-shoulder slivers produce low-value cutouts)
+                store.saveCutoutsForPersonPhoto(clusterId, item.face.faceId, item.photo, pv, isMe, null);
+                return;
+            }
+            List<ItemFootprintMath.Box> otherFaces = new ArrayList<ItemFootprintMath.Box>();
+            for (ItemFootprintPeopleStore.FaceRow fr : allPhotoFaces) {
+                if (fr.faceId.equals(item.face.faceId)) continue;
+                otherFaces.add(new ItemFootprintMath.Box(fr.left, fr.top, fr.right, fr.bottom));
+            }
+
             bmp = engine.decodeUprightPublic(Uri.parse(item.photo.sourceUri), ItemFootprintEngine.ANALYSIS_MAX_EDGE);
             if (bmp == null) {
                 store.saveCutoutsForPersonPhoto(clusterId, item.face.faceId, item.photo, pv, isMe, null);
                 return;
             }
-            ItemFootprintMath.Box faceBox = new ItemFootprintMath.Box(
-                    item.face.left, item.face.top, item.face.right, item.face.bottom);
 
             // Optional pose alignment for accurate upper/lower body split
             ItemFootprintMath.Landmark[] matchedLandmarks = null;
@@ -586,7 +633,7 @@ final class ItemFootprintPeopleController {
             }
 
             ItemFootprintGarmentSegmenter.ExtractionResult segRes =
-                    segmenter.extractForPerson(bmp, faceBox, matchedLandmarks);
+                    segmenter.extractForPerson(bmp, faceBox, otherFaces, matchedLandmarks);
 
             long now = System.currentTimeMillis();
             List<ItemFootprintDb.NewRegionWithFeature> toWrite = new ArrayList<ItemFootprintDb.NewRegionWithFeature>();

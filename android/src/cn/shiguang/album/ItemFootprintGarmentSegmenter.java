@@ -124,6 +124,19 @@ final class ItemFootprintGarmentSegmenter {
             Bitmap uprightBitmap,
             ItemFootprintMath.Box faceBox,
             ItemFootprintMath.Landmark[] poseLandmarks) {
+        return extractForPerson(uprightBitmap, faceBox, null, poseLandmarks);
+    }
+
+    /**
+     * Extracts clean transparent PNG cutouts (upper / lower / accessory) for ONE specific person
+     * anchored by their detected faceBox, other faces in the same photo (for hard Voronoi separation),
+     * and optional 33-point pose landmarks.
+     */
+    ExtractionResult extractForPerson(
+            Bitmap uprightBitmap,
+            ItemFootprintMath.Box faceBox,
+            List<ItemFootprintMath.Box> otherFaces,
+            ItemFootprintMath.Landmark[] poseLandmarks) {
         ensureLoaded();
         synchronized (lock) {
             if (interpreter == null || unavailableReason != null) {
@@ -192,16 +205,17 @@ final class ItemFootprintGarmentSegmenter {
                     float ap = probs[5];
                     clothesProb[rowOff + x] = cp;
                     accProb[rowOff + x] = ap;
-                    if (cp >= 0.42f && cp >= probs[0] && cp >= probs[1]) {
+                    if (cp >= 0.44f && cp >= probs[0] && cp >= probs[1]) {
                         clothesBin[rowOff + x] = 1;
                     }
-                    if (ap >= 0.46f && ap >= probs[0] && ap >= cp) {
+                    if (ap >= 0.50f && ap >= probs[0] && ap >= cp) {
                         accBin[rowOff + x] = 1;
                     }
                 }
             }
 
-            // 4. Compute torso seed & hip split in 256x256 space to isolate THIS target person.
+            // 4. Compute torso seed, hip split, and STRICT horizontal person bounds (with neighbor Voronoi walls!).
+            boolean hasNeighbors = otherFaces != null && !otherFaces.isEmpty();
             float seedNormX;
             float seedNormY;
             float hipNormY = -1f;
@@ -227,24 +241,63 @@ final class ItemFootprintGarmentSegmenter {
                     seedNormX = shMidX;
                     seedNormY = Math.min(0.95f, shMidY + shW * 0.60f);
                 }
-                personMinX = Math.max(roiNorm.left, Math.min(lsx, rsx) - shW * 0.85f);
-                personMaxX = Math.min(roiNorm.right, Math.max(lsx, rsx) + shW * 0.85f);
+                float reach = hasNeighbors ? 0.68f : 0.90f;
+                personMinX = Math.max(roiNorm.left, Math.min(lsx, rsx) - shW * reach);
+                personMaxX = Math.min(roiNorm.right, Math.max(lsx, rsx) + shW * reach);
             } else if (faceBox != null) {
                 float fcx = (faceBox.left + faceBox.right) * 0.5f;
                 float fw = faceBox.width();
                 float fh = faceBox.height();
                 seedNormX = fcx;
                 seedNormY = Math.min(0.95f, faceBox.bottom + fh * 1.15f);
-                personMinX = Math.max(roiNorm.left, fcx - fw * 2.1f);
-                personMaxX = Math.min(roiNorm.right, fcx + fw * 2.1f);
+                float reach = hasNeighbors ? 1.65f : 2.15f;
+                personMinX = Math.max(roiNorm.left, fcx - fw * reach);
+                personMaxX = Math.min(roiNorm.right, fcx + fw * reach);
             } else {
                 seedNormX = (roiNorm.left + roiNorm.right) * 0.5f;
                 seedNormY = (roiNorm.top + roiNorm.bottom) * 0.5f;
             }
 
-            int seedX = normToSegX(seedNormX, roiNorm, lb);
+            // Hard Voronoi vertical walls separating target person from every neighboring face in group photos
+            if (faceBox != null && hasNeighbors) {
+                float targetCx = (faceBox.left + faceBox.right) * 0.5f;
+                float targetCy = (faceBox.top + faceBox.bottom) * 0.5f;
+                float targetFh = Math.max(0.02f, faceBox.height());
+                for (ItemFootprintMath.Box other : otherFaces) {
+                    if (other == null) continue;
+                    float otherCx = (other.left + other.right) * 0.5f;
+                    float otherCy = (other.top + other.bottom) * 0.5f;
+                    float otherFh = Math.max(0.02f, other.height());
+                    if (Math.abs(otherCy - targetCy) > Math.max(targetFh, otherFh) * 4.0f) continue;
+                    float wallX = (targetCx + otherCx) * 0.5f;
+                    if (otherCx > targetCx + 0.005f) {
+                        personMaxX = Math.min(personMaxX, wallX);
+                    } else if (otherCx < targetCx - 0.005f) {
+                        personMinX = Math.max(personMinX, wallX);
+                    }
+                }
+            }
+
+            int pMinSegX = Math.max(cL, normToSegX(personMinX, roiNorm, lb));
+            int pMaxSegX = Math.min(cR - 1, normToSegX(personMaxX, roiNorm, lb));
+            if (pMaxSegX <= pMinSegX + 6) {
+                long elapsedMs = Math.max(1L, (SystemClock.elapsedRealtimeNanos() - startNs) / 1_000_000L);
+                return new ExtractionResult(Collections.<ExtractedCutout>emptyList(), elapsedMs);
+            }
+
+            // Apply horizontal person wall BEFORE connected-component flood fill so shoulder-to-shoulder neighbors NEVER fuse!
+            for (int y = cT; y < cB; y++) {
+                int rowOff = y * SEG_SIZE;
+                for (int x = cL; x < cR; x++) {
+                    if (x < pMinSegX || x > pMaxSegX) {
+                        clothesBin[rowOff + x] = 0;
+                    }
+                }
+            }
+
+            int seedX = Math.max(pMinSegX, Math.min(pMaxSegX, normToSegX(seedNormX, roiNorm, lb)));
             int seedY = normToSegY(seedNormY, roiNorm, lb);
-            int minClothesPixels = Math.max(120, (int) (contentArea * 0.015f));
+            int minClothesPixels = Math.max(140, (int) (contentArea * 0.018f));
 
             byte[] isolatedClothes = ItemFootprintMath.keepTargetComponent(
                     clothesBin, SEG_SIZE, SEG_SIZE, seedX, seedY, minClothesPixels);
@@ -284,26 +337,24 @@ final class ItemFootprintGarmentSegmenter {
                         "upper", uprightBitmap, roiNorm, roiPx, lb, upperMask, clothesProb, contentArea);
                 if (upper != null) cutouts.add(upper);
             }
-            int minLowerPixels = Math.max(160, (int) (contentArea * 0.020f));
-            if (hipSegY > 0 && lowerCount >= minLowerPixels && lowerCount < contentArea * 0.70f) {
+            int minLowerPixels = Math.max(220, (int) (contentArea * 0.028f));
+            if (hipSegY > 0 && lowerCount >= minLowerPixels && lowerCount < contentArea * 0.68f) {
                 ExtractedCutout lower = renderTransparentCutout(
                         "lower", uprightBitmap, roiNorm, roiPx, lb, lowerMask, clothesProb, contentArea);
                 if (lower != null) cutouts.add(lower);
             }
 
             // 6. Optional accessories (hat, glasses, scarf, bag) tightly constrained around target person.
-            int pMinSegX = normToSegX(personMinX, roiNorm, lb);
-            int pMaxSegX = normToSegX(personMaxX, roiNorm, lb);
             byte[] personAccMask = new byte[SEG_SIZE * SEG_SIZE];
             for (int y = cT; y < cB; y++) {
                 int rowOff = y * SEG_SIZE;
-                for (int x = Math.max(cL, pMinSegX); x < Math.min(cR, pMaxSegX); x++) {
+                for (int x = pMinSegX; x <= pMaxSegX; x++) {
                     if (accBin[rowOff + x] != 0) personAccMask[rowOff + x] = 1;
                 }
             }
             int accSeedX = faceBox != null ? normToSegX((faceBox.left + faceBox.right) * 0.5f, roiNorm, lb) : seedX;
             int accSeedY = faceBox != null ? normToSegY((faceBox.top + faceBox.bottom) * 0.5f, roiNorm, lb) : seedY;
-            int minAccPixels = Math.max(90, (int) (contentArea * 0.012f));
+            int minAccPixels = Math.max(110, (int) (contentArea * 0.015f));
             byte[] isolatedAcc = ItemFootprintMath.keepTargetComponent(
                     personAccMask, SEG_SIZE, SEG_SIZE, accSeedX, accSeedY, minAccPixels);
             int accCount = 0;
@@ -321,7 +372,7 @@ final class ItemFootprintGarmentSegmenter {
 
     /**
      * Renders a crisp, anti-aliased transparent-background PNG bitmap cropped tightly to the
-     * segmented garment mask from the high-res upright source image.
+     * segmented garment mask from the high-res upright source image, rejecting blank/ghostly fringes.
      */
     private ExtractedCutout renderTransparentCutout(
             String category,
@@ -351,7 +402,7 @@ final class ItemFootprintGarmentSegmenter {
                 }
             }
         }
-        if (maxX <= minX + 4 || maxY <= minY + 4 || pixCount < 80) return null;
+        if (maxX <= minX + 6 || maxY <= minY + 6 || pixCount < 100) return null;
 
         // Dilate component by 2px in 256x256 space so soft-alpha edges stay smooth & crisp.
         byte[] dilated = dilateMask(componentMask, SEG_SIZE, SEG_SIZE, 2);
@@ -372,7 +423,8 @@ final class ItemFootprintGarmentSegmenter {
         float fullT = ItemFootprintMath.clamp01(roiNorm.top + relT * roiNorm.height());
         float fullR = ItemFootprintMath.clamp01(roiNorm.left + relR * roiNorm.width());
         float fullB = ItemFootprintMath.clamp01(roiNorm.top + relB * roiNorm.height());
-        if (fullR - fullL < 0.03f || fullB - fullT < 0.03f) return null;
+        if (fullR - fullL < 0.04f || fullB - fullT < 0.04f) return null;
+        if ("lower".equals(category) && (fullB - fullT) < 0.085f) return null;
 
         ItemFootprintMath.Box box = new ItemFootprintMath.Box(fullL, fullT, fullR, fullB);
         int imgW = uprightBitmap.getWidth();
@@ -387,8 +439,9 @@ final class ItemFootprintGarmentSegmenter {
             outW = Math.max(24, Math.round(outW * s));
             outH = Math.max(24, Math.round(outH * s));
         }
+        if (outW < 36 || outH < 36) return null;
 
-        // Crop & scale source garment patch, then apply bilinear soft alpha mask!
+        // Crop & scale source garment patch, then apply smoothstep bilinear soft alpha mask!
         Bitmap patch = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(patch);
         c.drawBitmap(uprightBitmap,
@@ -402,6 +455,10 @@ final class ItemFootprintGarmentSegmenter {
         float segSpanX = (padMaxX + 1) - padMinX;
         float segSpanY = (padMaxY + 1) - padMinY;
         int opaqueCount = 0;
+        int solidMinX = outW;
+        int solidMinY = outH;
+        int solidMaxX = -1;
+        int solidMaxY = -1;
 
         for (int y = 0; y < outH; y++) {
             float fy = padMinY + ((y + 0.5f) / outH) * segSpanY - 0.5f;
@@ -432,24 +489,55 @@ final class ItemFootprintGarmentSegmenter {
                 float botVal = p01 + (p11 - p01) * wx;
                 float prob = topVal + (botVal - topVal) * wy;
 
-                float alphaF = (prob - 0.34f) / 0.32f;
-                if (alphaF <= 0.02f) {
+                float t = (prob - 0.40f) / 0.24f;
+                if (t <= 0.01f) {
                     pixels[rowOff + x] = 0;
                 } else {
-                    int alpha = alphaF >= 1f ? 255 : Math.round(alphaF * 255f);
+                    if (t > 1f) t = 1f;
+                    float smooth = t * t * (3f - 2f * t);
+                    int alpha = Math.round(smooth * 255f);
                     pixels[rowOff + x] = (alpha << 24) | (pixels[rowOff + x] & 0x00FFFFFF);
-                    if (alpha >= 128) opaqueCount++;
+                    if (alpha >= 140) {
+                        opaqueCount++;
+                        if (x < solidMinX) solidMinX = x;
+                        if (x > solidMaxX) solidMaxX = x;
+                        if (y < solidMinY) solidMinY = y;
+                        if (y > solidMaxY) solidMaxY = y;
+                    }
                 }
             }
         }
-        if (opaqueCount < 80) {
+        if (opaqueCount < 900 || solidMaxX <= solidMinX + 20 || solidMaxY <= solidMinY + 20) {
             patch.recycle();
             return null;
         }
         patch.setPixels(pixels, 0, outW, 0, 0, outW, outH);
+
+        // Tightly trim transparent border around solid garment pixels
+        int trimL = Math.max(0, solidMinX - 2);
+        int trimT = Math.max(0, solidMinY - 2);
+        int trimR = Math.min(outW, solidMaxX + 3);
+        int trimB = Math.min(outH, solidMaxY + 3);
+        int trimW = trimR - trimL;
+        int trimH = trimB - trimT;
+        float solidRatio = (float) opaqueCount / Math.max(1, trimW * trimH);
+        if (trimW < 36 || trimH < 36 || solidRatio < 0.14f) {
+            patch.recycle();
+            return null;
+        }
+        if ("lower".equals(category) && trimH < 48) {
+            patch.recycle();
+            return null;
+        }
+
+        Bitmap finalBmp = patch;
+        if (trimL > 0 || trimT > 0 || trimW < outW || trimH < outH) {
+            finalBmp = Bitmap.createBitmap(patch, trimL, trimT, trimW, trimH);
+            patch.recycle();
+        }
         float coverage = (float) pixCount / Math.max(1, contentArea);
         float avgConf = (float) (probSum / Math.max(1, pixCount));
-        return new ExtractedCutout(category, box, patch, coverage, avgConf);
+        return new ExtractedCutout(category, box, finalBmp, coverage, avgConf);
     }
 
     private static byte[] dilateMask(byte[] mask, int w, int h, int radius) {

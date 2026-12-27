@@ -958,6 +958,64 @@ final class ItemFootprintPeopleStore {
         return out;
     }
 
+    /** Deletes one extracted garment cutout (and its feature/item link), returning its cached mask filename. */
+    synchronized String deleteCutout(String regionId) {
+        if (regionId == null || regionId.isEmpty()) return null;
+        SQLiteDatabase db = helper.getWritableDatabase();
+        String maskPath = null;
+        db.beginTransaction();
+        try {
+            Cursor c = db.query("region", new String[]{"mask_path"}, "region_id=?",
+                    new String[]{regionId}, null, null, null);
+            try {
+                if (c.moveToFirst() && !c.isNull(0)) maskPath = c.getString(0);
+            } finally {
+                c.close();
+            }
+            db.delete("item_region", "region_id=?", new String[]{regionId});
+            db.delete("feature", "region_id=?", new String[]{regionId});
+            db.delete("region", "region_id=?", new String[]{regionId});
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
+        return maskPath;
+    }
+
+    /** Clears auto cutouts and scan markers for a person cluster so wardrobe can be cleanly re-extracted. */
+    synchronized List<String> resetWardrobeForCluster(String clusterId) {
+        List<String> files = new ArrayList<String>();
+        if (clusterId == null || clusterId.isEmpty()) return files;
+        SQLiteDatabase db = helper.getWritableDatabase();
+        db.beginTransaction();
+        try {
+            Cursor c = db.rawQuery(
+                    "SELECT region_id, mask_path FROM region "
+                            + "WHERE person_cluster_id=? AND source='auto_cutout' "
+                            + "AND region_id NOT IN (SELECT region_id FROM item_region WHERE decision='confirmed')",
+                    new String[]{clusterId});
+            List<String> regionIds = new ArrayList<String>();
+            try {
+                while (c.moveToNext()) {
+                    regionIds.add(c.getString(0));
+                    if (!c.isNull(1)) files.add(c.getString(1));
+                }
+            } finally {
+                c.close();
+            }
+            for (String rid : regionIds) {
+                db.delete("item_region", "region_id=?", new String[]{rid});
+                db.delete("feature", "region_id=?", new String[]{rid});
+                db.delete("region", "region_id=?", new String[]{rid});
+            }
+            db.delete("person_wardrobe_scan", "cluster_id=?", new String[]{clusterId});
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
+        return files;
+    }
+
     synchronized OutfitRow saveOutfit(String name, String basePhotoId, String mode, String layersJson, String previewFile) {
         SQLiteDatabase db = helper.getWritableDatabase();
         long now = System.currentTimeMillis();

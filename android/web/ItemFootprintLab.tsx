@@ -245,6 +245,7 @@ export default function ItemFootprintLab({
   }, [tab, wardrobePersonFilter, wardrobeCatFilter, loadWardrobe]);
 
   const lastFaceRefreshRef = useRef({ activePeople: -1, totalFaces: -1 });
+  const lastWardrobeRefreshRef = useRef(-1);
 
   // Live native scan event listeners
   useEffect(() => {
@@ -280,9 +281,15 @@ export default function ItemFootprintLab({
           wardrobeScan: status,
         } : prev));
       }
-      if (!status.running) {
+      const prevCut = lastWardrobeRefreshRef.current;
+      const shouldRefreshCutouts = !status.running
+        || (status.cutoutCount > 0 && (prevCut <= 0 || status.cutoutCount - prevCut >= 4));
+      if (shouldRefreshCutouts) {
+        lastWardrobeRefreshRef.current = status.running ? status.cutoutCount : -1;
         void loadOverview(true);
-        if (tab === 'wardrobe' || tab === 'tryon') void loadWardrobe(wardrobePersonFilter, wardrobeCatFilter, 0);
+        if (tab === 'wardrobe' || tab === 'tryon') {
+          void loadWardrobe(wardrobePersonFilter, wardrobeCatFilter, 0);
+        }
       }
     };
     const onPicked = (e: Event) => {
@@ -586,11 +593,42 @@ export default function ItemFootprintLab({
 
   const handleStartWardrobeExtract = async (clusterId: string) => {
     try {
+      lastWardrobeRefreshRef.current = 0;
       await invokeItemFootprint(path, 'startWardrobeExtract', { clusterId });
-      setNotice('正在离线抠出该人物的透明单品（自动过滤风景与旁人）…');
+      setNotice('正在离线抠出该人物的透明单品（自动过滤旁人与大合照）…');
       await loadOverview(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : '启动抠图失败');
+    }
+  };
+
+  const handleReextractWardrobe = async (clusterId: string) => {
+    try {
+      lastWardrobeRefreshRef.current = 0;
+      await invokeItemFootprint(path, 'reextractWardrobe', { clusterId });
+      setCutouts([]);
+      setNotice('已清除旧抠图，正在使用防串人隔离算法重新提取…');
+      await loadOverview(true);
+      if (personDetail?.person.clusterId === clusterId) {
+        await loadPersonDetail(clusterId, 0);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '重新抠图失败');
+    }
+  };
+
+  const handleDeleteCutout = async (regionId: string) => {
+    try {
+      await invokeItemFootprint(path, 'deleteCutout', { regionId });
+      setCutouts(prev => prev.filter(c => c.regionId !== regionId));
+      if (activeCutout?.regionId === regionId) {
+        setActiveCutout(null);
+        setSimilarSearch(null);
+      }
+      setNotice('已删除该单品抠图');
+      void loadOverview(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '删除单品失败');
     }
   };
 
@@ -1327,6 +1365,15 @@ export default function ItemFootprintLab({
                         去衣橱查看 ({personDetail.wardrobeProgress.cutoutCount})
                       </button>
                     )}
+                    {personDetail.wardrobeProgress.extractedPhotos > 0 && (
+                      <button
+                        type="button"
+                        className="ifp-btn-secondary"
+                        onClick={() => handleReextractWardrobe(personDetail.person.clusterId)}
+                      >
+                        <RefreshCw size={14}/> 重新抠图
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
@@ -1532,32 +1579,51 @@ export default function ItemFootprintLab({
             {loadingWardrobe && cutouts.length === 0 ? (
               <div className="ifp-empty">正在读取透明单品…</div>
             ) : cutouts.length === 0 ? (
-              <div className="ifp-empty">
-                <Shirt size={34}/>
-                <strong>衣橱还是空的</strong>
-                <p>先在「人物」页点开你感兴趣的人（例如「我」），点击「一键抠出 TA 的衣服」，系统会把该人物穿过的衣服抠成透明底单品。</p>
-                {people.length > 0 && (
-                  <button
-                    type="button"
-                    className="ifp-btn-primary"
-                    onClick={() => {
-                      const target = (wardrobePersonFilter !== 'all'
-                        ? people.find(p => p.clusterId === wardrobePersonFilter)
-                        : people.find(p => p.isMe)) ?? people[0];
-                      if (target) void handleStartWardrobeExtract(target.clusterId);
-                    }}
-                  >
-                    <Sparkles size={15}/> 立即抠出「{personDisplayName(
-                      (wardrobePersonFilter !== 'all' ? people.find(p => p.clusterId === wardrobePersonFilter) : people.find(p => p.isMe)) ?? people[0],
-                    )}」的衣服
-                  </button>
-                )}
-              </div>
+              wardrobeScan?.running ? (
+                <div className="ifp-empty">
+                  <Sparkles size={28}/>
+                  <strong>正在抠出第一批单品…</strong>
+                  <p>新抠出的透明底单品会随进度实时显示在这里。</p>
+                </div>
+              ) : (
+                <div className="ifp-empty">
+                  <Shirt size={34}/>
+                  <strong>衣橱还是空的</strong>
+                  <p>先在「人物」页点开你感兴趣的人（例如「我」），点击「一键抠出 TA 的衣服」，系统会把该人物穿过的衣服抠成透明底单品。</p>
+                  {people.length > 0 && (
+                    <button
+                      type="button"
+                      className="ifp-btn-primary"
+                      onClick={() => {
+                        const target = (wardrobePersonFilter !== 'all'
+                          ? people.find(p => p.clusterId === wardrobePersonFilter)
+                          : people.find(p => p.isMe)) ?? people[0];
+                        if (target) void handleStartWardrobeExtract(target.clusterId);
+                      }}
+                    >
+                      <Sparkles size={15}/> 立即抠出「{personDisplayName(
+                        (wardrobePersonFilter !== 'all' ? people.find(p => p.clusterId === wardrobePersonFilter) : people.find(p => p.isMe)) ?? people[0],
+                      )}」的衣服
+                    </button>
+                  )}
+                </div>
+              )
             ) : (
               <>
                 <div className="ifp-cutout-grid">
                   {cutouts.map(cut => (
                     <div key={cut.regionId} className="ifp-cutout-card">
+                      <button
+                        type="button"
+                        className="ifp-cutout-del-btn"
+                        aria-label="删除单品"
+                        onClick={e => {
+                          e.stopPropagation();
+                          void handleDeleteCutout(cut.regionId);
+                        }}
+                      >
+                        <X size={13}/>
+                      </button>
                       <button
                         type="button"
                         className="ifp-cutout-stage ifp-checker-bg"

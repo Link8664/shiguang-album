@@ -4,11 +4,21 @@
   z-index: 620;
   display: flex;
   flex-direction: column;
+  width: 100%;
+  max-width: 100vw;
+  overflow-x: hidden;
+  box-sizing: border-box;
   background: var(--bg, #f7f4ef);
   color: var(--ink, #1f1b18);
   padding-top: env(safe-area-inset-top, 0px);
   padding-bottom: env(safe-area-inset-bottom, 0px);
   font-family: inherit;
+}
+
+.ifp-shell *,
+.ifp-shell *::before,
+.ifp-shell *::after {
+  box-sizing: border-box;
 }
 
 .ifp-topbar {
@@ -99,7 +109,10 @@
 
 .ifp-body {
   flex: 1;
+  width: 100%;
+  min-width: 0;
   overflow-y: auto;
+  overflow-x: hidden;
   padding: 12px;
   -webkit-overflow-scrolling: touch;
 }
@@ -108,11 +121,21 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
-  max-width: 780px;
+  width: 100%;
+  min-width: 0;
+  max-width: min(780px, 100%);
   margin: 0 auto;
 }
 
+.ifp-section > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .ifp-card {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
   background: #fffdf9;
   border: 1px solid rgba(120, 113, 108, 0.18);
   border-radius: 16px;
@@ -2126,6 +2149,9 @@ button:disabled {
 .ifp-person-pills {
   display: flex;
   gap: 8px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
   overflow-x: auto;
   padding: 2px 0 4px;
   -webkit-overflow-scrolling: touch;
@@ -2134,6 +2160,7 @@ button:disabled {
 .ifp-person-pill {
   display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
   gap: 6px;
   padding: 4px 10px 4px 5px;
   border-radius: 999px;
@@ -2151,6 +2178,7 @@ button:disabled {
   height: 24px;
   border-radius: 50%;
   object-fit: cover;
+  flex-shrink: 0;
 }
 
 .ifp-person-pill.is-selected {
@@ -2168,8 +2196,12 @@ button:disabled {
 .ifp-item-shelf {
   display: flex;
   gap: 10px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
   overflow-x: auto;
   padding-top: 8px;
+  -webkit-overflow-scrolling: touch;
 }
 
 .ifp-item-shelf-card {
@@ -2217,6 +2249,8 @@ button:disabled {
 
 .ifp-cutout-grid {
   display: grid;
+  width: 100%;
+  min-width: 0;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
 }
@@ -2228,12 +2262,31 @@ button:disabled {
 }
 
 .ifp-cutout-card {
+  position: relative;
   display: flex;
   flex-direction: column;
+  min-width: 0;
   border-radius: 14px;
   overflow: hidden;
   border: 1px solid rgba(120, 113, 108, 0.16);
   background: #fffdf9;
+}
+
+.ifp-cutout-del-btn {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 3;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(31, 27, 24, 0.56);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
 }
 
 .ifp-cutout-stage {
@@ -2354,8 +2407,15 @@ button:disabled {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  max-width: 780px;
+  width: 100%;
+  min-width: 0;
+  max-width: min(780px, 100%);
   margin: 0 auto;
+}
+
+.ifp-tryon-wrap > * {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .ifp-tryon-bar {
@@ -2507,6 +2567,9 @@ button:disabled {
 .ifp-cutout-strip {
   display: flex;
   gap: 8px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
   overflow-x: auto;
   padding: 8px 0 4px;
   -webkit-overflow-scrolling: touch;

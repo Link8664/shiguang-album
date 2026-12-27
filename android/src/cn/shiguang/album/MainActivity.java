@@ -1691,6 +1691,10 @@ public final class MainActivity extends Activity {
                             result = engine.people().reclusterPeopleJson();
                         } else if ("startWardrobeExtract".equals(action)) {
                             result = engine.people().startWardrobeExtract(payload.getString("clusterId"));
+                        } else if ("reextractWardrobe".equals(action)) {
+                            result = engine.people().reextractWardrobeJson(payload.getString("clusterId"));
+                        } else if ("deleteCutout".equals(action)) {
+                            result = engine.people().deleteCutoutJson(payload.getString("regionId"));
                         } else if ("stopWardrobeExtract".equals(action)) {
                             result = engine.people().stopWardrobeExtract();
                         } else if ("listWardrobe".equals(action)) {
