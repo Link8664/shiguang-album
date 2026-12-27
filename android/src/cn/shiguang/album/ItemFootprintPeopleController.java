@@ -395,6 +395,28 @@ final class ItemFootprintPeopleController {
         return new JSONObject().put("person", clusterToJson(merged));
     }
 
+    JSONObject batchIgnorePeopleJson(List<String> clusterIds, boolean ignored) throws Exception {
+        int count = store.batchSetIgnored(clusterIds, ignored);
+        return new JSONObject()
+                .put("ok", true)
+                .put("count", count)
+                .put("ignored", ignored);
+    }
+
+    JSONObject batchMergePeopleJson(List<String> sourceClusterIds, String targetClusterId) throws Exception {
+        ItemFootprintPeopleStore.ClusterRow merged = store.batchMergeClusters(sourceClusterIds, targetClusterId);
+        if (merged == null) throw new IllegalArgumentException("目标人物不存在");
+        int mergedCount = 0;
+        if (sourceClusterIds != null) {
+            for (String id : sourceClusterIds) {
+                if (id != null && !id.equals(targetClusterId)) mergedCount++;
+            }
+        }
+        return new JSONObject()
+                .put("person", clusterToJson(merged))
+                .put("mergedCount", mergedCount);
+    }
+
     JSONObject reassignFacesJson(List<String> faceIds, String targetClusterId) throws Exception {
         store.reassignFaces(faceIds, targetClusterId);
         return new JSONObject()
@@ -408,6 +430,13 @@ final class ItemFootprintPeopleController {
         return new JSONObject()
                 .put("ok", true)
                 .put("removedCount", faceIds.size());
+    }
+
+    JSONObject restoreFacesJson(List<String> faceIds, String clusterId) throws Exception {
+        store.restoreFaces(faceIds, clusterId);
+        return new JSONObject()
+                .put("ok", true)
+                .put("restoredCount", faceIds.size());
     }
 
     JSONObject reclusterPeopleJson() throws Exception {

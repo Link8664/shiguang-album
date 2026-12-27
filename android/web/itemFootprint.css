@@ -1633,22 +1633,39 @@ button:disabled {
 }
 
 .ifp-person-card {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 6px;
   padding: 12px 6px 10px;
   border-radius: 16px;
-  border: 1px solid rgba(120, 113, 108, 0.15);
+  border: 1.5px solid rgba(120, 113, 108, 0.15);
   background: #fffdf9;
   color: inherit;
   cursor: pointer;
   text-align: center;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .ifp-person-card.is-me {
   border-color: rgba(31, 95, 139, 0.42);
   background: linear-gradient(180deg, #f3f8fc 0%, #fffdf9 100%);
+}
+
+.ifp-person-card.is-picked {
+  border-color: #2563eb;
+  background: linear-gradient(180deg, #eff6ff 0%, #fffdf9 100%);
+  box-shadow: 0 2px 10px rgba(37, 99, 235, 0.16);
+}
+
+.ifp-avatar-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
 }
 
 .ifp-avatar-ring {
@@ -1686,15 +1703,18 @@ button:disabled {
 
 .ifp-me-badge {
   position: absolute;
-  right: 2px;
-  bottom: 2px;
+  right: -2px;
+  bottom: -2px;
   padding: 1px 6px;
   border-radius: 999px;
   background: #1f5f8b;
   color: #fff;
   font-size: 10px;
   font-weight: 700;
-  border: 1.5px solid #fff;
+  line-height: 1.3;
+  border: 2px solid #fff;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.22);
+  z-index: 2;
 }
 
 .ifp-person-name {
@@ -1709,6 +1729,111 @@ button:disabled {
 .ifp-person-meta {
   font-size: 11px;
   color: #78716c;
+}
+
+.ifp-topbar-pill {
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(31, 95, 139, 0.28);
+  background: rgba(255, 255, 255, 0.85);
+  color: #1f5f8b;
+  font-size: 12px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ifp-topbar-pill.is-active {
+  background: #1f5f8b;
+  color: #fff;
+  border-color: #1f5f8b;
+}
+
+.ifp-batch-quickbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 11px;
+  border-radius: 12px;
+  background: #f0f6fb;
+  border: 1px solid rgba(31, 95, 139, 0.22);
+  font-size: 12px;
+}
+
+.ifp-batch-quickbar-label {
+  font-weight: 700;
+  color: #1f5f8b;
+  margin-right: auto;
+}
+
+.ifp-sticky-actionbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-top: 1px solid rgba(120, 113, 108, 0.18);
+  background: rgba(255, 253, 249, 0.96);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 -4px 16px rgba(31, 27, 24, 0.08);
+  z-index: 25;
+}
+
+.ifp-sticky-actionbar-count {
+  font-size: 12px;
+  font-weight: 700;
+  color: #3f3a34;
+  white-space: nowrap;
+}
+
+.ifp-sticky-actionbar-btns {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.ifp-ignored-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 0 4px;
+  border-top: 1px solid rgba(120, 113, 108, 0.12);
+  margin-top: 8px;
+  font-size: 12px;
+  color: #6b645c;
+}
+
+.ifp-target-search {
+  padding: 8px 12px 2px;
+}
+
+.ifp-target-search input {
+  width: 100%;
+  box-sizing: border-box;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(120, 113, 108, 0.25);
+  background: #faf7f2;
+  font-size: 13px;
+  color: inherit;
+}
+
+.ifp-tag-mini {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(37, 99, 235, 0.12);
+  color: #1d4ed8;
+  font-size: 10px;
+  font-weight: 600;
 }
 
 /* Ignored collapsible */

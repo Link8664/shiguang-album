@@ -613,6 +613,64 @@ final class ItemFootprintPeopleStore {
         return getCluster(targetClusterId);
     }
 
+    /** Batch-ignores or batch-restores many person clusters in a single SQLite transaction. */
+    synchronized int batchSetIgnored(List<String> clusterIds, boolean ignored) {
+        if (clusterIds == null || clusterIds.isEmpty()) return 0;
+        SQLiteDatabase db = helper.getWritableDatabase();
+        long now = System.currentTimeMillis();
+        int count = 0;
+        db.beginTransaction();
+        try {
+            for (String cid : clusterIds) {
+                if (cid == null || cid.isEmpty()) continue;
+                ContentValues cv = new ContentValues();
+                cv.put("is_ignored", ignored ? 1 : 0);
+                if (ignored) {
+                    cv.put("is_me", 0);
+                    cv.put("is_pinned", 0);
+                }
+                cv.put("updated_at", now);
+                int rows = db.update("person_cluster", cv, "cluster_id=?", new String[]{cid});
+                if (rows > 0) count++;
+            }
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
+        return count;
+    }
+
+    /** Merges multiple person clusters into a single target cluster in one SQLite transaction. */
+    synchronized ClusterRow batchMergeClusters(List<String> sourceClusterIds, String targetClusterId) {
+        if (sourceClusterIds == null || sourceClusterIds.isEmpty() || targetClusterId == null || targetClusterId.isEmpty()) {
+            return getCluster(targetClusterId);
+        }
+        SQLiteDatabase db = helper.getWritableDatabase();
+        long now = System.currentTimeMillis();
+        db.beginTransaction();
+        try {
+            for (String src : sourceClusterIds) {
+                if (src == null || src.isEmpty() || src.equals(targetClusterId)) continue;
+                ContentValues fcv = new ContentValues();
+                fcv.put("cluster_id", targetClusterId);
+                fcv.put("assigned_by", "manual");
+                db.update("face_detection", fcv, "cluster_id=?", new String[]{src});
+
+                ContentValues rcv = new ContentValues();
+                rcv.put("person_cluster_id", targetClusterId);
+                db.update("region", rcv, "person_cluster_id=?", new String[]{src});
+
+                db.delete("person_wardrobe_scan", "cluster_id=?", new String[]{src});
+                db.delete("person_cluster", "cluster_id=?", new String[]{src});
+            }
+            recomputeClusterStatsLocked(db, targetClusterId, now);
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
+        return getCluster(targetClusterId);
+    }
+
     /** Moves selected misclassified faces into an existing target person cluster (locked manual). */
     synchronized void reassignFaces(List<String> faceIds, String targetClusterId) {
         if (faceIds == null || faceIds.isEmpty() || targetClusterId == null || targetClusterId.isEmpty()) return;
@@ -674,6 +732,27 @@ final class ItemFootprintPeopleStore {
             for (String cid : touchedClusters) {
                 recomputeClusterStatsLocked(db, cid, now);
             }
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
+    }
+
+    /** Restores previously excluded faces back into their cluster (1-tap undo). */
+    synchronized void restoreFaces(List<String> faceIds, String clusterId) {
+        if (faceIds == null || faceIds.isEmpty() || clusterId == null || clusterId.isEmpty()) return;
+        SQLiteDatabase db = helper.getWritableDatabase();
+        long now = System.currentTimeMillis();
+        db.beginTransaction();
+        try {
+            for (String fid : faceIds) {
+                ContentValues cv = new ContentValues();
+                cv.put("excluded", 0);
+                cv.put("cluster_id", clusterId);
+                cv.put("assigned_by", "auto");
+                db.update("face_detection", cv, "face_id=?", new String[]{fid});
+            }
+            recomputeClusterStatsLocked(db, clusterId, now);
             db.setTransactionSuccessful();
         } finally {
             db.endTransaction();

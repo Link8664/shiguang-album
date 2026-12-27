@@ -82,14 +82,25 @@ export default function ItemFootprintLab({
   const [error, setError] = useState('');
   const [importing, setImporting] = useState(false);
 
-  // Person detail state
+  // People wall batch-select & person detail state
+  const [peopleSelectMode, setPeopleSelectMode] = useState(false);
+  const [selectedClusterIds, setSelectedClusterIds] = useState<Set<string>>(() => new Set());
+  const [batchBusy, setBatchBusy] = useState(false);
+  const [lastPeopleUndo, setLastPeopleUndo] = useState<
+    | { type: 'ignorePeople'; clusterIds: string[]; label: string }
+    | { type: 'excludeFaces'; faceIds: string[]; clusterId: string; label: string }
+    | null
+  >(null);
   const [personDetail, setPersonDetail] = useState<PersonDetailResponse | null>(null);
   const [loadingPerson, setLoadingPerson] = useState(false);
   const [editingPersonName, setEditingPersonName] = useState(false);
   const [personNameInput, setPersonNameInput] = useState('');
   const [organizeMode, setOrganizeMode] = useState(false);
   const [selectedFaceIds, setSelectedFaceIds] = useState<Set<string>>(() => new Set());
-  const [moveTargetModal, setMoveTargetModal] = useState<'faces' | 'merge' | null>(null);
+  const [moveTargetModal, setMoveTargetModal] = useState<'faces' | 'merge' | 'batchMerge' | null>(null);
+  const [targetFilter, setTargetFilter] = useState('');
+  const longPressTimerRef = useRef<number | null>(null);
+  const longPressFiredRef = useRef(false);
 
   // Wardrobe state
   const [wardrobePersonFilter, setWardrobePersonFilter] = useState<string>('all');
@@ -367,13 +378,34 @@ export default function ItemFootprintLab({
     }
   };
 
+  const cancelLongPress = () => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  };
+
+  const startLongPress = (onTrigger: () => void) => {
+    cancelLongPress();
+    longPressFiredRef.current = false;
+    longPressTimerRef.current = window.setTimeout(() => {
+      longPressTimerRef.current = null;
+      longPressFiredRef.current = true;
+      onTrigger();
+    }, 420);
+  };
+
   const handleIgnorePerson = async (clusterId: string, ignore: boolean) => {
     try {
       await invokeItemFootprint(path, 'updatePerson', { clusterId, isIgnored: ignore });
       if (ignore && personDetail?.person.clusterId === clusterId) {
         setPersonDetail(null);
       }
-      setNotice(ignore ? '已忽略该人物（可在底部「已忽略」随时恢复）' : '已恢复显示该人物');
+      if (ignore) {
+        setLastPeopleUndo({ type: 'ignorePeople', clusterIds: [clusterId], label: '已忽略该人物' });
+      } else {
+        setNotice('已恢复显示该人物');
+      }
       await loadOverview(true);
       if (showIgnored) await loadIgnoredPeople();
     } catch (err) {
@@ -381,46 +413,174 @@ export default function ItemFootprintLab({
     }
   };
 
-  const handleMoveOrMergeTarget = async (targetClusterId: string) => {
-    if (!personDetail) return;
+  const handleBatchIgnoreSelected = async () => {
+    if (selectedClusterIds.size === 0 || batchBusy) return;
+    const ids = Array.from(selectedClusterIds);
+    setBatchBusy(true);
     try {
-      if (moveTargetModal === 'merge') {
+      const res = await invokeItemFootprint<{ count: number }>(path, 'batchIgnorePeople', {
+        clusterIds: ids,
+        isIgnored: true,
+      });
+      setPeopleSelectMode(false);
+      setSelectedClusterIds(new Set());
+      setLastPeopleUndo({
+        type: 'ignorePeople',
+        clusterIds: ids,
+        label: `已批量忽略 ${res.count ?? ids.length} 位人物`,
+      });
+      await loadOverview(true);
+      if (showIgnored) await loadIgnoredPeople();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '批量忽略失败');
+    } finally {
+      setBatchBusy(false);
+    }
+  };
+
+  const handleRestoreAllIgnored = async () => {
+    if (ignoredPeople.length === 0 || batchBusy) return;
+    const ids = ignoredPeople.map(p => p.clusterId);
+    setBatchBusy(true);
+    try {
+      const res = await invokeItemFootprint<{ count: number }>(path, 'batchIgnorePeople', {
+        clusterIds: ids,
+        isIgnored: false,
+      });
+      setNotice(`已恢复显示全部 ${res.count ?? ids.length} 位人物`);
+      await loadOverview(true);
+      await loadIgnoredPeople();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '全部恢复失败');
+    } finally {
+      setBatchBusy(false);
+    }
+  };
+
+  const handleMoveOrMergeTarget = async (targetClusterId: string) => {
+    if (batchBusy) return;
+    setBatchBusy(true);
+    try {
+      if (moveTargetModal === 'batchMerge') {
+        const ids = Array.from(selectedClusterIds).filter(id => id !== targetClusterId);
+        if (ids.length === 0) {
+          setMoveTargetModal(null);
+          return;
+        }
+        const res = await invokeItemFootprint<{ person: PersonCluster; mergedCount: number }>(
+          path, 'batchMergePeople', { clusterIds: ids, targetClusterId },
+        );
+        setMoveTargetModal(null);
+        setTargetFilter('');
+        setPeopleSelectMode(false);
+        setSelectedClusterIds(new Set());
+        setNotice(`已将 ${res.mergedCount ?? ids.length} 位人物合并到「${personDisplayName(res.person)}」`);
+        await loadOverview(true);
+      } else if (moveTargetModal === 'merge' && personDetail) {
         const res = await invokeItemFootprint<{ person: PersonCluster }>(path, 'mergePeople', {
           sourceClusterId: personDetail.person.clusterId,
           targetClusterId,
         });
         setMoveTargetModal(null);
+        setTargetFilter('');
         setNotice(`已合并到「${personDisplayName(res.person)}」`);
         await loadOverview(true);
         await loadPersonDetail(targetClusterId, 0);
-      } else if (moveTargetModal === 'faces') {
+      } else if (moveTargetModal === 'faces' && personDetail) {
         const ids = Array.from(selectedFaceIds);
         if (ids.length === 0) return;
+        const target = people.find(p => p.clusterId === targetClusterId);
         await invokeItemFootprint(path, 'reassignFaces', { faceIds: ids, targetClusterId });
         setMoveTargetModal(null);
+        setTargetFilter('');
         setOrganizeMode(false);
         setSelectedFaceIds(new Set());
-        setNotice(`已将 ${ids.length} 张分错的照片移到目标人物`);
+        setNotice(`已将 ${ids.length} 张照片合并到「${target ? personDisplayName(target) : '目标人物'}」`);
         await loadOverview(true);
         await loadPersonDetail(personDetail.person.clusterId, 0);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : '迁移失败');
+    } finally {
+      setBatchBusy(false);
     }
   };
 
   const handleExcludeSelectedFaces = async () => {
-    if (!personDetail || selectedFaceIds.size === 0) return;
+    if (!personDetail || selectedFaceIds.size === 0 || batchBusy) return;
     const ids = Array.from(selectedFaceIds);
+    const cid = personDetail.person.clusterId;
+    setBatchBusy(true);
     try {
       await invokeItemFootprint(path, 'excludeFaces', { faceIds: ids });
       setOrganizeMode(false);
       setSelectedFaceIds(new Set());
-      setNotice(`已从该人物中移出 ${ids.length} 张照片`);
+      setLastPeopleUndo({
+        type: 'excludeFaces',
+        faceIds: ids,
+        clusterId: cid,
+        label: `已从该人物剔除 ${ids.length} 张照片`,
+      });
       await loadOverview(true);
-      await loadPersonDetail(personDetail.person.clusterId, 0);
+      await loadPersonDetail(cid, 0);
     } catch (err) {
-      setError(err instanceof Error ? err.message : '移出失败');
+      setError(err instanceof Error ? err.message : '剔除失败');
+    } finally {
+      setBatchBusy(false);
+    }
+  };
+
+  const handleSetSelectedCoverFace = async () => {
+    if (!personDetail || selectedFaceIds.size !== 1 || batchBusy) return;
+    const [faceId] = Array.from(selectedFaceIds);
+    setBatchBusy(true);
+    try {
+      const res = await invokeItemFootprint<{ person: PersonCluster }>(path, 'updatePerson', {
+        clusterId: personDetail.person.clusterId,
+        coverFaceId: faceId,
+      });
+      setPersonDetail(prev => (prev ? { ...prev, person: res.person } : prev));
+      setOrganizeMode(false);
+      setSelectedFaceIds(new Set());
+      setNotice('已更新人物封面头像');
+      void loadOverview(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '设置头像失败');
+    } finally {
+      setBatchBusy(false);
+    }
+  };
+
+  const handleUndoPeopleAction = async () => {
+    if (!lastPeopleUndo || batchBusy) return;
+    const undo = lastPeopleUndo;
+    setBatchBusy(true);
+    try {
+      if (undo.type === 'ignorePeople') {
+        await invokeItemFootprint(path, 'batchIgnorePeople', {
+          clusterIds: undo.clusterIds,
+          isIgnored: false,
+        });
+        setLastPeopleUndo(null);
+        setNotice(`已恢复 ${undo.clusterIds.length} 位人物`);
+        await loadOverview(true);
+        if (showIgnored) await loadIgnoredPeople();
+      } else if (undo.type === 'excludeFaces') {
+        await invokeItemFootprint(path, 'restoreFaces', {
+          faceIds: undo.faceIds,
+          clusterId: undo.clusterId,
+        });
+        setLastPeopleUndo(null);
+        setNotice(`已撤销剔除（恢复 ${undo.faceIds.length} 张照片）`);
+        await loadOverview(true);
+        if (personDetail?.person.clusterId === undo.clusterId) {
+          await loadPersonDetail(undo.clusterId, 0);
+        }
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '撤销失败');
+    } finally {
+      setBatchBusy(false);
     }
   };
 
@@ -613,12 +773,48 @@ export default function ItemFootprintLab({
         ? personDisplayName(personDetail.person)
         : '人物与衣橱';
 
+  const unnamedPeople = useMemo(
+    () => people.filter(p => !p.isMe && !(p.name && p.name.trim())),
+    [people],
+  );
+  const smallUnnamedPeople = useMemo(
+    () => unnamedPeople.filter(p => p.photoCount <= 2),
+    [unnamedPeople],
+  );
+
+  const toggleClusterSelection = (clusterId: string) => {
+    setSelectedClusterIds(prev => {
+      const next = new Set(prev);
+      if (next.has(clusterId)) next.delete(clusterId);
+      else next.add(clusterId);
+      return next;
+    });
+  };
+
+  const toggleFaceSelection = (faceId: string) => {
+    setSelectedFaceIds(prev => {
+      const next = new Set(prev);
+      if (next.has(faceId)) next.delete(faceId);
+      else next.add(faceId);
+      return next;
+    });
+  };
+
   const handleBack = () => {
+    if (moveTargetModal) { setMoveTargetModal(null); setTargetFilter(''); return; }
     if (itemDetail) { setItemDetail(null); return; }
     if (activeCutout) { setActiveCutout(null); setSimilarSearch(null); setLastUndo(null); return; }
-    if (personDetail) { setPersonDetail(null); setOrganizeMode(false); setSelectedFaceIds(new Set()); return; }
+    if (personDetail) {
+      if (organizeMode) { setOrganizeMode(false); setSelectedFaceIds(new Set()); return; }
+      setPersonDetail(null);
+      return;
+    }
+    if (peopleSelectMode) { setPeopleSelectMode(false); setSelectedClusterIds(new Set()); return; }
     onClose();
   };
+
+  const showPeopleMultiBtn = !personDetail && !activeCutout && !itemDetail && tab === 'people' && people.length > 0;
+  const showDetailMultiBtn = Boolean(personDetail && !activeCutout && !itemDetail && personDetail.photos.length > 0);
 
   return (
     <section className="ifp-shell" aria-label="人物与衣橱">
@@ -631,6 +827,30 @@ export default function ItemFootprintLab({
           <h1>{headerTitle}</h1>
           <span>100% 本机离线处理 · 不上传原图</span>
         </div>
+        {showPeopleMultiBtn && (
+          <button
+            type="button"
+            className={`ifp-topbar-pill ${peopleSelectMode ? 'is-active' : ''}`}
+            onClick={() => {
+              setPeopleSelectMode(v => !v);
+              setSelectedClusterIds(new Set());
+            }}
+          >
+            {peopleSelectMode ? '完成' : '多选'}
+          </button>
+        )}
+        {showDetailMultiBtn && (
+          <button
+            type="button"
+            className={`ifp-topbar-pill ${organizeMode ? 'is-active' : ''}`}
+            onClick={() => {
+              setOrganizeMode(v => !v);
+              setSelectedFaceIds(new Set());
+            }}
+          >
+            {organizeMode ? '完成' : '多选'}
+          </button>
+        )}
         <button type="button" className="ifp-icon-btn" onClick={() => setSettingsOpen(true)} aria-label="管理与设置">
           <Settings size={18}/>
         </button>
@@ -650,6 +870,17 @@ export default function ItemFootprintLab({
         <div className="ifp-toast" role="status">
           <span>{notice}</span>
           <button type="button" onClick={() => setNotice('')} aria-label="关闭"><X size={14}/></button>
+        </div>
+      )}
+      {lastPeopleUndo && !activeCutout && (
+        <div className="ifp-toast ifp-toast--undo" role="status">
+          <span>{lastPeopleUndo.label}</span>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <button type="button" className="ifp-undo-link" disabled={batchBusy} onClick={handleUndoPeopleAction}>
+              <Undo2 size={13}/> 撤销
+            </button>
+            <button type="button" onClick={() => setLastPeopleUndo(null)} aria-label="关闭"><X size={14}/></button>
+          </div>
         </div>
       )}
       {lastUndo && activeCutout && (
@@ -675,11 +906,19 @@ export default function ItemFootprintLab({
             <Users size={16}/> 人物
             {people.length > 0 && <em>{people.length}</em>}
           </button>
-          <button type="button" className={tab === 'wardrobe' ? 'is-active' : ''} onClick={() => setTab('wardrobe')}>
+          <button
+            type="button"
+            className={tab === 'wardrobe' ? 'is-active' : ''}
+            onClick={() => { setPeopleSelectMode(false); setSelectedClusterIds(new Set()); setTab('wardrobe'); }}
+          >
             <Shirt size={16}/> 衣橱
             {cutouts.length > 0 && <em>{cutouts.length}</em>}
           </button>
-          <button type="button" className={tab === 'tryon' ? 'is-active' : ''} onClick={() => setTab('tryon')}>
+          <button
+            type="button"
+            className={tab === 'tryon' ? 'is-active' : ''}
+            onClick={() => { setPeopleSelectMode(false); setSelectedClusterIds(new Set()); setTab('tryon'); }}
+          >
             <Sparkles size={16}/> 试衣间
           </button>
         </nav>
@@ -793,33 +1032,122 @@ export default function ItemFootprintLab({
                 <p>点击上方「一键扫描全部相册」，会自动把相册里的人脸离线聚成人物分组，接着挑选你感兴趣的人即可抠出衣橱与试穿。</p>
               </div>
             ) : (
-              <div className="ifp-people-grid">
-                {people.map(person => (
+              <>
+                <div className="ifp-section-bar">
+                  <strong>共 {people.length} 位人物</strong>
                   <button
-                    key={person.clusterId}
                     type="button"
-                    className={`ifp-person-card ${person.isMe ? 'is-me' : ''}`}
+                    className={`ifp-chip-btn ${peopleSelectMode ? 'is-active' : ''}`}
                     onClick={() => {
-                      setOrganizeMode(false);
-                      setSelectedFaceIds(new Set());
-                      void loadPersonDetail(person.clusterId, 0);
+                      setPeopleSelectMode(v => !v);
+                      setSelectedClusterIds(new Set());
                     }}
                   >
-                    <div className="ifp-avatar-ring">
-                      {person.coverFaceId ? (
-                        <img src={labFaceUrl(path, person.coverFaceId)} alt={personDisplayName(person)} loading="lazy"/>
-                      ) : (
-                        <User size={28}/>
-                      )}
-                      {person.isMe && <span className="ifp-me-badge">我</span>}
-                    </div>
-                    <strong className="ifp-person-name">{personDisplayName(person)}</strong>
-                    <span className="ifp-person-meta">
-                      {person.photoCount} 张{person.wardrobeCount > 0 ? ` · ${person.wardrobeCount} 件衣` : ''}
-                    </span>
+                    {peopleSelectMode ? '完成多选' : '多选忽略 / 合并'}
                   </button>
-                ))}
-              </div>
+                </div>
+
+                {peopleSelectMode && (
+                  <div className="ifp-batch-quickbar">
+                    <span className="ifp-batch-quickbar-label">已选 {selectedClusterIds.size} 位</span>
+                    {smallUnnamedPeople.length > 0 && (
+                      <button
+                        type="button"
+                        className="ifp-pill"
+                        onClick={() => setSelectedClusterIds(new Set(smallUnnamedPeople.map(p => p.clusterId)))}
+                      >
+                        选 ≤2 张未命名 ({smallUnnamedPeople.length})
+                      </button>
+                    )}
+                    {unnamedPeople.length > 0 && (
+                      <button
+                        type="button"
+                        className="ifp-pill"
+                        onClick={() => setSelectedClusterIds(new Set(unnamedPeople.map(p => p.clusterId)))}
+                      >
+                        全选未命名 ({unnamedPeople.length})
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="ifp-pill"
+                      onClick={() => setSelectedClusterIds(prev => {
+                        const next = new Set<string>();
+                        for (const p of people) {
+                          if (!prev.has(p.clusterId)) next.add(p.clusterId);
+                        }
+                        return next;
+                      })}
+                    >
+                      反选
+                    </button>
+                    {selectedClusterIds.size > 0 && (
+                      <button type="button" className="ifp-pill" onClick={() => setSelectedClusterIds(new Set())}>
+                        清空
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                <div className="ifp-people-grid">
+                  {people.map(person => {
+                    const selected = selectedClusterIds.has(person.clusterId);
+                    return (
+                      <button
+                        key={person.clusterId}
+                        type="button"
+                        className={`ifp-person-card ${person.isMe ? 'is-me' : ''} ${selected ? 'is-picked' : ''}`}
+                        onPointerDown={() => {
+                          if (!peopleSelectMode) {
+                            startLongPress(() => {
+                              setPeopleSelectMode(true);
+                              setSelectedClusterIds(new Set([person.clusterId]));
+                            });
+                          }
+                        }}
+                        onPointerUp={cancelLongPress}
+                        onPointerLeave={cancelLongPress}
+                        onPointerCancel={cancelLongPress}
+                        onPointerMove={cancelLongPress}
+                        onContextMenu={e => e.preventDefault()}
+                        onClick={() => {
+                          if (longPressFiredRef.current) {
+                            longPressFiredRef.current = false;
+                            return;
+                          }
+                          if (peopleSelectMode) {
+                            toggleClusterSelection(person.clusterId);
+                            return;
+                          }
+                          setOrganizeMode(false);
+                          setSelectedFaceIds(new Set());
+                          void loadPersonDetail(person.clusterId, 0);
+                        }}
+                      >
+                        {peopleSelectMode && (
+                          <span className={`ifp-select-circle ${selected ? 'is-checked' : ''}`}>
+                            {selected && <Check size={13}/>}
+                          </span>
+                        )}
+                        <div className="ifp-avatar-wrap">
+                          <div className="ifp-avatar-ring">
+                            {person.coverFaceId ? (
+                              <img src={labFaceUrl(path, person.coverFaceId)} alt={personDisplayName(person)} loading="lazy"/>
+                            ) : (
+                              <User size={28}/>
+                            )}
+                          </div>
+                          {person.isMe && <span className="ifp-me-badge">我</span>}
+                        </div>
+                        <strong className="ifp-person-name">{personDisplayName(person)}</strong>
+                        <span className="ifp-person-meta">
+                          {person.photoCount} 张{person.wardrobeCount > 0 ? ` · ${person.wardrobeCount} 件衣` : ''}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
             )}
 
             {/* Collapsible Ignored People */}
@@ -834,26 +1162,41 @@ export default function ItemFootprintLab({
                   {showIgnored ? <ChevronDown size={16}/> : <ChevronRight size={16}/>}
                 </button>
                 {showIgnored && (
-                  <div className="ifp-ignored-list">
-                    {ignoredPeople.map(p => (
-                      <div key={p.clusterId} className="ifp-ignored-row">
-                        <div className="ifp-ignored-info">
-                          {p.coverFaceId && <img src={labFaceUrl(path, p.coverFaceId)} alt=""/>}
-                          <div>
-                            <strong>{personDisplayName(p)}</strong>
-                            <span>{p.photoCount} 张照片</span>
-                          </div>
-                        </div>
+                  <>
+                    {ignoredPeople.length > 1 && (
+                      <div className="ifp-ignored-actions">
+                        <span>误忽略的人物可随时恢复</span>
                         <button
                           type="button"
-                          className="ifp-btn-secondary ifp-btn-sm"
-                          onClick={() => handleIgnorePerson(p.clusterId, false)}
+                          className="ifp-chip-btn"
+                          disabled={batchBusy}
+                          onClick={handleRestoreAllIgnored}
                         >
-                          恢复显示
+                          全部恢复 ({ignoredPeople.length})
                         </button>
                       </div>
-                    ))}
-                  </div>
+                    )}
+                    <div className="ifp-ignored-list">
+                      {ignoredPeople.map(p => (
+                        <div key={p.clusterId} className="ifp-ignored-row">
+                          <div className="ifp-ignored-info">
+                            {p.coverFaceId && <img src={labFaceUrl(path, p.coverFaceId)} alt=""/>}
+                            <div>
+                              <strong>{personDisplayName(p)}</strong>
+                              <span>{p.photoCount} 张照片</span>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            className="ifp-btn-secondary ifp-btn-sm"
+                            onClick={() => handleIgnorePerson(p.clusterId, false)}
+                          >
+                            恢复显示
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </>
                 )}
               </div>
             )}
@@ -867,12 +1210,14 @@ export default function ItemFootprintLab({
           <div className="ifp-section">
             <div className="ifp-card ifp-person-hero">
               <div className="ifp-person-hero-top">
-                <div className="ifp-avatar-ring ifp-avatar-ring--lg">
-                  {personDetail.person.coverFaceId ? (
-                    <img src={labFaceUrl(path, personDetail.person.coverFaceId)} alt=""/>
-                  ) : (
-                    <User size={32}/>
-                  )}
+                <div className="ifp-avatar-wrap">
+                  <div className="ifp-avatar-ring ifp-avatar-ring--lg">
+                    {personDetail.person.coverFaceId ? (
+                      <img src={labFaceUrl(path, personDetail.person.coverFaceId)} alt=""/>
+                    ) : (
+                      <User size={32}/>
+                    )}
+                  </div>
                   {personDetail.person.isMe && <span className="ifp-me-badge">我</span>}
                 </div>
                 <div className="ifp-person-hero-info">
@@ -911,7 +1256,7 @@ export default function ItemFootprintLab({
                       <UserCheck size={13}/> {personDetail.person.isMe ? '已设为我' : '设为我'}
                     </button>
                     {people.length > 1 && (
-                      <button type="button" className="ifp-chip-btn" onClick={() => setMoveTargetModal('merge')}>
+                      <button type="button" className="ifp-chip-btn" onClick={() => { setTargetFilter(''); setMoveTargetModal('merge'); }}>
                         <Merge size={13}/> 合并到已有的人物
                       </button>
                     )}
@@ -987,9 +1332,9 @@ export default function ItemFootprintLab({
               </div>
             </div>
 
-            {/* Person Photos Toolbar (Organize / Fix Misclassified) */}
+            {/* Person Photos Toolbar (Multi-select Exclude / Reassign / Cover) */}
             <div className="ifp-section-bar">
-              <strong>TA 的照片</strong>
+              <strong>TA 的照片（长按可多选）</strong>
               <button
                 type="button"
                 className={`ifp-chip-btn ${organizeMode ? 'is-active' : ''}`}
@@ -998,31 +1343,20 @@ export default function ItemFootprintLab({
                   setSelectedFaceIds(new Set());
                 }}
               >
-                {organizeMode ? '完成整理' : '整理 / 纠正分错的照片'}
+                {organizeMode ? '完成多选' : '多选剔除 / 合并'}
               </button>
             </div>
 
             {organizeMode && (
-              <div className="ifp-organize-banner">
-                <span>已选 <strong>{selectedFaceIds.size}</strong> 张分错的照片</span>
-                <div className="ifp-organize-btns">
-                  <button
-                    type="button"
-                    className="ifp-btn-primary ifp-btn-sm"
-                    disabled={selectedFaceIds.size === 0 || people.length <= 1}
-                    onClick={() => setMoveTargetModal('faces')}
-                  >
-                    <FolderInput size={14}/> 移到已有的人物
+              <div className="ifp-batch-quickbar">
+                <span className="ifp-batch-quickbar-label">
+                  点选误分照片，底部可剔除或合并到已有人物（已选 {selectedFaceIds.size} 张）
+                </span>
+                {selectedFaceIds.size > 0 && (
+                  <button type="button" className="ifp-pill" onClick={() => setSelectedFaceIds(new Set())}>
+                    清空选择
                   </button>
-                  <button
-                    type="button"
-                    className="ifp-btn-danger ifp-btn-sm"
-                    disabled={selectedFaceIds.size === 0}
-                    onClick={handleExcludeSelectedFaces}
-                  >
-                    <XCircle size={14}/> 不是 TA（移出）
-                  </button>
-                </div>
+                )}
               </div>
             )}
 
@@ -1035,14 +1369,26 @@ export default function ItemFootprintLab({
                     key={pf.faceId}
                     type="button"
                     className={`ifp-person-photo-tile ${selected ? 'is-picked' : ''}`}
-                    onClick={() => {
-                      if (organizeMode) {
-                        setSelectedFaceIds(prev => {
-                          const next = new Set(prev);
-                          if (next.has(pf.faceId)) next.delete(pf.faceId);
-                          else next.add(pf.faceId);
-                          return next;
+                    onPointerDown={() => {
+                      if (!organizeMode) {
+                        startLongPress(() => {
+                          setOrganizeMode(true);
+                          setSelectedFaceIds(new Set([pf.faceId]));
                         });
+                      }
+                    }}
+                    onPointerUp={cancelLongPress}
+                    onPointerLeave={cancelLongPress}
+                    onPointerCancel={cancelLongPress}
+                    onPointerMove={cancelLongPress}
+                    onContextMenu={e => e.preventDefault()}
+                    onClick={() => {
+                      if (longPressFiredRef.current) {
+                        longPressFiredRef.current = false;
+                        return;
+                      }
+                      if (organizeMode) {
+                        toggleFaceSelection(pf.faceId);
                       } else {
                         openOriginalPhoto(pf.photoId, pf.sourceKind, pf.localDate || '原图');
                       }
@@ -1516,44 +1862,147 @@ export default function ItemFootprintLab({
         )}
       </main>
 
+      {/* Sticky Bottom Batch Action Bar: People Wall Multi-Select */}
+      {peopleSelectMode && !personDetail && !activeCutout && !itemDetail && tab === 'people' && (
+        <footer className="ifp-sticky-actionbar" role="region" aria-label="人物批量操作">
+          <span className="ifp-sticky-actionbar-count">已选 {selectedClusterIds.size} 位</span>
+          <div className="ifp-sticky-actionbar-btns">
+            <button
+              type="button"
+              className="ifp-btn-secondary ifp-btn-sm"
+              disabled={selectedClusterIds.size === 0 || people.length <= 1 || batchBusy}
+              onClick={() => { setTargetFilter(''); setMoveTargetModal('batchMerge'); }}
+            >
+              <Merge size={14}/> 合并到已有人物
+            </button>
+            <button
+              type="button"
+              className="ifp-btn-danger ifp-btn-sm"
+              disabled={selectedClusterIds.size === 0 || batchBusy}
+              onClick={handleBatchIgnoreSelected}
+            >
+              <EyeOff size={14}/> 批量忽略{selectedClusterIds.size > 0 ? ` (${selectedClusterIds.size})` : ''}
+            </button>
+          </div>
+        </footer>
+      )}
+
+      {/* Sticky Bottom Batch Action Bar: Person Detail Multi-Select */}
+      {organizeMode && personDetail && !activeCutout && !itemDetail && (
+        <footer className="ifp-sticky-actionbar" role="region" aria-label="照片批量整理">
+          <span className="ifp-sticky-actionbar-count">已选 {selectedFaceIds.size} 张</span>
+          <div className="ifp-sticky-actionbar-btns">
+            {selectedFaceIds.size === 1 && (
+              <button
+                type="button"
+                className="ifp-btn-secondary ifp-btn-sm"
+                disabled={batchBusy}
+                onClick={handleSetSelectedCoverFace}
+              >
+                <UserCheck size={14}/> 设为头像
+              </button>
+            )}
+            <button
+              type="button"
+              className="ifp-btn-primary ifp-btn-sm"
+              disabled={selectedFaceIds.size === 0 || people.length <= 1 || batchBusy}
+              onClick={() => { setTargetFilter(''); setMoveTargetModal('faces'); }}
+            >
+              <FolderInput size={14}/> 合并到已有人物
+            </button>
+            <button
+              type="button"
+              className="ifp-btn-danger ifp-btn-sm"
+              disabled={selectedFaceIds.size === 0 || batchBusy}
+              onClick={handleExcludeSelectedFaces}
+            >
+              <XCircle size={14}/> 剔除{selectedFaceIds.size > 0 ? ` (${selectedFaceIds.size})` : ''}
+            </button>
+          </div>
+        </footer>
+      )}
+
       {/* ==================== MODALS ==================== */}
 
-      {/* 1. Target Person Picker Modal (for Move Misclassified Faces OR Merge People) */}
-      {moveTargetModal && personDetail && (
-        <div className="ifp-modal-backdrop" role="dialog" aria-label="选择目标人物" onClick={() => setMoveTargetModal(null)}>
-          <div className="ifp-modal ifp-modal--tall" onClick={e => e.stopPropagation()}>
-            <header className="ifp-modal-head">
-              <strong>
-                {moveTargetModal === 'merge'
-                  ? `把「${personDisplayName(personDetail.person)}」合并到哪位已有的人物？`
-                  : `把选中的 ${selectedFaceIds.size} 张照片移到哪位已有的人物？`}
-              </strong>
-              <button type="button" className="ifp-icon-btn" onClick={() => setMoveTargetModal(null)}><X size={18}/></button>
-            </header>
-            <div className="ifp-target-person-list">
-              {people
-                .filter(p => p.clusterId !== personDetail.person.clusterId)
-                .map(p => (
-                  <button
-                    key={p.clusterId}
-                    type="button"
-                    className="ifp-target-person-row"
-                    onClick={() => handleMoveOrMergeTarget(p.clusterId)}
-                  >
-                    <div className="ifp-avatar-ring ifp-avatar-ring--sm">
-                      {p.coverFaceId ? <img src={labFaceUrl(path, p.coverFaceId)} alt=""/> : <User size={18}/>}
-                    </div>
-                    <div className="ifp-target-person-meta">
-                      <strong>{personDisplayName(p)} {p.isMe ? '(我)' : ''}</strong>
-                      <span>{p.photoCount} 张照片</span>
-                    </div>
-                    <ChevronRight size={16}/>
-                  </button>
-                ))}
+      {/* 1. Target Person Picker Modal (Batch Merge People OR Single Merge OR Move Misclassified Faces) */}
+      {moveTargetModal && (moveTargetModal === 'batchMerge' || personDetail) && (() => {
+        const q = targetFilter.trim().toLowerCase();
+        const candidates = people.filter(p => {
+          if (moveTargetModal === 'merge' || moveTargetModal === 'faces') {
+            if (personDetail && p.clusterId === personDetail.person.clusterId) return false;
+          } else if (moveTargetModal === 'batchMerge') {
+            if (selectedClusterIds.size === 1 && selectedClusterIds.has(p.clusterId)) return false;
+          }
+          if (!q) return true;
+          const label = `${personDisplayName(p)} ${p.isMe ? '我' : ''}`.toLowerCase();
+          return label.includes(q);
+        });
+        const modalTitle = moveTargetModal === 'batchMerge'
+          ? `将选中的 ${selectedClusterIds.size} 位人物合并到哪位？`
+          : moveTargetModal === 'merge' && personDetail
+            ? `把「${personDisplayName(personDetail.person)}」合并到哪位已有的人物？`
+            : `把选中的 ${selectedFaceIds.size} 张照片合并到哪位已有的人物？`;
+        return (
+          <div
+            className="ifp-modal-backdrop"
+            role="dialog"
+            aria-label="选择目标人物"
+            onClick={() => { setMoveTargetModal(null); setTargetFilter(''); }}
+          >
+            <div className="ifp-modal ifp-modal--tall" onClick={e => e.stopPropagation()}>
+              <header className="ifp-modal-head">
+                <strong>{modalTitle}</strong>
+                <button
+                  type="button"
+                  className="ifp-icon-btn"
+                  onClick={() => { setMoveTargetModal(null); setTargetFilter(''); }}
+                >
+                  <X size={18}/>
+                </button>
+              </header>
+              {people.length > 8 && (
+                <div className="ifp-target-search">
+                  <input
+                    type="text"
+                    placeholder="按姓名筛选目标人物…"
+                    value={targetFilter}
+                    onChange={e => setTargetFilter(e.target.value)}
+                  />
+                </div>
+              )}
+              <div className="ifp-target-person-list">
+                {candidates.length === 0 ? (
+                  <p className="ifp-muted ifp-center-copy">没有匹配的目标人物</p>
+                ) : (
+                  candidates.map(p => (
+                    <button
+                      key={p.clusterId}
+                      type="button"
+                      className="ifp-target-person-row"
+                      disabled={batchBusy}
+                      onClick={() => handleMoveOrMergeTarget(p.clusterId)}
+                    >
+                      <div className="ifp-avatar-ring ifp-avatar-ring--sm">
+                        {p.coverFaceId ? <img src={labFaceUrl(path, p.coverFaceId)} alt=""/> : <User size={18}/>}
+                      </div>
+                      <div className="ifp-target-person-meta">
+                        <strong>
+                          {personDisplayName(p)} {p.isMe ? '(我)' : ''}
+                          {moveTargetModal === 'batchMerge' && selectedClusterIds.has(p.clusterId) && (
+                            <span className="ifp-tag-mini">已选中</span>
+                          )}
+                        </strong>
+                        <span>{p.photoCount} 张照片</span>
+                      </div>
+                      <ChevronRight size={16}/>
+                    </button>
+                  ))
+                )}
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* 2. Clean Settings & Management Sheet (tucks away all admin / reset actions) */}
       {settingsOpen && (

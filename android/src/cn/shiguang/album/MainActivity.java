@@ -1662,6 +1662,16 @@ public final class MainActivity extends Activity {
                             result = engine.people().mergePeopleJson(
                                     payload.getString("sourceClusterId"),
                                     payload.getString("targetClusterId"));
+                        } else if ("batchIgnorePeople".equals(action)) {
+                            JSONArray arr = payload.getJSONArray("clusterIds");
+                            java.util.List<String> ids = new java.util.ArrayList<String>(arr.length());
+                            for (int i = 0; i < arr.length(); i++) ids.add(arr.getString(i));
+                            result = engine.people().batchIgnorePeopleJson(ids, payload.optBoolean("isIgnored", true));
+                        } else if ("batchMergePeople".equals(action)) {
+                            JSONArray arr = payload.getJSONArray("clusterIds");
+                            java.util.List<String> ids = new java.util.ArrayList<String>(arr.length());
+                            for (int i = 0; i < arr.length(); i++) ids.add(arr.getString(i));
+                            result = engine.people().batchMergePeopleJson(ids, payload.getString("targetClusterId"));
                         } else if ("reassignFaces".equals(action)) {
                             JSONArray arr = payload.getJSONArray("faceIds");
                             java.util.List<String> ids = new java.util.ArrayList<String>(arr.length());
@@ -1672,6 +1682,11 @@ public final class MainActivity extends Activity {
                             java.util.List<String> ids = new java.util.ArrayList<String>(arr.length());
                             for (int i = 0; i < arr.length(); i++) ids.add(arr.getString(i));
                             result = engine.people().excludeFacesJson(ids);
+                        } else if ("restoreFaces".equals(action)) {
+                            JSONArray arr = payload.getJSONArray("faceIds");
+                            java.util.List<String> ids = new java.util.ArrayList<String>(arr.length());
+                            for (int i = 0; i < arr.length(); i++) ids.add(arr.getString(i));
+                            result = engine.people().restoreFacesJson(ids, payload.getString("clusterId"));
                         } else if ("reclusterPeople".equals(action)) {
                             result = engine.people().reclusterPeopleJson();
                         } else if ("startWardrobeExtract".equals(action)) {
