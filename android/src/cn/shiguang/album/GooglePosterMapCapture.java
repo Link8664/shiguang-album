@@ -233,6 +233,7 @@ final class GooglePosterMapCapture {
                     .put("simplifyLabels", req.simplifyLabels)
                     .put("cityNames", req.cityNames)
                     .put("elements", owner.mapElementsObject())
+                    .put("themeSkin", owner.themeSkin())
                     .put("posterMode", true);
             view.evaluateJavascript("window.__sgApi&&window.__sgApi.init(" + cfg.toString() + ")", null);
         } catch (Exception error) {
@@ -251,7 +252,7 @@ final class GooglePosterMapCapture {
                 + center[0] + "," + center[1] + "," + zoom + ","
                 + darkMode + "," + satellite + ","
                 + req.simplifyLabels + "," + req.cityNames + ","
-                + owner.mapElementsJson() + ")";
+                + owner.mapElementsJson() + "," + JSONObject.quote(owner.themeSkin()) + ")";
         view.evaluateJavascript(js, null);
     }
 

@@ -352,6 +352,7 @@ export default function NativePhotoMap({ path, photos, contextPhotos, selection,
   useEffect(() => {
     if (ready && !covered) {
       const themedPalettes: Record<string, { light: string; dark: string; width: number; glow: boolean }> = {
+        book: { light: '#ac392d', dark: '#d65547', width: 4, glow: false },
         vintage: { light: '#7c4a26', dark: '#d4a36a', width: 3, glow: false },
         polaroid: { light: '#d93025', dark: '#ff6d59', width: 4, glow: true },
         gameboy: { light: '#306230', dark: '#8bac0f', width: 3, glow: false },

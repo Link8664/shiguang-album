@@ -277,7 +277,7 @@ const PORTAL_QUOTES: readonly Omit<ThemeQuote, 'id' | 'skin'>[] = [
   },
 ];
 
-const POOLS: Record<Exclude<Skin, 'warm' | 'glass' | 'vintage'>, readonly Omit<ThemeQuote, 'id' | 'skin'>[]> = {
+const POOLS: Record<Exclude<Skin, 'warm' | 'glass' | 'book' | 'vintage'>, readonly Omit<ThemeQuote, 'id' | 'skin'>[]> = {
   polaroid: POLAROID_QUOTES,
   gameboy: GAMEBOY_QUOTES,
   nixie: NIXIE_QUOTES,
@@ -285,7 +285,7 @@ const POOLS: Record<Exclude<Skin, 'warm' | 'glass' | 'vintage'>, readonly Omit<T
   portal: PORTAL_QUOTES,
 };
 
-export function usesThemedQuote(skin?: Skin): skin is Exclude<Skin, 'warm' | 'glass' | 'vintage'> {
+export function usesThemedQuote(skin?: Skin): skin is Exclude<Skin, 'warm' | 'glass' | 'book' | 'vintage'> {
   return skin === 'polaroid' || skin === 'gameboy' || skin === 'nixie' || skin === 'delorean' || skin === 'portal';
 }
 
@@ -316,6 +316,14 @@ export function pickThemeQuote(
 export function photoSceneCode(skin: Skin | undefined, photo?: Photo): string | undefined {
   if (!photo || !skin || skin === 'warm' || skin === 'glass') return undefined;
   const day = captureDay(photo);
+  if (skin === 'book') {
+    if (day) {
+      const m = Number(day.slice(5, 7));
+      const seasons = ['冬', '冬', '春', '春', '春', '夏', '夏', '夏', '秋', '秋', '秋', '冬'];
+      return `${seasons[m - 1] ?? '拾'}卷 · ${day.slice(0, 4)}`;
+    }
+    return '朝花 · 拾光';
+  }
   if (skin === 'nixie') {
     let seed = 1048596;
     const src = `${photo.id}:${day ?? ''}:${photo.lat ?? 0}:${photo.lng ?? 0}`;

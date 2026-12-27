@@ -5,6 +5,7 @@ import './themeTransition.css';
 const TRANSITION_LABELS: Record<Skin, { title: string; subtitle: string }> = {
   warm: { title: '拾光原色', subtitle: 'WARM EDITORIAL' },
   glass: { title: '液态玻璃', subtitle: 'LIQUID GLASS' },
+  book: { title: '朝花书衣', subtitle: 'WOODCUT FOLIO' },
   vintage: { title: '怀旧手账', subtitle: 'ARCHIVAL EDITION' },
   polaroid: { title: '拍立得 SX-70', subtitle: 'INSTANT DEVELOPING...' },
   gameboy: { title: 'GAME BOY™', subtitle: 'DOT MATRIX STEREO' },
@@ -128,6 +129,18 @@ export default function ThemeTransitionOverlay({
             <strong>{info.title}</strong>
             <small>{info.subtitle}</small>
           </div>
+        </>
+      )}
+
+      {skin === 'book' && (
+        <>
+          <span className="theme-fx__book-sun" />
+          <span className="theme-fx__book-peaks" />
+          <div className="theme-fx__book-plaque">
+            <strong>{info.title}</strong>
+            <small>{info.subtitle}</small>
+          </div>
+          <span className="theme-fx__book-chop">拾光</span>
         </>
       )}
 

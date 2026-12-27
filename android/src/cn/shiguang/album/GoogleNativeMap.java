@@ -469,11 +469,25 @@ final class GoogleNativeMap {
         scheduleRender();
     }
 
+    String themeSkin() {
+        return themeSkin;
+    }
+
+    void setThemeSkin(String skin) {
+        String next = (skin == null || skin.isEmpty()) ? "warm" : skin;
+        if (next.equals(themeSkin)) return;
+        themeSkin = next;
+        if (layer != null) layer.setThemeSkin(themeSkin);
+        applyMapTheme();
+        scheduleRender();
+    }
+
     private void applyMapTheme() {
         if (layer != null) layer.setDarkMode(darkMode || satelliteMode);
         if (view != null && loaded) {
             eval("window.__sgApi&&window.__sgApi.setStyle("
-                    + darkMode + "," + satelliteMode + "," + simplifyTrailLabels + ",true," + mapElementsJson() + ")");
+                    + darkMode + "," + satelliteMode + "," + simplifyTrailLabels + ",true,"
+                    + mapElementsJson() + "," + JSONObject.quote(themeSkin) + ")");
             syncHeatToJs();
             syncRouteToJs();
         }
@@ -701,6 +715,7 @@ final class GoogleNativeMap {
                     .put("simplifyLabels", simplifyTrailLabels)
                     .put("cityNames", true)
                     .put("elements", mapElementsObject())
+                    .put("themeSkin", themeSkin)
                     .put("posterMode", false);
             eval("window.__sgApi&&window.__sgApi.init(" + cfg.toString() + ")");
         } catch (JSONException failure) {
@@ -1029,6 +1044,7 @@ final class GoogleNativeMap {
         if (!nextSkin.equals(themeSkin)) {
             themeSkin = nextSkin;
             if (layer != null) layer.setThemeSkin(themeSkin);
+            applyMapTheme();
             scheduleRender();
         }
     }

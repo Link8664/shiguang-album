@@ -11,11 +11,17 @@ OUTPUT_DIR="$ANDROID_DIR/build"
 BUILD_MODE="${1:-release}"
 OFFLINE_ONLY=0
 WEB_BUILD_MODE="$BUILD_MODE"
-APK_BASENAME="Shiguang-1.0.66"
-AAPT2_OPTIONS=(--min-sdk-version 29 --target-sdk-version 36 --version-code 67 --version-name 1.0.66)
+APK_BASENAME="Shiguang-1.0.67-poc"
+AAPT2_OPTIONS=(--min-sdk-version 29 --target-sdk-version 36 --version-code 69 --version-name 1.0.67-poc)
 JAVAC_OPTIONS=(--release 8 -encoding UTF-8)
 case "$BUILD_MODE" in
   release) D8_MODE=--release ;;
+  release-offline)
+    OFFLINE_ONLY=1
+    WEB_BUILD_MODE="release"
+    APK_BASENAME="$APK_BASENAME-offline"
+    D8_MODE=--release
+    ;;
   debug)
     APK_BASENAME="$APK_BASENAME-debug"
     WEB_DIR="$ANDROID_DIR/build/web-debug"
@@ -32,7 +38,7 @@ case "$BUILD_MODE" in
     JAVAC_OPTIONS+=(-g)
     D8_MODE=--debug
     ;;
-  *) echo "错误：构建模式只支持 release、debug 或 debug-offline。" >&2; exit 1 ;;
+  *) echo "错误：构建模式只支持 release、release-offline、debug 或 debug-offline。" >&2; exit 1 ;;
 esac
 APK_NAME="$APK_BASENAME.apk"
 if [[ -n "${SHIGUANG_AMAP_ANDROID_KEY:-}" ]]; then
@@ -238,23 +244,14 @@ done < <(find "$CLASSES_DIR" -type f -name '*.class' -print0)
     unzip -q -p "$LITERT_AAR" "jni/$abi/libtensorflowlite_jni.so" > "lib/$abi/libtensorflowlite_jni.so"
   done
   cp -R "$ANDROID_DIR/assets/brouter" assets/brouter
+  cp -R "$ANDROID_DIR/assets/app-icons" assets/app-icons
   cp "$ANDROID_DIR/assets/google-map.html" assets/google-map.html
-  if [[ "$OFFLINE_ONLY" != "1" ]]; then
-    if [[ -n "${SHIGUANG_AMAP_ANDROID_KEY:-}" ]]; then
-      (umask 077; printf '%s' "$SHIGUANG_AMAP_ANDROID_KEY" > assets/android-map-key.txt)
-    fi
-    if [[ -n "${SHIGUANG_GOOGLE_MAPS_ANDROID_KEY:-}" ]]; then
-      (umask 077; printf '%s' "$SHIGUANG_GOOGLE_MAPS_ANDROID_KEY" > assets/google-map-key.txt)
-    fi
-  fi
-  zip -9 -q -r "$UNALIGNED_APK" assets lib
-)
-(
-  cp "$MOBILENET_MODEL" "$MODELS_TMP/assets/models/mobilenet_v3_small.tflite"
-  unzip -q -o "$POSE_TASK" pose_detector.tflite pose_landmarks_detector.tflite -d "$MODELS_TMP/assets/models"
-  POSE_DET_SHA="$(shasum -a 256 "$MODELS_TMP/assets/models/pose_detector.tflite" | cut -d ' ' -f 1)"
-  POSE_LM_SHA="$(shasum -a 256 "$MODELS_TMP/assets/models/pose_landmarks_detector.tflite" | cut -d ' ' -f 1)"
-  cat > "$MODELS_TMP/assets/models/manifest.json" <<EOF
+  mkdir -p assets/models
+  cp "$MOBILENET_MODEL" assets/models/mobilenet_v3_small.tflite
+  unzip -q -o "$POSE_TASK" pose_detector.tflite pose_landmarks_detector.tflite -d assets/models
+  POSE_DET_SHA="$(shasum -a 256 assets/models/pose_detector.tflite | cut -d ' ' -f 1)"
+  POSE_LM_SHA="$(shasum -a 256 assets/models/pose_landmarks_detector.tflite | cut -d ' ' -f 1)"
+  cat > assets/models/manifest.json <<EOF
 {
   "runtime": "com.google.ai.edge.litert:1.0.1",
   "runtimeLicense": "Apache-2.0",
@@ -280,9 +277,15 @@ done < <(find "$CLASSES_DIR" -type f -name '*.class' -print0)
   }
 }
 EOF
-  cd "$MODELS_TMP"
-  # Store TFLite models uncompressed (-0) so Android AssetFileDescriptor mmap avoids extra heap/PSS copies.
-  zip -0 -q -r "$UNALIGNED_APK" assets/models
+  if [[ "$OFFLINE_ONLY" != "1" ]]; then
+    if [[ -n "${SHIGUANG_AMAP_ANDROID_KEY:-}" ]]; then
+      (umask 077; printf '%s' "$SHIGUANG_AMAP_ANDROID_KEY" > assets/android-map-key.txt)
+    fi
+    if [[ -n "${SHIGUANG_GOOGLE_MAPS_ANDROID_KEY:-}" ]]; then
+      (umask 077; printf '%s' "$SHIGUANG_GOOGLE_MAPS_ANDROID_KEY" > assets/google-map-key.txt)
+    fi
+  fi
+  zip -9 -q -r "$UNALIGNED_APK" assets lib
 )
 
 "$ZIPALIGN" -f -p 4 "$UNALIGNED_APK" "$UNSIGNED_APK"
@@ -344,6 +347,8 @@ required_entries=(classes.dex lib/arm64-v8a/libAMapSDK_MAP_v11_3_100.so
   assets/models/mobilenet_v3_small.tflite
   assets/models/pose_detector.tflite
   assets/models/pose_landmarks_detector.tflite
+  assets/app-icons/classic.webp assets/app-icons/book-sun.webp
+  assets/app-icons/book-plaque.webp assets/app-icons/book-map.webp
   assets/brouter/LICENSE assets/brouter/profiles2/lookups.dat
   assets/brouter/profiles2/car-vario.brf assets/brouter/profiles2/hiking-mountain.brf)
 for required_web_file in "${required_web_files[@]}"; do
@@ -361,16 +366,18 @@ if ! grep -Eq '^assets/assets/.+' "$APK_ENTRIES"; then
 fi
 RESOURCE_DUMP="$BUILD_TMP/resources.txt"
 "$AAPT2" dump resources "$SIGNED_APK" > "$RESOURCE_DUMP"
-for drawable in ic_album ic_album_foreground ic_album_monochrome trail_baby; do
+for drawable in ic_album ic_album_foreground ic_album_monochrome ic_album_book_bg ic_album_book_sun_fg ic_album_book_plaque_fg ic_album_book_map_fg trail_baby; do
   if ! grep -Fq "drawable/$drawable" "$RESOURCE_DUMP"; then
     echo "错误：APK 缺少 drawable/$drawable 图标资源。" >&2
     exit 1
   fi
 done
-if ! grep -Fq 'mipmap/ic_album_adaptive' "$RESOURCE_DUMP"; then
-  echo "错误：APK 缺少自适应启动图标。" >&2
-  exit 1
-fi
+for mipmap in ic_album_adaptive ic_album_book_sun_adaptive ic_album_book_plaque_adaptive ic_album_book_map_adaptive; do
+  if ! grep -Fq "mipmap/$mipmap" "$RESOURCE_DUMP"; then
+    echo "错误：APK 缺少 mipmap/$mipmap 自适应启动图标。" >&2
+    exit 1
+  fi
+done
 
 mkdir -p "$OUTPUT_DIR"
 if [[ "$APK_NAME" != *-personal.apk ]] && (rg -Fxq 'assets/android-map-key.txt' "$APK_ENTRIES" || rg -Fxq 'assets/google-map-key.txt' "$APK_ENTRIES"); then

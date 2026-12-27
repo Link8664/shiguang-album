@@ -19,9 +19,12 @@ import { buildTimeMemories, buildYearMemories, type TimeMemory, type YearMemory 
 import OnThisDay from './OnThisDay.tsx';
 import type { AnniversaryDate, AnniversarySelection, AnniversaryYearSelection } from './onThisDay';
 import type { ShareSource } from './ShareComposer';
+import type { Skin } from './skin';
+import { BookYearbookPlate } from './BookCoverStage';
 import './discovery.css';
 
 export type DiscoveryPageProps = {
+  skin?: Skin;
   photos: readonly Photo[];
   geoState: GeoAlbumsState;
   photosPending: boolean;
@@ -108,9 +111,54 @@ function TimeCard({ memory, onSelect, onShare }: { memory: TimeMemory; onSelect:
   </button><button type="button" className="discovery-share-icon" onClick={onShare} aria-label={`分享${title}`}><Share2 size={17}/></button></article>;
 }
 
-function YearCard({ memory, onSelect, onPlay, onShare }: { memory: YearMemory; onSelect: () => void; onPlay: () => void; onShare: () => void }) {
+function YearCard({ memory, skin, onSelect, onPlay, onShare }: { memory: YearMemory; skin?: Skin; onSelect: () => void; onPlay: () => void; onShare: () => void }) {
   const activeMonths = memory.monthCounts.filter(Boolean).length;
   const monthPeak = Math.max(...memory.monthCounts, 1);
+
+  if (skin === 'book') {
+    return (
+      <article className="discovery-year-card discovery-year-card--book">
+        <div className="book-yearbook__top">
+          <span className="book-plaque book-yearbook__plaque">拾光年鉴</span>
+          <button type="button" className="discovery-share-year book-yearbook__share" onClick={onShare} aria-label={`分享${memory.year}年度回顾`}>
+            <Share2 size={18} strokeWidth={1.75} aria-hidden="true" />
+          </button>
+        </div>
+        <button className="discovery-year-open book-yearbook__hero" type="button" onClick={onSelect}>
+          <div className="book-yearbook__year-row">
+            <strong className="book-yearbook__year">{memory.year}</strong>
+            <span className="book-seal book-yearbook__seal" aria-hidden="true">拾光</span>
+          </div>
+          <BookYearbookPlate className="book-yearbook__art" />
+          <div className="book-yearbook__metrics">
+            <div>
+              <b>{memory.placeGroups.toLocaleString()}</b>
+              <small>足迹点</small>
+            </div>
+            <div>
+              <b>{activeMonths}</b>
+              <small>个月份</small>
+            </div>
+            <div>
+              <b>{memory.total.toLocaleString()}</b>
+              <small>张照片</small>
+            </div>
+          </div>
+          {memory.demoCount > 0 && memory.demoCount === memory.total && <em className="discovery-demo-badge">示例回顾</em>}
+        </button>
+        <div className="book-yearbook__actions">
+          <button type="button" className="book-yearbook__cta" onClick={onPlay}>
+            <Play size={16} strokeWidth={2} aria-hidden="true" />
+            <span>查看年度足迹</span>
+          </button>
+          <button type="button" className="book-yearbook__secondary" onClick={onSelect} aria-label={`查看${memory.year}年全年照片`}>
+            <Images size={17} strokeWidth={1.75} aria-hidden="true" />
+          </button>
+        </div>
+      </article>
+    );
+  }
+
   return <article className="discovery-year-card">
     <button className="discovery-year-open" type="button" onClick={onSelect}>
       <PhotoCollage photos={memory.representatives} label={`${memory.year}年照片`} />
@@ -135,6 +183,7 @@ function YearCard({ memory, onSelect, onPlay, onShare }: { memory: YearMemory; o
 }
 
 export default function DiscoveryPage({
+  skin,
   photos,
   geoState,
   photosPending,
@@ -241,7 +290,7 @@ export default function DiscoveryPage({
           {yearMemories.length > 1 && <button type="button" className="discovery-refresh" onClick={onShareLibrary}><Share2 size={15}/>跨年海报</button>}
         </div>
         <div className="discovery-year-list">
-          {yearMemories.slice(0, yearLimit).map(memory => <YearCard key={memory.year} memory={memory}
+          {yearMemories.slice(0, yearLimit).map(memory => <YearCard key={memory.year} memory={memory} skin={skin}
             onSelect={() => onSelectYear(memory.range)} onPlay={() => onSelectYear(memory.range, true)}
             onShare={() => onShare({ kind: 'year', title: `${memory.year}，走过的时光`, label: `${memory.year} 年`, photos: photos.filter(photo => {
               const time = Date.parse(photo.takenAt);

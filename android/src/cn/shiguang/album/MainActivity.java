@@ -7,6 +7,7 @@ import android.app.AppOpsManager;
 import android.appwidget.AppWidgetManager;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
+import android.content.ComponentName;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
@@ -320,6 +321,8 @@ public final class MainActivity extends Activity {
             } catch (IOException ignored) { }
         }
         googleMap = new GoogleNativeMap(this, content, this, defaultGoogleKey);
+        String savedSkin = getSharedPreferences("shiguang-ui", MODE_PRIVATE).getString("theme-skin", "warm");
+        googleMap.setThemeSkin(savedSkin);
         replayRecorder = new ReplayRecorder(this, browser,
                 () -> activityResumed && hasWindowFocus() && browser.isShown()
                         && (LOCAL + "/").equals(browser.getUrl()),
@@ -1441,6 +1444,11 @@ public final class MainActivity extends Activity {
                     if (!path.matches("demo-photos/[a-z-]+\\.webp")) return failure(404);
                     return response("image/webp", asset(path), null);
                 }
+                if (url.startsWith(LOCAL + "/app-icons/")) {
+                    String path = url.substring(LOCAL.length() + 1);
+                    if (!path.matches("app-icons/[a-z-]+\\.webp")) return failure(404);
+                    return response("image/webp", asset(path), null);
+                }
                 if (url.startsWith(LOCAL + "/assets/")) {
                     String path = url.substring(LOCAL.length() + 1);
                     if (path.equals("assets/festival-serif.otf") || path.equals("assets/festival-serif-hant.otf")) {
@@ -2346,6 +2354,29 @@ public final class MainActivity extends Activity {
             }
             return failure(400);
         }
+        if (route.equals("app-icon-status")) {
+            return json("{\"icon\":" + JSONObject.quote(activeAppIconId()) + ",\"supported\":true}");
+        }
+        if (route.startsWith("app-icon-set/")) {
+            String target = route.substring("app-icon-set/".length());
+            if (!isSupportedAppIcon(target)) return failure(400);
+            setActiveAppIcon(target);
+            return json("{\"icon\":" + JSONObject.quote(target) + ",\"ok\":true}");
+        }
+        if (route.startsWith("theme-skin/")) {
+            String nextSkin = route.substring("theme-skin/".length());
+            if (!nextSkin.matches("[a-z0-9_-]{1,24}")) return failure(400);
+            String previousSkin = getSharedPreferences("shiguang-ui", MODE_PRIVATE).getString("theme-skin", "warm");
+            getSharedPreferences("shiguang-ui", MODE_PRIVATE).edit().putString("theme-skin", nextSkin).apply();
+            runOnUiThread(() -> {
+                if (googleMap != null) googleMap.setThemeSkin(nextSkin);
+            });
+            if (!nextSkin.equals(previousSkin)) {
+                MemoryCardWidgetProvider.refreshAll(this);
+                PhotoWidgetProvider.refreshAll(this);
+            }
+            return json("{\"skin\":" + JSONObject.quote(nextSkin) + "}");
+        }
         if (route.startsWith("map-preference/")) {
             String target = route.substring("map-preference/".length());
             if ("retry".equals(target)) return json("{}");
@@ -2682,6 +2713,63 @@ public final class MainActivity extends Activity {
 
     private static WebResourceResponse response(String type, byte[] data, String csp) {
         return response(type, new ByteArrayInputStream(data), csp);
+    }
+
+    private static final String[] APP_ICON_IDS = new String[] {
+            "classic", "book-sun", "book-plaque", "book-map"
+    };
+    private static final String[] APP_ICON_ALIASES = new String[] {
+            "cn.shiguang.album.LauncherClassic",
+            "cn.shiguang.album.LauncherBookSun",
+            "cn.shiguang.album.LauncherBookPlaque",
+            "cn.shiguang.album.LauncherBookMap"
+    };
+
+    private static boolean isSupportedAppIcon(String id) {
+        for (String candidate : APP_ICON_IDS) {
+            if (candidate.equals(id)) return true;
+        }
+        return false;
+    }
+
+    private String activeAppIconId() {
+        PackageManager pm = getPackageManager();
+        for (int i = 0; i < APP_ICON_ALIASES.length; i++) {
+            int state = pm.getComponentEnabledSetting(new ComponentName(this, APP_ICON_ALIASES[i]));
+            if (state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED) {
+                return APP_ICON_IDS[i];
+            }
+        }
+        String saved = getSharedPreferences("shiguang-ui", MODE_PRIVATE).getString("app-icon", "classic");
+        return isSupportedAppIcon(saved) ? saved : "classic";
+    }
+
+    private void setActiveAppIcon(String iconId) {
+        if (iconId.equals(activeAppIconId())) {
+            getSharedPreferences("shiguang-ui", MODE_PRIVATE).edit().putString("app-icon", iconId).apply();
+            return;
+        }
+        PackageManager pm = getPackageManager();
+        int targetIndex = 0;
+        for (int i = 0; i < APP_ICON_IDS.length; i++) {
+            if (APP_ICON_IDS[i].equals(iconId)) {
+                targetIndex = i;
+                break;
+            }
+        }
+        // Enable the target launcher alias first so the app always has an active launcher entry.
+        pm.setComponentEnabledSetting(
+                new ComponentName(this, APP_ICON_ALIASES[targetIndex]),
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                PackageManager.DONT_KILL_APP);
+        for (int i = 0; i < APP_ICON_ALIASES.length; i++) {
+            if (i == targetIndex) continue;
+            pm.setComponentEnabledSetting(
+                    new ComponentName(this, APP_ICON_ALIASES[i]),
+                    PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                    PackageManager.DONT_KILL_APP);
+        }
+        getSharedPreferences("shiguang-ui", MODE_PRIVATE).edit().putString("app-icon", iconId).apply();
     }
 
     private static WebResourceResponse response(String type, InputStream data, String csp) {

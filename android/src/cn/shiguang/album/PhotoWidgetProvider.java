@@ -1192,19 +1192,22 @@ public final class PhotoWidgetProvider extends AppWidgetProvider {
             };
             drawMapApproval(canvas, paint, size, dark, image.approval);
         } else {
+            boolean bookTheme = isBookTheme(context);
             boolean cityZoom = (projector.maxLatitude - projector.minLatitude) < 0.85d;
             if (cityZoom) {
                 // At neighborhood/city zoom without an online basemap, coarse 110m coastlines look jagged.
                 // Render a calm architectural paper map backdrop instead.
-                canvas.drawColor(dark ? 0xff19272b : 0xffedf1e7);
+                canvas.drawColor(bookTheme ? (dark ? 0xff1a1815 : 0xfff7f4eb) : (dark ? 0xff19272b : 0xffedf1e7));
                 drawGrid(canvas, paint, projector, size, dark);
                 drawOfflineCities(canvas, paint, projector, size, dark);
             } else {
-                canvas.drawColor(dark ? 0xff1c394b : 0xffc9e1e8);
-                drawGeography(canvas, projector, loadGeoRings(context, false), dark ? 0xff293e44 : 0xffe9eee1,
-                        dark ? 0xff4a6269 : 0xffb8cdc7, .65f * density);
-                drawGeography(canvas, projector, loadGeoRings(context, true), dark ? 0xff1c394b : 0xffc5e0e7,
-                        dark ? 0xff456f86 : 0xff91c1d3, 1.25f * density);
+                canvas.drawColor(bookTheme ? (dark ? 0xff23343e : 0xff8fa9b8) : (dark ? 0xff1c394b : 0xffc9e1e8));
+                drawGeography(canvas, projector, loadGeoRings(context, false),
+                        bookTheme ? (dark ? 0xff1d1b18 : 0xfff7f4eb) : (dark ? 0xff293e44 : 0xffe9eee1),
+                        bookTheme ? (dark ? 0xff3d3830 : 0xffd5cdbc) : (dark ? 0xff4a6269 : 0xffb8cdc7), .65f * density);
+                drawGeography(canvas, projector, loadGeoRings(context, true),
+                        bookTheme ? (dark ? 0xff23343e : 0xff8fa9b8) : (dark ? 0xff1c394b : 0xffc5e0e7),
+                        bookTheme ? (dark ? 0xff385160 : 0xff708d9e) : (dark ? 0xff456f86 : 0xff91c1d3), 1.25f * density);
                 drawGrid(canvas, paint, projector, size, dark);
                 drawOfflineCities(canvas, paint, projector, size, dark);
             }
@@ -1247,6 +1250,11 @@ public final class PhotoWidgetProvider extends AppWidgetProvider {
                 hasNativeMap ? Double.POSITIVE_INFINITY : 180d * projector.longitudeScale * projector.scale);
     }
 
+    private static boolean isBookTheme(Context context) {
+        return "book".equals(context.getSharedPreferences("shiguang-ui", Context.MODE_PRIVATE)
+                .getString("theme-skin", "warm"));
+    }
+
     private static final class MapLayer implements AutoCloseable {
         final Context context;
         final Bitmap base;
@@ -1270,7 +1278,7 @@ public final class PhotoWidgetProvider extends AppWidgetProvider {
             if ((showsRoute || playing) && !route.isEmpty()) {
                 Canvas canvas = new Canvas(output);
                 float[] head = drawWidgetRoute(canvas, new Paint(Paint.ANTI_ALIAS_FLAG), project,
-                        route, size.density, dark, progress, seam);
+                        route, size.density, dark, isBookTheme(context), progress, seam);
                 if (playing && head != null && !stops.isEmpty()) {
                     DeviceLibrary.WidgetPoint activeStop = stopAtProgress(stops, progress);
                     drawActiveStopBubble(context, canvas, head, activeStop, size, dark);
@@ -1323,7 +1331,7 @@ public final class PhotoWidgetProvider extends AppWidgetProvider {
     }
 
     private static float[] drawWidgetRoute(Canvas canvas, Paint paint, Function<DeviceLibrary.WidgetPoint, float[]> project,
-            List<DeviceLibrary.WidgetPoint> points, float density, boolean dark, double progress, double seam) {
+            List<DeviceLibrary.WidgetPoint> points, float density, boolean dark, boolean bookTheme, double progress, double seam) {
         int n = points.size();
         float[][] coords = new float[n][];
         double[] cumLen = new double[n];
@@ -1363,7 +1371,8 @@ public final class PhotoWidgetProvider extends AppWidgetProvider {
             head = drawTo;
             if (fraction < 1f) break;
         }
-        int line = dark ? 0xffa7e8c4 : 0xff216e57, outline = dark ? 0xee12252e : 0xeef5f8f2;
+        int line = bookTheme ? (dark ? 0xffd65547 : 0xffac392d) : (dark ? 0xffa7e8c4 : 0xff216e57);
+        int outline = bookTheme ? (dark ? 0xee161513 : 0xeef7f4eb) : (dark ? 0xee12252e : 0xeef5f8f2);
         paint.setStrokeCap(Paint.Cap.ROUND);
         paint.setStrokeJoin(Paint.Join.ROUND);
         paint.setStyle(Paint.Style.STROKE);
@@ -1390,7 +1399,7 @@ public final class PhotoWidgetProvider extends AppWidgetProvider {
         }
         paint.setColor(outline);
         canvas.drawCircle(head[0], head[1], 6.0f * density, paint);
-        paint.setColor(dark ? 0xffffb189 : 0xffc65336);
+        paint.setColor(bookTheme ? (dark ? 0xffd65547 : 0xffac392d) : (dark ? 0xffffb189 : 0xffc65336));
         canvas.drawCircle(head[0], head[1], 4.4f * density, paint);
         return head;
     }

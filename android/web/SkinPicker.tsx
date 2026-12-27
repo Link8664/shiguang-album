@@ -1,9 +1,17 @@
 import { Check, Monitor, Moon, Sun } from 'lucide-react';
 import { COLOR_SCHEME_MODES, SKINS, type ColorSchemeMode, type Skin } from './skin';
 import { schemeLabel, skinLabel, translate, type ResolvedLocale } from './i18n';
-import { skinBadge, skinDescription } from './i18nExtra';
+import { skinBadge, skinDescription, tx, type ExtraI18nKey } from './i18nExtra';
 import { InfoTipButton, InfoTipPopover } from './SettingInfoTip';
 import './skin.css';
+
+export type AppIconId = 'classic' | 'book-sun' | 'book-plaque' | 'book-map';
+
+export const APP_ICONS: readonly AppIconId[] = ['classic', 'book-sun', 'book-plaque', 'book-map'];
+
+export function isAppIconId(value: unknown): value is AppIconId {
+  return value === 'classic' || value === 'book-sun' || value === 'book-plaque' || value === 'book-map';
+}
 
 function SkinPreviewArt({ skin }: { skin: Skin }) {
   switch (skin) {
@@ -22,6 +30,15 @@ function SkinPreviewArt({ skin }: { skin: Skin }) {
           <span className="sp-gl-orb sp-gl-orb--1" />
           <span className="sp-gl-orb sp-gl-orb--2" />
           <span className="sp-gl-pill" />
+        </div>
+      );
+    case 'book':
+      return (
+        <div className="sp-art sp-art--book" aria-hidden="true">
+          <i className="sp-bk-sun" />
+          <span className="sp-bk-peaks" />
+          <i className="sp-bk-road" />
+          <i className="sp-bk-seal" />
         </div>
       );
     case 'vintage':
@@ -90,6 +107,11 @@ export default function SkinPicker({
   locale = 'zh-CN',
   activeTip = null,
   onToggleTip,
+  appIcon = 'classic',
+  appIconSupported = false,
+  appIconBusy = false,
+  appIconNotice = '',
+  onAppIconChange,
 }: {
   value: Skin;
   onChange: (value: Skin) => void;
@@ -98,9 +120,15 @@ export default function SkinPicker({
   locale?: ResolvedLocale;
   activeTip?: string | null;
   onToggleTip?: (id: string) => void;
+  appIcon?: AppIconId;
+  appIconSupported?: boolean;
+  appIconBusy?: boolean;
+  appIconNotice?: string;
+  onAppIconChange?: (icon: AppIconId) => void;
 }) {
   const toggle = (id: string) => onToggleTip?.(id);
   const schemeIndex = Math.max(0, COLOR_SCHEME_MODES.indexOf(colorScheme));
+  const iconLabel = (id: AppIconId) => tx(locale, `appIcon.${id}` as ExtraI18nKey);
 
   return (
     <div className="skin-picker">
@@ -185,6 +213,60 @@ export default function SkinPicker({
         </div>
         <InfoTipPopover id="tip.scheme" activeId={activeTip} text={translate(locale, 'tip.scheme')} onDismiss={() => toggle('tip.scheme')}/>
       </div>
+
+      {appIconSupported && onAppIconChange && (
+        <div className="skin-picker__icons">
+          <div className="skin-picker__head">
+            <span className="skin-picker__title">
+              {tx(locale, 'appIcon.title')}
+              {onToggleTip && (
+                <InfoTipButton
+                  id="tip.appIcon"
+                  activeId={activeTip}
+                  onToggle={toggle}
+                  ariaLabel={translate(locale, 'settings.info.open')}
+                />
+              )}
+            </span>
+            <span className="skin-picker__active-pill">{iconLabel(appIcon)}</span>
+          </div>
+          <InfoTipPopover
+            id="tip.appIcon"
+            activeId={activeTip}
+            text={tx(locale, 'appIcon.tip')}
+            onDismiss={() => toggle('tip.appIcon')}
+          />
+          <div className="app-icon-grid" role="radiogroup" aria-label={tx(locale, 'appIcon.title')}>
+            {APP_ICONS.map(id => {
+              const selected = appIcon === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  disabled={appIconBusy}
+                  className={`app-icon-card${selected ? ' is-active' : ''}`}
+                  onClick={() => onAppIconChange(id)}
+                >
+                  <span className="app-icon-card__thumb">
+                    <img src={`/app-icons/${id}.webp`} alt="" width={44} height={44} loading="lazy" />
+                  </span>
+                  <span className="app-icon-card__name">{iconLabel(id)}</span>
+                  {selected && (
+                    <span className="app-icon-card__check" aria-hidden="true">
+                      <Check size={8} strokeWidth={3} />
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+          {appIconNotice && (
+            <p className="app-icon-notice" role="status">{appIconNotice}</p>
+          )}
+        </div>
+      )}
     </div>
   );
 }

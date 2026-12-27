@@ -69,7 +69,7 @@ import DiscoveryPage from './DiscoveryPage';
 import { AnniversaryMapYearSelector } from './OnThisDay.tsx';
 import { buildAnniversaryModel, anniversaryPhotos, type AnniversarySelection, type AnniversaryDate } from './onThisDay';
 import ShareComposer, { type ShareSource } from './ShareComposer';
-import SkinPicker from './SkinPicker';
+import SkinPicker, { isAppIconId, type AppIconId } from './SkinPicker';
 import ThemeTransitionOverlay from './ThemeTransitionOverlay';
 import {
   COLOR_SCHEME_STORAGE_KEY, readColorSchemeMode, readSkin, SKIN_STORAGE_KEY,
@@ -107,6 +107,7 @@ import './theme.css';
 import './skeuomorphicThemes.css';
 import './photoContext.css';
 import './applePolish.css';
+import './bookTheme.css';
 
 declare global { interface Window { albumBack?: () => boolean } }
 const newestDemo = [...localDemoPhotos].reverse();
@@ -330,6 +331,31 @@ function App() {
       window.removeEventListener('album-ota-status', onOtaEvent);
     };
   }, [path]);
+  const [appIcon, setAppIcon] = useState<AppIconId>('classic');
+  const [appIconSupported, setAppIconSupported] = useState(false);
+  const [appIconBusy, setAppIconBusy] = useState(false);
+  const [appIconNotice, setAppIconNotice] = useState('');
+  const appIconTimer = useRef(0);
+  useEffect(() => {
+    if (isiOS || !path) return;
+    let alive = true;
+    void fetch(path + 'app-icon-status', { cache: 'no-store' })
+      .then(res => (res.ok ? res.json() : null))
+      .then((data: { icon?: unknown; supported?: unknown } | null) => {
+        if (!alive || !data || data.supported !== true) return;
+        setAppIconSupported(true);
+        if (isAppIconId(data.icon)) setAppIcon(data.icon);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+      window.clearTimeout(appIconTimer.current);
+    };
+  }, [path]);
+  useEffect(() => {
+    if (isiOS || !path) return;
+    void fetch(path + 'theme-skin/' + encodeURIComponent(skin), { cache: 'no-store' }).catch(() => {});
+  }, [path, skin]);
   const [trashBusy, setTrashBusy] = useState(false);
   const [tidyNotice, setTidyNotice] = useState('');
   const [lastTidied, setLastTidied] = useState<Photo | null>(null);
@@ -683,6 +709,24 @@ function App() {
     setColorSchemeMode(mode);
     localStorage.setItem(COLOR_SCHEME_STORAGE_KEY, mode);
     applyColorScheme(mode);
+  };
+  const chooseAppIcon = (next: AppIconId) => {
+    if (isiOS || !path || appIconBusy || next === appIcon) return;
+    triggerCardHaptic(path, hapticCards, 'pinch-open');
+    setAppIconBusy(true);
+    void fetch(path + 'app-icon-set/' + encodeURIComponent(next), { cache: 'no-store' })
+      .then(res => (res.ok ? res.json() : null))
+      .then((data: { ok?: unknown; icon?: unknown } | null) => {
+        if (data && data.ok === true) {
+          const applied = isAppIconId(data.icon) ? data.icon : next;
+          setAppIcon(applied);
+          setAppIconNotice(tx(locale, 'appIcon.switched', { name: tx(locale, `appIcon.${applied}` as ExtraI18nKey) }));
+          window.clearTimeout(appIconTimer.current);
+          appIconTimer.current = window.setTimeout(() => setAppIconNotice(''), 3800);
+        }
+      })
+      .catch(() => {})
+      .finally(() => setAppIconBusy(false));
   };
   useEffect(() => {
     const saved = () => {
@@ -2228,6 +2272,11 @@ function App() {
           locale={locale}
           activeTip={openInfoTip}
           onToggleTip={toggleInfoTip}
+          appIcon={appIcon}
+          appIconSupported={appIconSupported}
+          appIconBusy={appIconBusy}
+          appIconNotice={appIconNotice}
+          onAppIconChange={chooseAppIcon}
         />
         <div className="setting-block">
           <div className="default-album-setting">
@@ -2732,7 +2781,7 @@ function App() {
     }}/>;
   const discoveryProgress = discoverySeparate ? discoveryReader.current?.progress() : coordinateProgress;
   const discoveryPage = discoveryOpen && <div className="discovery-wrapper" inert={panel || cacheOpen || itemFootprintOpen || Boolean(shareSource)}>
-    <DiscoveryPage photos={resolvedDiscovery} geoState={discoveryReadError ? { ...geoState, error: '部分照片读取失败' } : geoState}
+    <DiscoveryPage skin={skin} photos={resolvedDiscovery} geoState={discoveryReadError ? { ...geoState, error: '部分照片读取失败' } : geoState}
       geoAvailable={Boolean(access?.allowed && access.location && allAlbum)} albumLoading={discoveryBusy}
       photosPending={Boolean(discoveryProgress && discoveryProgress.resolved < discoveryProgress.total && !scanPaused && !positionError && !discoveryError)}
       onBack={() => setDiscoveryOpen(false)} onSettings={openSettings} onSelectGeo={selectGeoAlbum}
