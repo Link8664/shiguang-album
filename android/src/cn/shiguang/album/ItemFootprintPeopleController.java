@@ -1,6 +1,7 @@
 package cn.shiguang.album;
 
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.net.Uri;
 import android.util.Base64;
 
@@ -42,6 +43,7 @@ final class ItemFootprintPeopleController {
     private final ItemFootprintPeopleStore store;
     private final ItemFootprintFaceEngine faceEngine;
     private final ItemFootprintGarmentSegmenter segmenter;
+    private final ItemFootprintInpainter inpainter;
     private final File cacheDir;
 
     private final ExecutorService faceExecutor = Executors.newSingleThreadExecutor(new ThreadFactory() {
@@ -84,12 +86,14 @@ final class ItemFootprintPeopleController {
             ItemFootprintPeopleStore store,
             ItemFootprintFaceEngine faceEngine,
             ItemFootprintGarmentSegmenter segmenter,
+            ItemFootprintInpainter inpainter,
             File cacheDir) {
         this.engine = engine;
         this.db = db;
         this.store = store;
         this.faceEngine = faceEngine;
         this.segmenter = segmenter;
+        this.inpainter = inpainter;
         this.cacheDir = cacheDir;
     }
 
@@ -152,6 +156,7 @@ final class ItemFootprintPeopleController {
                 .put("models", new JSONObject()
                         .put("face", faceEngine.metadataJson())
                         .put("segmenter", segmenter.metadataJson())
+                        .put("inpainter", inpainter.metadataJson())
                         .put("embedder", engine.embedderMetadataJson())
                         .put("pose", engine.poseMetadataJson()))
                 .put("faceScan", faceScanStatusJson())
@@ -519,9 +524,122 @@ final class ItemFootprintPeopleController {
         if (maskPath != null && !maskPath.isEmpty()) {
             File f = new File(cacheDir, maskPath);
             if (f.exists()) f.delete();
+            File orig = backupFileFor(maskPath);
+            if (orig.exists()) orig.delete();
         }
         engine.invalidateVectorIndexPublic();
         return new JSONObject().put("ok", true).put("regionId", regionId);
+    }
+
+    JSONObject magicEraseCutoutJson(String regionId, JSONArray strokesArr, boolean transparentMode) throws Exception {
+        ItemFootprintDb.RegionRow reg = db.getRegion(regionId);
+        if (reg == null || reg.maskPath == null || reg.maskPath.isEmpty()) {
+            throw new IllegalArgumentException("未找到该单品透明抠图");
+        }
+        File cutoutFile = new File(cacheDir, reg.maskPath);
+        if (!cutoutFile.exists()) {
+            throw new IllegalStateException("单品抠图文件不存在");
+        }
+        List<ItemFootprintInpainter.BrushStroke> strokes = new ArrayList<ItemFootprintInpainter.BrushStroke>();
+        if (strokesArr != null) {
+            for (int i = 0; i < strokesArr.length(); i++) {
+                JSONObject st = strokesArr.optJSONObject(i);
+                if (st == null) continue;
+                JSONArray pts = st.optJSONArray("points");
+                if (pts == null || pts.length() == 0) continue;
+                float radius = (float) st.optDouble("radius", 0.045);
+                float[] xs = new float[pts.length()];
+                float[] ys = new float[pts.length()];
+                for (int k = 0; k < pts.length(); k++) {
+                    JSONObject pt = pts.optJSONObject(k);
+                    if (pt == null) continue;
+                    xs[k] = (float) pt.optDouble("x", 0.5);
+                    ys[k] = (float) pt.optDouble("y", 0.5);
+                }
+                strokes.add(new ItemFootprintInpainter.BrushStroke(xs, ys, Math.max(0.012f, Math.min(0.18f, radius))));
+            }
+        }
+        if (strokes.isEmpty()) {
+            throw new IllegalArgumentException("请先用手指涂抹要消除的区域");
+        }
+
+        // Preserve one-time pre-erase backup so user can always restore original cutout
+        File backupFile = backupFileFor(reg.maskPath);
+        if (!backupFile.exists()) {
+            writeBytesQuietly(backupFile, readFileBytes(cutoutFile));
+        }
+
+        BitmapFactory.Options opts = new BitmapFactory.Options();
+        opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
+        Bitmap currentBmp = BitmapFactory.decodeFile(cutoutFile.getAbsolutePath(), opts);
+        if (currentBmp == null) {
+            throw new IllegalStateException("读取单品图片失败");
+        }
+        ItemFootprintInpainter.InpaintResult res;
+        try {
+            res = inpainter.magicEraseCutout(currentBmp, strokes, transparentMode);
+        } finally {
+            currentBmp.recycle();
+        }
+        if (res == null || res.bitmap == null) {
+            throw new IllegalStateException("离线修补未产生输出");
+        }
+        int nextRev;
+        try {
+            writePngQuietly(cutoutFile, res.bitmap);
+            ItemFootprintEmbedder.EmbeddingResult emb = engine.embedCutoutBitmapPublic(res.bitmap);
+            nextRev = store.updateCutoutFeatureAndBumpRevision(
+                    regionId, engine.pipelineVersion(), emb.vector, emb.histogram);
+            engine.invalidateVectorIndexPublic();
+        } finally {
+            res.bitmap.recycle();
+        }
+        return new JSONObject()
+                .put("ok", true)
+                .put("regionId", regionId)
+                .put("revision", nextRev)
+                .put("inferenceMs", res.inferenceMs)
+                .put("backend", res.backend)
+                .put("hasBackup", backupFile.exists());
+    }
+
+    JSONObject restoreCutoutOriginalJson(String regionId) throws Exception {
+        ItemFootprintDb.RegionRow reg = db.getRegion(regionId);
+        if (reg == null || reg.maskPath == null || reg.maskPath.isEmpty()) {
+            throw new IllegalArgumentException("单品不存在");
+        }
+        File cutoutFile = new File(cacheDir, reg.maskPath);
+        File backupFile = backupFileFor(reg.maskPath);
+        if (!backupFile.exists()) {
+            throw new IllegalStateException("当前已经是原始抠图");
+        }
+        writeBytesQuietly(cutoutFile, readFileBytes(backupFile));
+        backupFile.delete();
+
+        BitmapFactory.Options opts = new BitmapFactory.Options();
+        opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
+        Bitmap restored = BitmapFactory.decodeFile(cutoutFile.getAbsolutePath(), opts);
+        int nextRev = reg.revision + 1;
+        if (restored != null) {
+            try {
+                ItemFootprintEmbedder.EmbeddingResult emb = engine.embedCutoutBitmapPublic(restored);
+                nextRev = store.updateCutoutFeatureAndBumpRevision(
+                        regionId, engine.pipelineVersion(), emb.vector, emb.histogram);
+                engine.invalidateVectorIndexPublic();
+            } finally {
+                restored.recycle();
+            }
+        }
+        return new JSONObject()
+                .put("ok", true)
+                .put("regionId", regionId)
+                .put("revision", nextRev)
+                .put("hasBackup", false);
+    }
+
+    private File backupFileFor(String maskPath) {
+        String base = maskPath.endsWith(".png") ? maskPath.substring(0, maskPath.length() - 4) : maskPath;
+        return new File(cacheDir, base + "_orig.png");
     }
 
     JSONObject reextractWardrobeJson(final String clusterId) throws Exception {
@@ -541,6 +659,8 @@ final class ItemFootprintPeopleController {
             if (name != null && !name.isEmpty()) {
                 File f = new File(cacheDir, name);
                 if (f.exists()) f.delete();
+                File orig = backupFileFor(name);
+                if (orig.exists()) orig.delete();
             }
         }
         engine.invalidateVectorIndexPublic();
@@ -633,7 +753,7 @@ final class ItemFootprintPeopleController {
             }
 
             ItemFootprintGarmentSegmenter.ExtractionResult segRes =
-                    segmenter.extractForPerson(bmp, faceBox, otherFaces, matchedLandmarks);
+                    segmenter.extractForPerson(bmp, faceBox, otherFaces, matchedLandmarks, inpainter);
 
             long now = System.currentTimeMillis();
             List<ItemFootprintDb.NewRegionWithFeature> toWrite = new ArrayList<ItemFootprintDb.NewRegionWithFeature>();
@@ -680,6 +800,8 @@ final class ItemFootprintPeopleController {
                 store.listWardrobeCutouts(clusterId, category, safeOffset, safeLimit);
         JSONArray arr = new JSONArray();
         for (ItemFootprintPeopleStore.CutoutRow r : rows) {
+            boolean hasBackup = r.region.maskPath != null && !r.region.maskPath.isEmpty()
+                    && backupFileFor(r.region.maskPath).exists();
             arr.put(new JSONObject()
                     .put("regionId", r.region.regionId)
                     .put("photoId", r.photo.photoId)
@@ -692,6 +814,8 @@ final class ItemFootprintPeopleController {
                     .put("faceId", r.faceId == null ? JSONObject.NULL : r.faceId)
                     .put("itemId", r.itemId == null ? JSONObject.NULL : r.itemId)
                     .put("itemName", r.itemName == null ? JSONObject.NULL : r.itemName)
+                    .put("revision", r.region.revision)
+                    .put("hasBackup", hasBackup)
                     .put("box", new JSONObject()
                             .put("left", r.region.left)
                             .put("top", r.region.top)
@@ -866,6 +990,7 @@ final class ItemFootprintPeopleController {
         wardrobeExecutor.shutdownNow();
         faceEngine.close();
         segmenter.close();
+        inpainter.close();
     }
 
     private byte[] cacheFaceAvatar(String faceId, Bitmap uprightBmp, ItemFootprintMath.Box box) {

@@ -1016,6 +1016,45 @@ final class ItemFootprintPeopleStore {
         return files;
     }
 
+    /** Updates a cutout's embedding after Magic Eraser repair and bumps its revision for cache-busting. */
+    synchronized int updateCutoutFeatureAndBumpRevision(
+            String regionId, String pipelineVersion, float[] vector, float[] histogram) {
+        if (regionId == null || regionId.isEmpty()) return 1;
+        SQLiteDatabase db = helper.getWritableDatabase();
+        long now = System.currentTimeMillis();
+        int nextRev = 2;
+        db.beginTransaction();
+        try {
+            Cursor c = db.query("region", new String[]{"revision"}, "region_id=?",
+                    new String[]{regionId}, null, null, null);
+            try {
+                if (c.moveToFirst()) nextRev = c.getInt(0) + 1;
+            } finally {
+                c.close();
+            }
+            ContentValues rcv = new ContentValues();
+            rcv.put("revision", nextRev);
+            rcv.put("updated_at", now);
+            db.update("region", rcv, "region_id=?", new String[]{regionId});
+
+            if (vector != null && histogram != null) {
+                ContentValues fcv = new ContentValues();
+                fcv.put("region_id", regionId);
+                fcv.put("region_revision", nextRev);
+                fcv.put("pipeline_version", pipelineVersion);
+                fcv.put("dim", vector.length);
+                fcv.put("vector_blob", ItemFootprintMath.floatsToLittleEndianBytes(vector));
+                fcv.put("histogram_blob", ItemFootprintMath.floatsToLittleEndianBytes(histogram));
+                fcv.put("created_at", now);
+                db.insertWithOnConflict("feature", null, fcv, SQLiteDatabase.CONFLICT_REPLACE);
+            }
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
+        return nextRev;
+    }
+
     synchronized OutfitRow saveOutfit(String name, String basePhotoId, String mode, String layersJson, String previewFile) {
         SQLiteDatabase db = helper.getWritableDatabase();
         long now = System.currentTimeMillis();

@@ -1695,6 +1695,13 @@ public final class MainActivity extends Activity {
                             result = engine.people().reextractWardrobeJson(payload.getString("clusterId"));
                         } else if ("deleteCutout".equals(action)) {
                             result = engine.people().deleteCutoutJson(payload.getString("regionId"));
+                        } else if ("magicEraseCutout".equals(action)) {
+                            result = engine.people().magicEraseCutoutJson(
+                                    payload.getString("regionId"),
+                                    payload.getJSONArray("strokes"),
+                                    payload.optBoolean("transparentMode", false));
+                        } else if ("restoreCutoutOriginal".equals(action)) {
+                            result = engine.people().restoreCutoutOriginalJson(payload.getString("regionId"));
                         } else if ("stopWardrobeExtract".equals(action)) {
                             result = engine.people().stopWardrobeExtract();
                         } else if ("listWardrobe".equals(action)) {

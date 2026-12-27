@@ -153,11 +153,19 @@ export default function ItemFootprintTryOn({
     return () => { cancelled = true; };
   }, [path, mode, basePhotoId, selectedPersonId]);
 
+  const revisionByRegion = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const c of cutouts) {
+      if (c.revision !== undefined) map.set(c.regionId, c.revision);
+    }
+    return map;
+  }, [cutouts]);
+
   const addGarmentLayer = useCallback(async (garment: WardrobeCutout) => {
     const cat = normalizeCategory(garment.category);
     let aspect = 0.85;
     try {
-      const img = await loadImg(labCutoutUrl(path, garment.regionId));
+      const img = await loadImg(labCutoutUrl(path, garment.regionId, garment.revision));
       if (img.naturalWidth > 0 && img.naturalHeight > 0) {
         aspect = img.naturalWidth / img.naturalHeight;
       }
@@ -275,7 +283,7 @@ export default function ItemFootprintTryOn({
 
       // 2. Render each transparent garment cutout layer
       for (const layer of layers) {
-        const img = await loadImg(labCutoutUrl(path, layer.regionId));
+        const img = await loadImg(labCutoutUrl(path, layer.regionId, revisionByRegion.get(layer.regionId)));
         const px = layer.cx * outW;
         const py = layer.cy * outH;
         const pw = layer.width * outW;
@@ -383,7 +391,7 @@ export default function ItemFootprintTryOn({
               onPointerUp={onPointerUpLayer}
               onPointerCancel={onPointerUpLayer}
             >
-              <img src={labCutoutUrl(path, layer.regionId)} alt="" draggable={false}/>
+              <img src={labCutoutUrl(path, layer.regionId, revisionByRegion.get(layer.regionId))} alt="" draggable={false}/>
             </div>
           );
         })}
@@ -524,7 +532,7 @@ export default function ItemFootprintTryOn({
                   onClick={() => addGarmentLayer(cut)}
                 >
                   <div className="ifp-checker-bg">
-                    <img src={labCutoutUrl(path, cut.regionId)} alt="" loading="lazy"/>
+                    <img src={labCutoutUrl(path, cut.regionId, cut.revision)} alt="" loading="lazy"/>
                   </div>
                   <span>{cut.itemName || (cut.category === 'lower' ? '下装' : cut.category === 'accessory' ? '配饰' : '上装')}</span>
                   {worn && <em className="ifp-worn-check"><Check size={11}/></em>}

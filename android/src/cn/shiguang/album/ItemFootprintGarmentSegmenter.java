@@ -124,19 +124,28 @@ final class ItemFootprintGarmentSegmenter {
             Bitmap uprightBitmap,
             ItemFootprintMath.Box faceBox,
             ItemFootprintMath.Landmark[] poseLandmarks) {
-        return extractForPerson(uprightBitmap, faceBox, null, poseLandmarks);
+        return extractForPerson(uprightBitmap, faceBox, null, poseLandmarks, null);
     }
 
-    /**
-     * Extracts clean transparent PNG cutouts (upper / lower / accessory) for ONE specific person
-     * anchored by their detected faceBox, other faces in the same photo (for hard Voronoi separation),
-     * and optional 33-point pose landmarks.
-     */
     ExtractionResult extractForPerson(
             Bitmap uprightBitmap,
             ItemFootprintMath.Box faceBox,
             List<ItemFootprintMath.Box> otherFaces,
             ItemFootprintMath.Landmark[] poseLandmarks) {
+        return extractForPerson(uprightBitmap, faceBox, otherFaces, poseLandmarks, null);
+    }
+
+    /**
+     * Extracts clean transparent PNG cutouts (upper / lower / accessory) for ONE specific person
+     * anchored by their detected faceBox, other faces in the same photo (for hard Voronoi separation),
+     * optional 33-point pose landmarks, and optional offline MI-GAN inpainter to heal arm/hand/mic holes.
+     */
+    ExtractionResult extractForPerson(
+            Bitmap uprightBitmap,
+            ItemFootprintMath.Box faceBox,
+            List<ItemFootprintMath.Box> otherFaces,
+            ItemFootprintMath.Landmark[] poseLandmarks,
+            ItemFootprintInpainter inpainter) {
         ensureLoaded();
         synchronized (lock) {
             if (interpreter == null || unavailableReason != null) {
@@ -183,7 +192,10 @@ final class ItemFootprintGarmentSegmenter {
 
             interpreter.run(inputBuffer, outputScratch);
 
-            // 3. Convert logits to soft probabilities for clothes (4) and accessories (5).
+            // 3. Convert logits to soft probabilities for all relevant semantic classes:
+            //    0=bg, 1=hair, 2=body-skin (hands/arms), 3=face-skin, 4=clothes, 5=others (mic/paper/accessories).
+            float[] hairProb = new float[SEG_SIZE * SEG_SIZE];
+            float[] bodySkinProb = new float[SEG_SIZE * SEG_SIZE];
             float[] clothesProb = new float[SEG_SIZE * SEG_SIZE];
             float[] accProb = new float[SEG_SIZE * SEG_SIZE];
             byte[] clothesBin = new byte[SEG_SIZE * SEG_SIZE];
@@ -203,21 +215,24 @@ final class ItemFootprintGarmentSegmenter {
                     ItemFootprintMath.softmax6(row[x], 0, probs);
                     float cp = probs[4];
                     float ap = probs[5];
+                    hairProb[rowOff + x] = probs[1];
+                    bodySkinProb[rowOff + x] = probs[2];
                     clothesProb[rowOff + x] = cp;
                     accProb[rowOff + x] = ap;
                     if (cp >= 0.44f && cp >= probs[0] && cp >= probs[1]) {
                         clothesBin[rowOff + x] = 1;
                     }
-                    if (ap >= 0.50f && ap >= probs[0] && ap >= cp) {
+                    if (ap >= 0.52f && ap >= probs[0] && ap >= cp) {
                         accBin[rowOff + x] = 1;
                     }
                 }
             }
 
-            // 4. Compute torso seed, hip split, and STRICT horizontal person bounds (with neighbor Voronoi walls!).
+            // 4. Compute torso seed, symmetry axis, hip split, and STRICT horizontal person bounds (with neighbor Voronoi walls!).
             boolean hasNeighbors = otherFaces != null && !otherFaces.isEmpty();
             float seedNormX;
             float seedNormY;
+            float torsoAxisNormX;
             float hipNormY = -1f;
             float personMinX = roiNorm.left;
             float personMaxX = roiNorm.right;
@@ -231,12 +246,14 @@ final class ItemFootprintGarmentSegmenter {
                 float shMidX = (lsx + rsx) * 0.5f;
                 float shMidY = (lsy + rsy) * 0.5f;
                 float shW = (float) Math.hypot(lsx - rsx, lsy - rsy);
+                torsoAxisNormX = shMidX;
                 boolean lhOk = isReliableLm(poseLandmarks[23], 0.45f) && poseLandmarks[23].y > shMidY + shW * 0.25f;
                 boolean rhOk = isReliableLm(poseLandmarks[24], 0.45f) && poseLandmarks[24].y > shMidY + shW * 0.25f;
                 if (lhOk && rhOk) {
                     hipNormY = (poseLandmarks[23].y + poseLandmarks[24].y) * 0.5f;
                     seedNormX = (shMidX + (poseLandmarks[23].x + poseLandmarks[24].x) * 0.5f) * 0.5f;
                     seedNormY = (shMidY + hipNormY) * 0.5f;
+                    torsoAxisNormX = seedNormX;
                 } else {
                     seedNormX = shMidX;
                     seedNormY = Math.min(0.95f, shMidY + shW * 0.60f);
@@ -249,12 +266,14 @@ final class ItemFootprintGarmentSegmenter {
                 float fw = faceBox.width();
                 float fh = faceBox.height();
                 seedNormX = fcx;
+                torsoAxisNormX = fcx;
                 seedNormY = Math.min(0.95f, faceBox.bottom + fh * 1.15f);
                 float reach = hasNeighbors ? 1.65f : 2.15f;
                 personMinX = Math.max(roiNorm.left, fcx - fw * reach);
                 personMaxX = Math.min(roiNorm.right, fcx + fw * reach);
             } else {
                 seedNormX = (roiNorm.left + roiNorm.right) * 0.5f;
+                torsoAxisNormX = seedNormX;
                 seedNormY = (roiNorm.top + roiNorm.bottom) * 0.5f;
             }
 
@@ -297,7 +316,7 @@ final class ItemFootprintGarmentSegmenter {
 
             int seedX = Math.max(pMinSegX, Math.min(pMaxSegX, normToSegX(seedNormX, roiNorm, lb)));
             int seedY = normToSegY(seedNormY, roiNorm, lb);
-            int minClothesPixels = Math.max(140, (int) (contentArea * 0.018f));
+            int minClothesPixels = Math.max(150, (int) (contentArea * 0.020f));
 
             byte[] isolatedClothes = ItemFootprintMath.keepTargetComponent(
                     clothesBin, SEG_SIZE, SEG_SIZE, seedX, seedY, minClothesPixels);
@@ -333,36 +352,62 @@ final class ItemFootprintGarmentSegmenter {
             }
 
             if (upperCount >= minClothesPixels) {
-                ExtractedCutout upper = renderTransparentCutout(
-                        "upper", uprightBitmap, roiNorm, roiPx, lb, upperMask, clothesProb, contentArea);
-                if (upper != null) cutouts.add(upper);
+                int collarSegY = faceBox != null
+                        ? Math.max(minUpperY + 2, normToSegY(Math.min(0.98f, faceBox.bottom + faceBox.height() * 0.14f), roiNorm, lb))
+                        : minUpperY + 8;
+                int axisSegX = normToSegX(torsoAxisNormX, roiNorm, lb);
+                byte[] upperHoleMask = detectUpperOcclusionHoles(
+                        upperMask, bodySkinProb, accProb, hairProb,
+                        pMinSegX, pMaxSegX, minUpperY, collarSegY, maxUpperY, axisSegX, lb);
+
+                int holePixels = 0;
+                for (int i = 0; i < upperHoleMask.length; i++) {
+                    if (upperHoleMask[i] != 0) holePixels++;
+                }
+                // Reject severely occluded/split torsos where >48% is blocked by a front bystander/head
+                boolean severelyOccluded = holePixels > upperCount * 0.92f;
+                if (!severelyOccluded) {
+                    ExtractedCutout upper = renderTransparentCutout(
+                            "upper", uprightBitmap, roiNorm, roiPx, lb,
+                            upperMask, holePixels >= 30 ? upperHoleMask : null,
+                            clothesProb, contentArea, faceBox, torsoAxisNormX, inpainter);
+                    if (upper != null) cutouts.add(upper);
+                }
             }
             int minLowerPixels = Math.max(220, (int) (contentArea * 0.028f));
             if (hipSegY > 0 && lowerCount >= minLowerPixels && lowerCount < contentArea * 0.68f) {
                 ExtractedCutout lower = renderTransparentCutout(
-                        "lower", uprightBitmap, roiNorm, roiPx, lb, lowerMask, clothesProb, contentArea);
+                        "lower", uprightBitmap, roiNorm, roiPx, lb,
+                        lowerMask, null, clothesProb, contentArea, faceBox, torsoAxisNormX, null);
                 if (lower != null) cutouts.add(lower);
             }
 
-            // 6. Optional accessories (hat, glasses, scarf, bag) tightly constrained around target person.
-            byte[] personAccMask = new byte[SEG_SIZE * SEG_SIZE];
-            for (int y = cT; y < cB; y++) {
-                int rowOff = y * SEG_SIZE;
-                for (int x = pMinSegX; x <= pMaxSegX; x++) {
-                    if (accBin[rowOff + x] != 0) personAccMask[rowOff + x] = 1;
+            // 6. Accessories ONLY in the head/face/neck zone (hats, glasses, scarves) — NEVER paper/phones/mics held in hands!
+            if (faceBox != null) {
+                int headMinY = Math.max(cT, normToSegY(Math.max(0f, faceBox.top - faceBox.height() * 0.75f), roiNorm, lb));
+                int headMaxY = Math.min(cB, normToSegY(Math.min(1f, faceBox.bottom + faceBox.height() * 0.55f), roiNorm, lb));
+                int headMinX = Math.max(pMinSegX, normToSegX(Math.max(0f, faceBox.left - faceBox.width() * 0.65f), roiNorm, lb));
+                int headMaxX = Math.min(pMaxSegX, normToSegX(Math.min(1f, faceBox.right + faceBox.width() * 0.65f), roiNorm, lb));
+                byte[] headAccMask = new byte[SEG_SIZE * SEG_SIZE];
+                for (int y = headMinY; y < headMaxY; y++) {
+                    int rowOff = y * SEG_SIZE;
+                    for (int x = headMinX; x <= headMaxX; x++) {
+                        if (accBin[rowOff + x] != 0) headAccMask[rowOff + x] = 1;
+                    }
                 }
-            }
-            int accSeedX = faceBox != null ? normToSegX((faceBox.left + faceBox.right) * 0.5f, roiNorm, lb) : seedX;
-            int accSeedY = faceBox != null ? normToSegY((faceBox.top + faceBox.bottom) * 0.5f, roiNorm, lb) : seedY;
-            int minAccPixels = Math.max(110, (int) (contentArea * 0.015f));
-            byte[] isolatedAcc = ItemFootprintMath.keepTargetComponent(
-                    personAccMask, SEG_SIZE, SEG_SIZE, accSeedX, accSeedY, minAccPixels);
-            int accCount = 0;
-            for (byte b : isolatedAcc) if (b != 0) accCount++;
-            if (accCount >= minAccPixels) {
-                ExtractedCutout acc = renderTransparentCutout(
-                        "accessory", uprightBitmap, roiNorm, roiPx, lb, isolatedAcc, accProb, contentArea);
-                if (acc != null) cutouts.add(acc);
+                int accSeedX = normToSegX((faceBox.left + faceBox.right) * 0.5f, roiNorm, lb);
+                int accSeedY = normToSegY(faceBox.top + faceBox.height() * 0.25f, roiNorm, lb);
+                int minAccPixels = Math.max(120, (int) (contentArea * 0.015f));
+                byte[] isolatedAcc = ItemFootprintMath.keepTargetComponent(
+                        headAccMask, SEG_SIZE, SEG_SIZE, accSeedX, accSeedY, minAccPixels);
+                int accCount = 0;
+                for (byte b : isolatedAcc) if (b != 0) accCount++;
+                if (accCount >= minAccPixels) {
+                    ExtractedCutout acc = renderTransparentCutout(
+                            "accessory", uprightBitmap, roiNorm, roiPx, lb,
+                            isolatedAcc, null, accProb, contentArea, faceBox, torsoAxisNormX, null);
+                    if (acc != null) cutouts.add(acc);
+                }
             }
 
             long elapsedMs = Math.max(1L, (SystemClock.elapsedRealtimeNanos() - startNs) / 1_000_000L);
@@ -371,8 +416,148 @@ final class ItemFootprintGarmentSegmenter {
     }
 
     /**
+     * Detects occluded holes inside an upper garment silhouette (arms, hands, fingers, microphones,
+     * lanyards, long hair) even when an arm connects to the neck opening!
+     */
+    private static byte[] detectUpperOcclusionHoles(
+            byte[] upperMask,
+            float[] bodySkinProb,
+            float[] othersProb,
+            float[] hairProb,
+            int pMinSegX,
+            int pMaxSegX,
+            int minUpperY,
+            int collarSegY,
+            int maxUpperY,
+            int axisSegX,
+            ItemFootprintMath.LetterboxLayout lb) {
+        int cL = lb.contentLeft;
+        int cT = lb.contentTop;
+        int cR = lb.contentRight();
+        int cB = lb.contentBottom();
+
+        // 1. Row-wise horizontal extent of real garment pixels
+        int[] rowMinX = new int[SEG_SIZE];
+        int[] rowMaxX = new int[SEG_SIZE];
+        int maxRowSpan = 0;
+        int garmentBottomY = minUpperY;
+        for (int y = 0; y < SEG_SIZE; y++) {
+            rowMinX[y] = -1;
+            rowMaxX[y] = -1;
+        }
+        for (int y = Math.max(cT, minUpperY); y < Math.min(cB, maxUpperY); y++) {
+            int ro = y * SEG_SIZE;
+            int rMin = SEG_SIZE;
+            int rMax = -1;
+            for (int x = pMinSegX; x <= pMaxSegX; x++) {
+                if (upperMask[ro + x] != 0) {
+                    if (x < rMin) rMin = x;
+                    if (x > rMax) rMax = x;
+                }
+            }
+            if (rMax > rMin + 4) {
+                rowMinX[y] = rMin;
+                rowMaxX[y] = rMax;
+                int span = rMax - rMin;
+                if (span > maxRowSpan) maxRowSpan = span;
+                if (y > garmentBottomY) garmentBottomY = y;
+            }
+        }
+
+        // 2. Flood-fill exterior background from the 4 content borders to catch strictly enclosed holes
+        byte[] outsideBg = new byte[SEG_SIZE * SEG_SIZE];
+        int[] queue = new int[SEG_SIZE * SEG_SIZE];
+        int head = 0;
+        int tail = 0;
+        for (int x = cL; x < cR; x++) {
+            int topIdx = cT * SEG_SIZE + x;
+            if (upperMask[topIdx] == 0 && outsideBg[topIdx] == 0) { outsideBg[topIdx] = 1; queue[tail++] = topIdx; }
+            int botIdx = (cB - 1) * SEG_SIZE + x;
+            if (upperMask[botIdx] == 0 && outsideBg[botIdx] == 0) { outsideBg[botIdx] = 1; queue[tail++] = botIdx; }
+        }
+        for (int y = cT; y < cB; y++) {
+            int lIdx = y * SEG_SIZE + cL;
+            if (upperMask[lIdx] == 0 && outsideBg[lIdx] == 0) { outsideBg[lIdx] = 1; queue[tail++] = lIdx; }
+            int rIdx = y * SEG_SIZE + (cR - 1);
+            if (upperMask[rIdx] == 0 && outsideBg[rIdx] == 0) { outsideBg[rIdx] = 1; queue[tail++] = rIdx; }
+        }
+        while (head < tail) {
+            int cur = queue[head++];
+            int cy = cur / SEG_SIZE;
+            int cx = cur - cy * SEG_SIZE;
+            if (cx > cL) {
+                int n = cur - 1;
+                if (upperMask[n] == 0 && outsideBg[n] == 0) { outsideBg[n] = 1; queue[tail++] = n; }
+            }
+            if (cx + 1 < cR) {
+                int n = cur + 1;
+                if (upperMask[n] == 0 && outsideBg[n] == 0) { outsideBg[n] = 1; queue[tail++] = n; }
+            }
+            if (cy > cT) {
+                int n = cur - SEG_SIZE;
+                if (upperMask[n] == 0 && outsideBg[n] == 0) { outsideBg[n] = 1; queue[tail++] = n; }
+            }
+            if (cy + 1 < cB) {
+                int n = cur + SEG_SIZE;
+                if (upperMask[n] == 0 && outsideBg[n] == 0) { outsideBg[n] = 1; queue[tail++] = n; }
+            }
+        }
+
+        // 3. Collect all interior occlusion holes (enclosed + chest-corridor arms/hands/mics/hair + torso core symmetry)
+        byte[] rawHole = new byte[SEG_SIZE * SEG_SIZE];
+        int coreHalfW = Math.min(46, Math.max(12, Math.round(maxRowSpan * 0.40f)));
+        int yStart = Math.max(cT, collarSegY);
+        int yEnd = Math.min(cB, Math.min(maxUpperY, garmentBottomY + 1));
+
+        for (int y = yStart; y < yEnd; y++) {
+            int ro = y * SEG_SIZE;
+            int rMin = rowMinX[y];
+            int rMax = rowMaxX[y];
+            for (int x = pMinSegX; x <= pMaxSegX; x++) {
+                int idx = ro + x;
+                if (upperMask[idx] != 0) continue;
+
+                // Rule A: Strictly enclosed interior hole (arm across chest, badge/gap completely surrounded by garment)
+                if (outsideBg[idx] == 0) {
+                    rawHole[idx] = 1;
+                    continue;
+                }
+                // Rule B: Foreground occluder (hand/arm skin, mic/paper/lanyard, hair) strictly inside row garment span
+                //         Catches arm holes that connect upward into the neck opening!
+                boolean isOccluder = bodySkinProb[idx] >= 0.22f || othersProb[idx] >= 0.24f || hairProb[idx] >= 0.38f;
+                if (isOccluder && rMin >= 0 && x >= rMin + 2 && x <= rMax - 2) {
+                    rawHole[idx] = 1;
+                    continue;
+                }
+                // Rule C: Bilateral torso core occlusion (e.g. sticker/balloon/arm clipping one side of the torso)
+                if (isOccluder && y >= yStart + 4 && Math.abs(x - axisSegX) <= coreHalfW) {
+                    int mx = 2 * axisSegX - x;
+                    if (mx >= pMinSegX && mx <= pMaxSegX && upperMask[ro + mx] != 0) {
+                        rawHole[idx] = 1;
+                    }
+                }
+            }
+        }
+
+        // Dilate hole mask by 2px inside torso bounds so skin/occluder edge halos get cleanly repainted as fabric
+        byte[] dilated = dilateMask(rawHole, SEG_SIZE, SEG_SIZE, 2);
+        byte[] cleanHole = new byte[SEG_SIZE * SEG_SIZE];
+        for (int y = yStart; y < yEnd; y++) {
+            int ro = y * SEG_SIZE;
+            for (int x = pMinSegX; x <= pMaxSegX; x++) {
+                int idx = ro + x;
+                if (dilated[idx] != 0) {
+                    cleanHole[idx] = 1;
+                }
+            }
+        }
+        return cleanHole;
+    }
+
+    /**
      * Renders a crisp, anti-aliased transparent-background PNG bitmap cropped tightly to the
-     * segmented garment mask from the high-res upright source image, rejecting blank/ghostly fringes.
+     * segmented garment mask from the high-res upright source image, optionally repairing occluded
+     * interior holes via offline MI-GAN-512 inpainting, and rejecting blank/sliver fragments.
      */
     private ExtractedCutout renderTransparentCutout(
             String category,
@@ -381,8 +566,20 @@ final class ItemFootprintGarmentSegmenter {
             ItemFootprintMath.PixelRect roiPx,
             ItemFootprintMath.LetterboxLayout lb,
             byte[] componentMask,
+            byte[] holeMask,
             float[] classProb,
-            int contentArea) {
+            int contentArea,
+            ItemFootprintMath.Box faceBox,
+            float torsoAxisNormX,
+            ItemFootprintInpainter inpainter) {
+        byte[] combinedMask = componentMask;
+        if (holeMask != null) {
+            combinedMask = new byte[SEG_SIZE * SEG_SIZE];
+            for (int i = 0; i < combinedMask.length; i++) {
+                if (componentMask[i] != 0 || holeMask[i] != 0) combinedMask[i] = 1;
+            }
+        }
+
         int minX = SEG_SIZE;
         int minY = SEG_SIZE;
         int maxX = -1;
@@ -392,20 +589,22 @@ final class ItemFootprintGarmentSegmenter {
         for (int y = lb.contentTop; y < lb.contentBottom(); y++) {
             int rowOff = y * SEG_SIZE;
             for (int x = lb.contentLeft; x < lb.contentRight(); x++) {
-                if (componentMask[rowOff + x] != 0) {
+                if (combinedMask[rowOff + x] != 0) {
                     if (x < minX) minX = x;
                     if (x > maxX) maxX = x;
                     if (y < minY) minY = y;
                     if (y > maxY) maxY = y;
-                    pixCount++;
-                    probSum += classProb[rowOff + x];
+                    if (componentMask[rowOff + x] != 0) {
+                        pixCount++;
+                        probSum += classProb[rowOff + x];
+                    }
                 }
             }
         }
         if (maxX <= minX + 6 || maxY <= minY + 6 || pixCount < 100) return null;
 
         // Dilate component by 2px in 256x256 space so soft-alpha edges stay smooth & crisp.
-        byte[] dilated = dilateMask(componentMask, SEG_SIZE, SEG_SIZE, 2);
+        byte[] dilated = dilateMask(combinedMask, SEG_SIZE, SEG_SIZE, 2);
 
         // Add subtle 3px padding inside content bounds.
         int padMinX = Math.max(lb.contentLeft, minX - 3);
@@ -423,7 +622,13 @@ final class ItemFootprintGarmentSegmenter {
         float fullT = ItemFootprintMath.clamp01(roiNorm.top + relT * roiNorm.height());
         float fullR = ItemFootprintMath.clamp01(roiNorm.left + relR * roiNorm.width());
         float fullB = ItemFootprintMath.clamp01(roiNorm.top + relB * roiNorm.height());
-        if (fullR - fullL < 0.04f || fullB - fullT < 0.04f) return null;
+        if (fullR - fullL < 0.045f || fullB - fullT < 0.045f) return null;
+
+        // Reject tiny collar slivers that are shorter than a person's face!
+        if ("upper".equals(category)) {
+            float minUpperHeight = faceBox != null ? Math.max(0.11f, faceBox.height() * 1.15f) : 0.11f;
+            if ((fullB - fullT) < minUpperHeight) return null;
+        }
         if ("lower".equals(category) && (fullB - fullT) < 0.085f) return null;
 
         ItemFootprintMath.Box box = new ItemFootprintMath.Box(fullL, fullT, fullR, fullB);
@@ -439,7 +644,7 @@ final class ItemFootprintGarmentSegmenter {
             outW = Math.max(24, Math.round(outW * s));
             outH = Math.max(24, Math.round(outH * s));
         }
-        if (outW < 36 || outH < 36) return null;
+        if (outW < 40 || outH < 40) return null;
 
         // Crop & scale source garment patch, then apply smoothstep bilinear soft alpha mask!
         Bitmap patch = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888);
@@ -451,6 +656,10 @@ final class ItemFootprintGarmentSegmenter {
 
         int[] pixels = new int[outW * outH];
         patch.getPixels(pixels, 0, outW, 0, 0, outW, outH);
+
+        byte[] eraseHighRes = holeMask != null ? new byte[outW * outH] : null;
+        byte[] silHighRes = holeMask != null ? new byte[outW * outH] : null;
+        int highResHoleCount = 0;
 
         float segSpanX = (padMaxX + 1) - padMinX;
         float segSpanY = (padMaxY + 1) - padMinY;
@@ -464,6 +673,7 @@ final class ItemFootprintGarmentSegmenter {
             float fy = padMinY + ((y + 0.5f) / outH) * segSpanY - 0.5f;
             int y0 = Math.max(0, Math.min(SEG_SIZE - 1, (int) Math.floor(fy)));
             int y1 = Math.min(SEG_SIZE - 1, y0 + 1);
+            int yNear = Math.max(0, Math.min(SEG_SIZE - 1, Math.round(fy)));
             float wy = fy - y0;
             if (wy < 0f) wy = 0f; else if (wy > 1f) wy = 1f;
             int rowOff = y * outW;
@@ -471,6 +681,7 @@ final class ItemFootprintGarmentSegmenter {
                 float fx = padMinX + ((x + 0.5f) / outW) * segSpanX - 0.5f;
                 int x0 = Math.max(0, Math.min(SEG_SIZE - 1, (int) Math.floor(fx)));
                 int x1 = Math.min(SEG_SIZE - 1, x0 + 1);
+                int xNear = Math.max(0, Math.min(SEG_SIZE - 1, Math.round(fx)));
                 float wx = fx - x0;
                 if (wx < 0f) wx = 0f; else if (wx > 1f) wx = 1f;
 
@@ -479,11 +690,25 @@ final class ItemFootprintGarmentSegmenter {
                 int i01 = y1 * SEG_SIZE + x0;
                 int i11 = y1 * SEG_SIZE + x1;
 
+                boolean inHole = holeMask != null && holeMask[yNear * SEG_SIZE + xNear] != 0;
+                if (inHole) {
+                    eraseHighRes[rowOff + x] = 1;
+                    silHighRes[rowOff + x] = 1;
+                    highResHoleCount++;
+                    pixels[rowOff + x] = 0; // will be synthesized by MI-GAN
+                    opaqueCount++;
+                    if (x < solidMinX) solidMinX = x;
+                    if (x > solidMaxX) solidMaxX = x;
+                    if (y < solidMinY) solidMinY = y;
+                    if (y > solidMaxY) solidMaxY = y;
+                    continue;
+                }
+
                 // Soft probability gated by dilated target component (kills any neighboring person!)
-                float p00 = dilated[i00] != 0 ? classProb[i00] : 0f;
-                float p10 = dilated[i10] != 0 ? classProb[i10] : 0f;
-                float p01 = dilated[i01] != 0 ? classProb[i01] : 0f;
-                float p11 = dilated[i11] != 0 ? classProb[i11] : 0f;
+                float p00 = dilated[i00] != 0 ? (holeMask != null && holeMask[i00] != 0 ? 1f : classProb[i00]) : 0f;
+                float p10 = dilated[i10] != 0 ? (holeMask != null && holeMask[i10] != 0 ? 1f : classProb[i10]) : 0f;
+                float p01 = dilated[i01] != 0 ? (holeMask != null && holeMask[i01] != 0 ? 1f : classProb[i01]) : 0f;
+                float p11 = dilated[i11] != 0 ? (holeMask != null && holeMask[i11] != 0 ? 1f : classProb[i11]) : 0f;
 
                 float topVal = p00 + (p10 - p00) * wx;
                 float botVal = p01 + (p11 - p01) * wx;
@@ -497,6 +722,7 @@ final class ItemFootprintGarmentSegmenter {
                     float smooth = t * t * (3f - 2f * t);
                     int alpha = Math.round(smooth * 255f);
                     pixels[rowOff + x] = (alpha << 24) | (pixels[rowOff + x] & 0x00FFFFFF);
+                    if (silHighRes != null && alpha >= 16) silHighRes[rowOff + x] = 1;
                     if (alpha >= 140) {
                         opaqueCount++;
                         if (x < solidMinX) solidMinX = x;
@@ -507,11 +733,22 @@ final class ItemFootprintGarmentSegmenter {
                 }
             }
         }
-        if (opaqueCount < 900 || solidMaxX <= solidMinX + 20 || solidMaxY <= solidMinY + 20) {
+        if (opaqueCount < 1100 || solidMaxX <= solidMinX + 24 || solidMaxY <= solidMinY + 24) {
             patch.recycle();
             return null;
         }
         patch.setPixels(pixels, 0, outW, 0, 0, outW, outH);
+
+        // Run offline MI-GAN-512 inpainting to seamlessly heal arm/hand/mic/hair occlusion holes!
+        if (inpainter != null && eraseHighRes != null && highResHoleCount >= 180) {
+            float localAxisX = (torsoAxisNormX - fullL) / Math.max(1e-4f, fullR - fullL);
+            ItemFootprintInpainter.InpaintResult healed =
+                    inpainter.inpaintGarmentBitmap(patch, eraseHighRes, silHighRes, localAxisX);
+            if (healed != null && healed.bitmap != null && healed.bitmap != patch) {
+                patch.recycle();
+                patch = healed.bitmap;
+            }
+        }
 
         // Tightly trim transparent border around solid garment pixels
         int trimL = Math.max(0, solidMinX - 2);
@@ -521,7 +758,12 @@ final class ItemFootprintGarmentSegmenter {
         int trimW = trimR - trimL;
         int trimH = trimB - trimT;
         float solidRatio = (float) opaqueCount / Math.max(1, trimW * trimH);
-        if (trimW < 36 || trimH < 36 || solidRatio < 0.14f) {
+        if (trimW < 40 || trimH < 40 || solidRatio < 0.16f) {
+            patch.recycle();
+            return null;
+        }
+        // Reject skinny collar strips (aspect ratio too flat for a real shirt/jacket!)
+        if ("upper".equals(category) && trimH < trimW * 0.48f) {
             patch.recycle();
             return null;
         }

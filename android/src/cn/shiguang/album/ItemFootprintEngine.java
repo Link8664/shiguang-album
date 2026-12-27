@@ -82,6 +82,7 @@ final class ItemFootprintEngine {
     private final ItemFootprintPoseDetector poseDetector;
     private final ItemFootprintFaceEngine faceEngine;
     private final ItemFootprintGarmentSegmenter garmentSegmenter;
+    private final ItemFootprintInpainter inpainter;
     private final ItemFootprintPeopleStore peopleStore;
     private final ItemFootprintPeopleController peopleController;
     private final File cacheDir;
@@ -150,6 +151,7 @@ final class ItemFootprintEngine {
         this.peopleStore = new ItemFootprintPeopleStore(this.db);
         this.cacheDir = new File(this.context.getCacheDir(), "item-footprints");
         if (!this.cacheDir.exists()) this.cacheDir.mkdirs();
+        this.inpainter = new ItemFootprintInpainter(this.context, this.cacheDir);
         this.offlineOnlyBuild = offlineOnlyBuild;
         this.eventListener = eventListener;
         PhotoTimeZones tz = null;
@@ -160,7 +162,7 @@ final class ItemFootprintEngine {
         }
         this.timeZones = tz;
         this.peopleController = new ItemFootprintPeopleController(
-                this, this.db, this.peopleStore, this.faceEngine, this.garmentSegmenter, this.cacheDir);
+                this, this.db, this.peopleStore, this.faceEngine, this.garmentSegmenter, this.inpainter, this.cacheDir);
     }
 
     ItemFootprintPeopleController people() {

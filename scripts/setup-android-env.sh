@@ -76,6 +76,18 @@ if [[ ! -f "$LITERT_API_AAR" ]] || [[ "$(shasum -a 256 "$LITERT_API_AAR" | cut -
   curl -fSL "https://dl.google.com/dl/android/maven2/com/google/ai/edge/litert/litert-api/1.0.1/litert-api-1.0.1.aar" -o "$LITERT_API_AAR"
 fi
 
+LITERT_GPU_AAR="$ROOT_DIR/android/sdk/litert-gpu-1.0.1.aar"
+LITERT_GPU_SHA="b757c4ddec610fc576b2827241118f05c8168da0f06f0b781a075e51ae993ba3"
+if [[ ! -f "$LITERT_GPU_AAR" ]] || [[ "$(shasum -a 256 "$LITERT_GPU_AAR" | cut -d ' ' -f 1)" != "$LITERT_GPU_SHA" ]]; then
+  curl -fSL "https://dl.google.com/dl/android/maven2/com/google/ai/edge/litert/litert-gpu/1.0.1/litert-gpu-1.0.1.aar" -o "$LITERT_GPU_AAR"
+fi
+
+LITERT_GPU_API_AAR="$ROOT_DIR/android/sdk/litert-gpu-api-1.0.1.aar"
+LITERT_GPU_API_SHA="22ea8e2f89cf94f28632c4ec2941139c2da4e068965a8aeee357ead1e5400f55"
+if [[ ! -f "$LITERT_GPU_API_AAR" ]] || [[ "$(shasum -a 256 "$LITERT_GPU_API_AAR" | cut -d ' ' -f 1)" != "$LITERT_GPU_API_SHA" ]]; then
+  curl -fSL "https://dl.google.com/dl/android/maven2/com/google/ai/edge/litert/litert-gpu-api/1.0.1/litert-gpu-api-1.0.1.aar" -o "$LITERT_GPU_API_AAR"
+fi
+
 mkdir -p "$ROOT_DIR/android/sdk/models"
 MOBILENET_MODEL="$ROOT_DIR/android/sdk/models/mobilenet_v3_small.tflite"
 MOBILENET_SHA="bbbb4c51a55a53905af1daec995ca1aae355046f8839bb8c9f5ce9271394bc40"
@@ -105,6 +117,12 @@ CLOTHES_SEG_MODEL="$ROOT_DIR/android/sdk/models/selfie_multiclass_256x256.tflite
 CLOTHES_SEG_SHA="c6748b1253a99067ef71f7e26ca71096cd449baefa8f101900ea23016507e0e0"
 if [[ ! -f "$CLOTHES_SEG_MODEL" ]] || [[ "$(shasum -a 256 "$CLOTHES_SEG_MODEL" | cut -d ' ' -f 1)" != "$CLOTHES_SEG_SHA" ]]; then
   curl -fSL "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/latest/selfie_multiclass_256x256.tflite" -o "$CLOTHES_SEG_MODEL"
+fi
+
+MIGAN_MODEL="$ROOT_DIR/android/sdk/models/migan_fp16.tflite"
+MIGAN_SHA="ef53f8dca69e5ce29629441128322c4d9a0a527b2a043703e0ab497f2463c25f"
+if [[ ! -f "$MIGAN_MODEL" ]] || [[ "$(shasum -a 256 "$MIGAN_MODEL" | cut -d ' ' -f 1)" != "$MIGAN_SHA" ]]; then
+  curl -fSL "https://huggingface.co/litert-community/MI-GAN-512-Places2-LiteRT/resolve/main/migan_fp16.tflite" -o "$MIGAN_MODEL"
 fi
 
 LOCK_SHA="$(shasum -a 256 "$ROOT_DIR/package-lock.json" | cut -d ' ' -f 1)"

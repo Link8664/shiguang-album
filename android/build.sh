@@ -11,8 +11,8 @@ OUTPUT_DIR="$ANDROID_DIR/build"
 BUILD_MODE="${1:-release}"
 OFFLINE_ONLY=0
 WEB_BUILD_MODE="$BUILD_MODE"
-APK_BASENAME="Shiguang-1.0.67-poc5"
-AAPT2_OPTIONS=(--min-sdk-version 29 --target-sdk-version 36 --version-code 73 --version-name 1.0.67-poc5)
+APK_BASENAME="Shiguang-1.0.67-poc6"
+AAPT2_OPTIONS=(--min-sdk-version 29 --target-sdk-version 36 --version-code 74 --version-name 1.0.67-poc6)
 JAVAC_OPTIONS=(--release 8 -encoding UTF-8)
 case "$BUILD_MODE" in
   release) D8_MODE=--release ;;
@@ -76,6 +76,10 @@ LITERT_AAR="$ANDROID_DIR/sdk/litert-1.0.1.aar"
 LITERT_SHA="467679820f836fe70418f01c9f6689f328f79fbf2cbabe197eab70b209b43e8d"
 LITERT_API_AAR="$ANDROID_DIR/sdk/litert-api-1.0.1.aar"
 LITERT_API_SHA="b51b05d8160a9e59e5a6140a228421bd8c594f205a7a7dfa2028bfacaf5a74aa"
+LITERT_GPU_AAR="$ANDROID_DIR/sdk/litert-gpu-1.0.1.aar"
+LITERT_GPU_SHA="b757c4ddec610fc576b2827241118f05c8168da0f06f0b781a075e51ae993ba3"
+LITERT_GPU_API_AAR="$ANDROID_DIR/sdk/litert-gpu-api-1.0.1.aar"
+LITERT_GPU_API_SHA="22ea8e2f89cf94f28632c4ec2941139c2da4e068965a8aeee357ead1e5400f55"
 MOBILENET_MODEL="$ANDROID_DIR/sdk/models/mobilenet_v3_small.tflite"
 MOBILENET_SHA="bbbb4c51a55a53905af1daec995ca1aae355046f8839bb8c9f5ce9271394bc40"
 POSE_TASK="$ANDROID_DIR/sdk/models/pose_landmarker_lite.task"
@@ -86,6 +90,8 @@ MOBILEFACENET_MODEL="$ANDROID_DIR/sdk/models/mobilefacenet.tflite"
 MOBILEFACENET_SHA="be4bc7cfc53f7bc336d0f28b1ab92535f618c913a422b683210750f6b5354854"
 CLOTHES_SEG_MODEL="$ANDROID_DIR/sdk/models/selfie_multiclass_256x256.tflite"
 CLOTHES_SEG_SHA="c6748b1253a99067ef71f7e26ca71096cd449baefa8f101900ea23016507e0e0"
+MIGAN_MODEL="$ANDROID_DIR/sdk/models/migan_fp16.tflite"
+MIGAN_SHA="ef53f8dca69e5ce29629441128322c4d9a0a527b2a043703e0ab497f2463c25f"
 SIGNING_DIR="$ANDROID_DIR/.signing"
 KEYSTORE="$SIGNING_DIR/test-release.p12"
 PASSWORD_FILE="$SIGNING_DIR/test-release.password"
@@ -133,6 +139,14 @@ if [[ ! -f "$LITERT_API_AAR" ]] || [[ "$(shasum -a 256 "$LITERT_API_AAR" | cut -
   echo "错误：LiteRT API 1.0.1 缺失或 SHA-256 不匹配。请运行 scripts/setup-android-env.sh。" >&2
   exit 1
 fi
+if [[ ! -f "$LITERT_GPU_AAR" ]] || [[ "$(shasum -a 256 "$LITERT_GPU_AAR" | cut -d ' ' -f 1)" != "$LITERT_GPU_SHA" ]]; then
+  echo "错误：LiteRT GPU 1.0.1 缺失或 SHA-256 不匹配。请运行 scripts/setup-android-env.sh。" >&2
+  exit 1
+fi
+if [[ ! -f "$LITERT_GPU_API_AAR" ]] || [[ "$(shasum -a 256 "$LITERT_GPU_API_AAR" | cut -d ' ' -f 1)" != "$LITERT_GPU_API_SHA" ]]; then
+  echo "错误：LiteRT GPU API 1.0.1 缺失或 SHA-256 不匹配。请运行 scripts/setup-android-env.sh。" >&2
+  exit 1
+fi
 if [[ ! -f "$MOBILENET_MODEL" ]] || [[ "$(shasum -a 256 "$MOBILENET_MODEL" | cut -d ' ' -f 1)" != "$MOBILENET_SHA" ]]; then
   echo "错误：MobileNetV3 Small 模型缺失或 SHA-256 不匹配。请运行 scripts/setup-android-env.sh。" >&2
   exit 1
@@ -151,6 +165,10 @@ if [[ ! -f "$MOBILEFACENET_MODEL" ]] || [[ "$(shasum -a 256 "$MOBILEFACENET_MODE
 fi
 if [[ ! -f "$CLOTHES_SEG_MODEL" ]] || [[ "$(shasum -a 256 "$CLOTHES_SEG_MODEL" | cut -d ' ' -f 1)" != "$CLOTHES_SEG_SHA" ]]; then
   echo "错误：Selfie Multiclass 服饰分割模型缺失或 SHA-256 不匹配。请运行 scripts/setup-android-env.sh。" >&2
+  exit 1
+fi
+if [[ ! -f "$MIGAN_MODEL" ]] || [[ "$(shasum -a 256 "$MIGAN_MODEL" | cut -d ' ' -f 1)" != "$MIGAN_SHA" ]]; then
+  echo "错误：MI-GAN 离线图像修复模型缺失或 SHA-256 不匹配。请运行 scripts/setup-android-env.sh。" >&2
   exit 1
 fi
 for command_name in npm javac keytool zip unzip; do
@@ -224,6 +242,8 @@ mkdir -p "$CLASSES_DIR" "$DEX_DIR" "$AMAP_FILES" "$LITERT_DIR" "$MODELS_TMP/asse
 
 unzip -q -p "$LITERT_AAR" classes.jar > "$LITERT_DIR/litert-classes.jar"
 unzip -q -p "$LITERT_API_AAR" classes.jar > "$LITERT_DIR/litert-api-classes.jar"
+unzip -q -p "$LITERT_GPU_AAR" classes.jar > "$LITERT_DIR/litert-gpu-classes.jar"
+unzip -q -p "$LITERT_GPU_API_AAR" classes.jar > "$LITERT_DIR/litert-gpu-api-classes.jar"
 
 "$AAPT2" compile --dir "$RES_DIR" -o "$COMPILED_RES"
 "$AAPT2" link \
@@ -242,14 +262,15 @@ if [[ ${#java_sources[@]} -eq 0 ]]; then
   echo "错误：android/src 下没有 Java 源码。" >&2
   exit 1
 fi
-javac "${JAVAC_OPTIONS[@]}" -cp "$ANDROID_JAR:$AMAP_SDK:$BROUTER_SDK:$LITERT_DIR/litert-api-classes.jar:$LITERT_DIR/litert-classes.jar" -d "$CLASSES_DIR" "${java_sources[@]}"
+javac "${JAVAC_OPTIONS[@]}" -cp "$ANDROID_JAR:$AMAP_SDK:$BROUTER_SDK:$LITERT_DIR/litert-api-classes.jar:$LITERT_DIR/litert-classes.jar:$LITERT_DIR/litert-gpu-api-classes.jar:$LITERT_DIR/litert-gpu-classes.jar" -d "$CLASSES_DIR" "${java_sources[@]}"
 
 class_files=()
 while IFS= read -r -d '' class_file; do
   class_files+=("$class_file")
 done < <(find "$CLASSES_DIR" -type f -name '*.class' -print0)
 "$D8" "$D8_MODE" --min-api 29 --lib "$ANDROID_JAR" --output "$DEX_DIR" \
-  "$AMAP_SDK" "$BROUTER_SDK" "$LITERT_DIR/litert-api-classes.jar" "$LITERT_DIR/litert-classes.jar" "${class_files[@]}"
+  "$AMAP_SDK" "$BROUTER_SDK" "$LITERT_DIR/litert-api-classes.jar" "$LITERT_DIR/litert-classes.jar" \
+  "$LITERT_DIR/litert-gpu-api-classes.jar" "$LITERT_DIR/litert-gpu-classes.jar" "${class_files[@]}"
 (
   cd "$DEX_DIR"
   zip -9 -q "$UNALIGNED_APK" classes*.dex
@@ -260,6 +281,7 @@ done < <(find "$CLASSES_DIR" -type f -name '*.class' -print0)
   for abi in "${LITERT_ABIS[@]}"; do
     mkdir -p "lib/$abi"
     unzip -q -p "$LITERT_AAR" "jni/$abi/libtensorflowlite_jni.so" > "lib/$abi/libtensorflowlite_jni.so"
+    unzip -q -p "$LITERT_GPU_AAR" "jni/$abi/libtensorflowlite_gpu_jni.so" > "lib/$abi/libtensorflowlite_gpu_jni.so"
   done
   cp -R "$ANDROID_DIR/assets/brouter" assets/brouter
   cp -R "$ANDROID_DIR/assets/app-icons" assets/app-icons
@@ -270,6 +292,7 @@ done < <(find "$CLASSES_DIR" -type f -name '*.class' -print0)
   cp "$BLAZEFACE_MODEL" assets/models/blaze_face_full_range.tflite
   cp "$MOBILEFACENET_MODEL" assets/models/mobilefacenet.tflite
   cp "$CLOTHES_SEG_MODEL" assets/models/selfie_multiclass_256x256.tflite
+  cp "$MIGAN_MODEL" assets/models/migan_fp16.tflite
   POSE_DET_SHA="$(shasum -a 256 assets/models/pose_detector.tflite | cut -d ' ' -f 1)"
   POSE_LM_SHA="$(shasum -a 256 assets/models/pose_landmarks_detector.tflite | cut -d ' ' -f 1)"
   cat > assets/models/manifest.json <<EOF
@@ -313,6 +336,13 @@ done < <(find "$CLASSES_DIR" -type f -name '*.class' -print0)
     "license": "Apache-2.0",
     "inputSize": 256,
     "classes": ["background", "hair", "body-skin", "face-skin", "clothes", "others"]
+  },
+  "inpainter": {
+    "asset": "models/migan_fp16.tflite",
+    "version": "migan-512-places2-fp16",
+    "sha256": "$MIGAN_SHA",
+    "license": "MIT",
+    "inputSize": 512
   }
 }
 EOF
@@ -381,6 +411,7 @@ APK_ENTRIES="$BUILD_TMP/apk-entries.txt"
 unzip -Z1 "$SIGNED_APK" > "$APK_ENTRIES"
 required_entries=(classes.dex lib/arm64-v8a/libAMapSDK_MAP_v11_3_100.so
   lib/arm64-v8a/libtensorflowlite_jni.so
+  lib/arm64-v8a/libtensorflowlite_gpu_jni.so
   assets/google-map.html
   assets/models/manifest.json
   assets/models/mobilenet_v3_small.tflite
@@ -389,6 +420,7 @@ required_entries=(classes.dex lib/arm64-v8a/libAMapSDK_MAP_v11_3_100.so
   assets/models/blaze_face_full_range.tflite
   assets/models/mobilefacenet.tflite
   assets/models/selfie_multiclass_256x256.tflite
+  assets/models/migan_fp16.tflite
   assets/app-icons/classic.webp assets/app-icons/book-sun.webp
   assets/app-icons/book-plaque.webp assets/app-icons/book-map.webp
   assets/brouter/LICENSE assets/brouter/profiles2/lookups.dat

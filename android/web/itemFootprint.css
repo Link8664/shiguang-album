@@ -2272,6 +2272,7 @@ button:disabled {
   background: #fffdf9;
 }
 
+.ifp-cutout-magic-btn,
 .ifp-cutout-del-btn {
   position: absolute;
   top: 6px;
@@ -2287,6 +2288,12 @@ button:disabled {
   align-items: center;
   justify-content: center;
   cursor: pointer;
+}
+
+.ifp-cutout-magic-btn {
+  right: 34px;
+  background: rgba(217, 119, 6, 0.9);
+  box-shadow: 0 2px 6px rgba(217, 119, 6, 0.28);
 }
 
 .ifp-cutout-stage {
@@ -2753,5 +2760,196 @@ button:disabled {
 .photo-sheet .wardrobe-home-toggle:active {
   transform: scale(0.94);
 }
+
+/* ==================== Offline Magic Eraser Modal ==================== */
+.ifp-magic-modal {
+  width: 100%;
+  max-width: min(460px, 100%);
+  max-height: 92vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 14px;
+  gap: 10px;
+}
+
+.ifp-magic-title {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ifp-magic-title strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 15px;
+  color: #1f1b18;
+}
+
+.ifp-magic-title span {
+  font-size: 11px;
+  color: #6b645c;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ifp-magic-mode-bar {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  background: #f2ece2;
+  padding: 4px;
+  border-radius: 12px;
+}
+
+.ifp-magic-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 8px 6px;
+  border-radius: 9px;
+  border: none;
+  background: transparent;
+  color: #57534e;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ifp-magic-mode-btn.is-active {
+  background: #fffdf9;
+  color: #b45309;
+  box-shadow: 0 2px 6px rgba(31, 27, 24, 0.08);
+}
+
+.ifp-magic-mode-btn.is-active.is-cut {
+  color: #b91c1c;
+}
+
+.ifp-magic-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: #6b645c;
+}
+
+.ifp-magic-stage {
+  position: relative;
+  width: 100%;
+  height: clamp(220px, 42vh, 360px);
+  border-radius: 14px;
+  border: 1px solid rgba(120, 113, 108, 0.22);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.ifp-magic-canvas-box {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.ifp-magic-canvas-box img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+  user-select: none;
+}
+
+.ifp-magic-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: crosshair;
+}
+
+.ifp-magic-busy-overlay {
+  position: absolute;
+  inset: 0;
+  background: rgba(255, 253, 249, 0.78);
+  backdrop-filter: blur(4px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: #1f5f8b;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.ifp-magic-banner {
+  padding: 7px 10px;
+  border-radius: 10px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.ifp-magic-banner.is-ok {
+  background: #ecfdf5;
+  color: #065f46;
+  border: 1px solid rgba(16, 185, 129, 0.26);
+}
+
+.ifp-magic-banner.is-error {
+  background: #fef2f2;
+  color: #991b1b;
+  border: 1px solid rgba(239, 68, 68, 0.26);
+}
+
+.ifp-magic-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ifp-magic-brush-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ifp-magic-label {
+  font-size: 12px;
+  color: #57534e;
+  flex-shrink: 0;
+}
+
+.ifp-magic-presets {
+  display: inline-flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.ifp-magic-brush-row input[type="range"] {
+  flex: 1;
+  min-width: 60px;
+}
+
+.ifp-magic-tool-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ifp-magic-foot {
+  display: grid;
+  grid-template-columns: 1fr 1.4fr;
+  gap: 8px;
+  padding-top: 2px;
+}
+
 
 

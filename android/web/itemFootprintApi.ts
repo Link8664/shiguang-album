@@ -302,8 +302,9 @@ export function labFaceUrl(path: string, faceId: string): string {
   return `${path}item-footprint/face/${encodeURIComponent(faceId)}`;
 }
 
-export function labCutoutUrl(path: string, regionId: string): string {
-  return `${path}item-footprint/cutout/${encodeURIComponent(regionId)}`;
+export function labCutoutUrl(path: string, regionId: string, revision?: number): string {
+  const base = `${path}item-footprint/cutout/${encodeURIComponent(regionId)}`;
+  return revision !== undefined ? `${base}?v=${revision}` : base;
 }
 
 export function labOutfitUrl(path: string, outfitId: string): string {
@@ -389,6 +390,8 @@ export type WardrobeCutout = {
   faceId: string | null;
   itemId: string | null;
   itemName: string | null;
+  revision?: number;
+  hasBackup?: boolean;
   box: NormalizedBox;
 };
 
@@ -401,11 +404,21 @@ export type SavedOutfit = {
   createdAt: number;
 };
 
+export type InpainterMeta = {
+  available: boolean;
+  gpuActive: boolean;
+  backend: string;
+  version: string;
+  inputSize: number;
+  unavailableReason: string | null;
+};
+
 export type PeopleOverview = {
   offlineOnlyBuild: boolean;
   models: {
     face: { available: boolean; unavailableReason: string | null; detectorVersion: string; embedderVersion: string; embeddingDim: number };
     segmenter: { available: boolean; unavailableReason: string | null; version: string; inputSize: number };
+    inpainter?: InpainterMeta;
     embedder: ModelMeta;
     pose: PoseMeta;
   };

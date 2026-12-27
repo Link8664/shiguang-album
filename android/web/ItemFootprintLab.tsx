@@ -3,7 +3,7 @@ import {
   AlertTriangle, ArrowLeft, Check, CheckCircle2, ChevronDown, ChevronRight,
   Clock, Edit3, Eye, EyeOff, FolderInput, MapPin, Merge, Pause, Play, Plus,
   RefreshCw, Search, Settings, Shirt, Sparkles, Trash2, Undo2, User, UserCheck,
-  Users, X, XCircle,
+  Users, Wand2, X, XCircle,
 } from 'lucide-react';
 import type { Photo } from '../../src/data';
 import {
@@ -34,6 +34,7 @@ import {
   type WardrobeScanStatus,
 } from './itemFootprintApi';
 import ItemFootprintCropper from './ItemFootprintCropper';
+import ItemFootprintMagicEraser from './ItemFootprintMagicEraser';
 import ItemFootprintTryOn from './ItemFootprintTryOn';
 import './itemFootprint.css';
 
@@ -128,9 +129,10 @@ export default function ItemFootprintLab({
   // Try-on handoff
   const [tryOnInitialGarment, setTryOnInitialGarment] = useState<WardrobeCutout | null>(null);
 
-  // Lightbox / Cropper (fallback for PhotoViewer long-press) / Settings Drawer
+  // Lightbox / Cropper / Magic Eraser / Settings Drawer
   const [previewPhoto, setPreviewPhoto] = useState<{ photoId: string; title: string; sourceKind: 'album' | 'picker' } | null>(null);
   const [cropperState, setCropperState] = useState<{ photo: LabPhoto; initialTouch?: { x: number; y: number } | null } | null>(null);
+  const [magicEraserCutout, setMagicEraserCutout] = useState<WardrobeCutout | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
   const [clearing, setClearing] = useState(false);
@@ -607,7 +609,7 @@ export default function ItemFootprintLab({
       lastWardrobeRefreshRef.current = 0;
       await invokeItemFootprint(path, 'reextractWardrobe', { clusterId });
       setCutouts([]);
-      setNotice('已清除旧抠图，正在使用防串人隔离算法重新提取…');
+      setNotice('已清除旧抠图，正在使用端侧自动补全与杂物过滤重新提取…');
       await loadOverview(true);
       if (personDetail?.person.clusterId === clusterId) {
         await loadPersonDetail(clusterId, 0);
@@ -630,6 +632,18 @@ export default function ItemFootprintLab({
     } catch (err) {
       setError(err instanceof Error ? err.message : '删除单品失败');
     }
+  };
+
+  const handleCutoutRepaired = (patch: { regionId: string; revision: number; hasBackup: boolean }) => {
+    setCutouts(prev => prev.map(c => (
+      c.regionId === patch.regionId ? { ...c, revision: patch.revision, hasBackup: patch.hasBackup } : c
+    )));
+    setActiveCutout(prev => (
+      prev && prev.regionId === patch.regionId ? { ...prev, revision: patch.revision, hasBackup: patch.hasBackup } : prev
+    ));
+    setMagicEraserCutout(prev => (
+      prev && prev.regionId === patch.regionId ? { ...prev, revision: patch.revision, hasBackup: patch.hasBackup } : prev
+    ));
   };
 
   const runSimilarForCutout = async (cutout: WardrobeCutout, existingItemId = '') => {
@@ -1615,6 +1629,18 @@ export default function ItemFootprintLab({
                     <div key={cut.regionId} className="ifp-cutout-card">
                       <button
                         type="button"
+                        className="ifp-cutout-magic-btn"
+                        aria-label="魔法消除修补"
+                        title="离线魔法消除（去工牌/补缺口）"
+                        onClick={e => {
+                          e.stopPropagation();
+                          setMagicEraserCutout(cut);
+                        }}
+                      >
+                        <Wand2 size={12}/>
+                      </button>
+                      <button
+                        type="button"
                         className="ifp-cutout-del-btn"
                         aria-label="删除单品"
                         onClick={e => {
@@ -1629,7 +1655,7 @@ export default function ItemFootprintLab({
                         className="ifp-cutout-stage ifp-checker-bg"
                         onClick={() => runSimilarForCutout(cut)}
                       >
-                        <img src={labCutoutUrl(path, cut.regionId)} alt="" loading="lazy"/>
+                        <img src={labCutoutUrl(path, cut.regionId, cut.revision)} alt="" loading="lazy"/>
                         <span className="ifp-cat-tag">{categoryLabel(cut.category)}</span>
                         {cut.localDate && <span className="ifp-tile-date">{cut.localDate}</span>}
                       </button>
@@ -1674,7 +1700,7 @@ export default function ItemFootprintLab({
           <div className="ifp-section">
             <div className="ifp-card ifp-cutout-detail-hero">
               <div className="ifp-cutout-hero-preview ifp-checker-bg">
-                <img src={labCutoutUrl(path, activeCutout.regionId)} alt="单品抠图"/>
+                <img src={labCutoutUrl(path, activeCutout.regionId, activeCutout.revision)} alt="单品抠图"/>
               </div>
               <div className="ifp-cutout-hero-meta">
                 <span className="ifp-cat-pill">{categoryLabel(activeCutout.category)}</span>
@@ -1687,6 +1713,13 @@ export default function ItemFootprintLab({
                   <button
                     type="button"
                     className="ifp-btn-primary ifp-btn-sm"
+                    onClick={() => setMagicEraserCutout(activeCutout)}
+                  >
+                    <Wand2 size={14}/> 魔法消除（去杂物/补布料）
+                  </button>
+                  <button
+                    type="button"
+                    className="ifp-btn-secondary ifp-btn-sm"
                     onClick={() => {
                       setTryOnInitialGarment(activeCutout);
                       setActiveCutout(null);
@@ -2088,6 +2121,14 @@ export default function ItemFootprintLab({
                 <strong>{overview?.models.segmenter.available ? '✅ 已就绪 (MediaPipe 6 类分割)' : '⚠️ 不可用'}</strong>
               </div>
               <div className="ifp-settings-kv">
+                <span>离线布料修复/消除</span>
+                <strong>
+                  {overview?.models.inpainter?.available
+                    ? `✅ 已就绪 (${overview.models.inpainter.backend})`
+                    : '⚡ 离线对称纹理修复'}
+                </strong>
+              </div>
+              <div className="ifp-settings-kv">
                 <span>已扫相册进度</span>
                 <strong>{faceScan ? `${faceScan.scannedPhotos} / ${faceScan.totalPhotos} 张` : '未开始'}</strong>
               </div>
@@ -2177,6 +2218,17 @@ export default function ItemFootprintLab({
               box: region.box,
             });
           }}
+        />
+      )}
+
+      {/* 6. Offline Magic Eraser Brush Modal */}
+      {magicEraserCutout && (
+        <ItemFootprintMagicEraser
+          path={path}
+          cutout={magicEraserCutout}
+          inpainterMeta={overview?.models.inpainter}
+          onClose={() => setMagicEraserCutout(null)}
+          onUpdated={handleCutoutRepaired}
         />
       )}
     </section>
