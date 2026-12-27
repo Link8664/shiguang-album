@@ -1251,8 +1251,9 @@ public final class PhotoWidgetProvider extends AppWidgetProvider {
     }
 
     private static boolean isBookTheme(Context context) {
-        return "book".equals(context.getSharedPreferences("shiguang-ui", Context.MODE_PRIVATE)
-                .getString("theme-skin", "warm"));
+        String skin = context.getSharedPreferences("shiguang-ui", Context.MODE_PRIVATE)
+                .getString("theme-skin", "warm");
+        return "book".equals(skin) || "plaque".equals(skin) || "atlas".equals(skin);
     }
 
     private static final class MapLayer implements AutoCloseable {

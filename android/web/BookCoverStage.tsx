@@ -14,8 +14,123 @@ import { useStageSwipe, type CustomThemeStageProps } from './TimeMachineThemes';
 import { translate, useLocale } from './i18n';
 import { tx } from './i18nExtra';
 
-/** Pure lightweight SVG woodcut illustration inspired by 1928 Tao Yuanqing book covers. */
-export function BookYearbookPlate({ className = '' }: { className?: string }) {
+import type { EditorialSkin } from './skin';
+
+/** Pure lightweight SVG woodcut / cartography illustrations for book, plaque, and atlas themes. */
+export function BookYearbookPlate({
+  className = '',
+  variant = 'book',
+}: {
+  className?: string;
+  variant?: EditorialSkin;
+}) {
+  if (variant === 'plaque') {
+    return (
+      <svg
+        className={`book-yearbook-plate book-yearbook-plate--plaque ${className}`.trim()}
+        viewBox="0 0 360 220"
+        role="img"
+        aria-hidden="true"
+        preserveAspectRatio="xMidYMid slice"
+      >
+        <rect width="360" height="220" fill="var(--book-ink, #111110)" />
+        {/* Woodcut carved sun rays */}
+        <g stroke="var(--book-paper, #f2efe9)" strokeWidth="2.4" strokeLinecap="square" opacity="0.22">
+          <line x1="180" y1="92" x2="20" y2="12" />
+          <line x1="180" y1="92" x2="90" y2="0" />
+          <line x1="180" y1="92" x2="180" y2="0" />
+          <line x1="180" y1="92" x2="270" y2="0" />
+          <line x1="180" y1="92" x2="340" y2="12" />
+          <line x1="180" y1="92" x2="0" y2="74" />
+          <line x1="180" y1="92" x2="360" y2="74" />
+        </g>
+        {/* Stark carved disc & ridges */}
+        <circle cx="180" cy="96" r="46" fill="var(--book-paper, #f2efe9)" />
+        <path d="M0 162 L62 108 L112 142 L176 94 L232 140 L294 104 L360 144 L360 220 L0 220 Z" fill="var(--book-ink, #111110)" stroke="var(--book-paper, #f2efe9)" strokeWidth="3" />
+        {/* Bold white woodblock hatch marks */}
+        <g stroke="var(--book-paper, #f2efe9)" strokeWidth="2.2">
+          <line x1="48" y1="138" x2="80" y2="138" />
+          <line x1="158" y1="126" x2="198" y2="126" />
+          <line x1="274" y1="132" x2="314" y2="132" />
+          <line x1="0" y1="176" x2="360" y2="176" strokeWidth="3" />
+          <line x1="0" y1="184" x2="360" y2="184" strokeWidth="1.2" />
+        </g>
+        {/* Cinnabar woodblock trail & chop */}
+        <path d="M180 140 C196 152, 162 164, 180 184 C194 198, 206 208, 214 220 L152 220 C142 204, 134 188, 158 170 C172 158, 174 148, 174 140 Z" fill="var(--book-cinnabar, #b82925)" />
+        <rect x="294" y="24" width="38" height="38" fill="var(--book-cinnabar, #b82925)" />
+        <rect x="298" y="28" width="30" height="30" fill="none" stroke="var(--book-paper, #f2efe9)" strokeWidth="1.5" />
+      </svg>
+    );
+  }
+
+  if (variant === 'atlas') {
+    return (
+      <svg
+        className={`book-yearbook-plate book-yearbook-plate--atlas ${className}`.trim()}
+        viewBox="0 0 360 220"
+        role="img"
+        aria-hidden="true"
+        preserveAspectRatio="xMidYMid slice"
+      >
+        <rect width="360" height="220" fill="var(--book-paper, #efece2)" />
+        {/* Latitude / Longitude cartographic grid */}
+        <g stroke="var(--book-ink, #1e313b)" strokeWidth="0.8" opacity="0.16">
+          <line x1="0" y1="44" x2="360" y2="44" />
+          <line x1="0" y1="88" x2="360" y2="88" />
+          <line x1="0" y1="132" x2="360" y2="132" />
+          <line x1="0" y1="176" x2="360" y2="176" />
+          <line x1="60" y1="0" x2="60" y2="220" />
+          <line x1="120" y1="0" x2="120" y2="220" />
+          <line x1="180" y1="0" x2="180" y2="220" />
+          <line x1="240" y1="0" x2="240" y2="220" />
+          <line x1="300" y1="0" x2="300" y2="220" />
+        </g>
+        {/* Topographic moss contour patches */}
+        <path d="M-10 30 Q74 14 134 54 Q170 80 120 118 Q58 144 -10 112 Z" fill="var(--book-moss, #5a7459)" opacity="0.22" />
+        <path d="M232 96 Q296 72 370 108 L370 220 L226 220 Q204 156 232 96 Z" fill="var(--book-moss, #5a7459)" opacity="0.24" />
+        {/* Slate-blue meandering river */}
+        <path
+          d="M-10 174 C56 150, 96 108, 162 114 C224 120, 246 66, 370 46"
+          fill="none"
+          stroke="var(--book-indigo, #4b7082)"
+          strokeWidth="22"
+          strokeLinecap="round"
+          opacity="0.48"
+        />
+        <path
+          d="M-10 174 C56 150, 96 108, 162 114 C224 120, 246 66, 370 46"
+          fill="none"
+          stroke="var(--book-paper, #efece2)"
+          strokeWidth="2"
+          strokeDasharray="6 6"
+          opacity="0.7"
+        />
+        {/* Surveyed cinnabar journey route + waypoint rings */}
+        <path
+          d="M44 182 C92 146, 134 156, 178 104 C216 60, 266 90, 316 42"
+          fill="none"
+          stroke="var(--book-cinnabar, #b23a2e)"
+          strokeWidth="3.2"
+          strokeLinecap="round"
+        />
+        <g fill="var(--book-paper, #efece2)" stroke="var(--book-cinnabar, #b23a2e)" strokeWidth="2.4">
+          <circle cx="44" cy="182" r="4.5" />
+          <circle cx="178" cy="104" r="5" />
+          <circle cx="316" cy="42" r="4.5" />
+        </g>
+        {/* Compass rose on upper-left */}
+        <g transform="translate(54 50)" stroke="var(--book-ink, #1e313b)" fill="none" opacity="0.72">
+          <circle r="18" strokeWidth="1.2" />
+          <circle r="13" strokeWidth="0.7" strokeDasharray="2 2" />
+          <path d="M0 -18 L3.5 -3.5 L18 0 L3.5 3.5 L0 18 L-3.5 3.5 L-18 0 L-3.5 -3.5 Z" fill="var(--book-ink, #1e313b)" strokeWidth="0.6" />
+          <path d="M0 -18 L3.5 -3.5 L0 0 Z" fill="var(--book-cinnabar, #b23a2e)" stroke="none" />
+        </g>
+        {/* Outer surveyor neatline */}
+        <rect x="8" y="8" width="344" height="204" fill="none" stroke="var(--book-ink, #1e313b)" strokeWidth="1.2" opacity="0.45" />
+      </svg>
+    );
+  }
+
   return (
     <svg
       className={`book-yearbook-plate ${className}`.trim()}
@@ -82,12 +197,14 @@ export function BookYearbookPlate({ className = '' }: { className?: string }) {
   );
 }
 
-function bookSealGlyph(photo?: Photo, details?: MemoryCoverDetails): string {
+function bookSealGlyph(variant: EditorialSkin, photo?: Photo, details?: MemoryCoverDetails): string {
   if (details?.city) {
     const clean = formalMemoryCity(details.city).replace(/[市省区县盟州]$/, '');
     if (clean.length >= 2) return clean.slice(0, 2);
-    if (clean.length === 1) return `${clean}游`;
+    if (clean.length === 1) return `${clean}${variant === 'atlas' ? '图' : '游'}`;
   }
+  if (variant === 'plaque') return '木刻';
+  if (variant === 'atlas') return '舆图';
   if (details?.season) return `${details.season}卷`;
   const day = photo ? captureDay(photo) : undefined;
   if (day) {
@@ -98,7 +215,15 @@ function bookSealGlyph(photo?: Photo, details?: MemoryCoverDetails): string {
   return '拾光';
 }
 
+function formatAtlasCoords(photo?: Photo): string {
+  if (!photo || photo.lat === undefined || photo.lng === undefined) return '测绘图幅 · 1:50,000';
+  const ns = photo.lat >= 0 ? 'N' : 'S';
+  const ew = photo.lng >= 0 ? 'E' : 'W';
+  return `${ns} ${Math.abs(photo.lat).toFixed(2)}° · ${ew} ${Math.abs(photo.lng).toFixed(2)}°`;
+}
+
 export function BookCoverStage({
+  variant = 'book',
   photo,
   photos,
   index,
@@ -115,6 +240,7 @@ export function BookCoverStage({
   onSettings,
   onHaptic,
 }: CustomThemeStageProps & {
+  variant?: EditorialSkin;
   poem?: MemoryPoem;
   onSwitchToFeed?: () => void;
 }) {
@@ -137,7 +263,7 @@ export function BookCoverStage({
   const dayRaw = photo ? captureDay(photo) : undefined;
   const dateCompact = dayRaw ? dayRaw.replaceAll('-', '.') : tx(locale, 'home.datePending');
   const headline = cityLabel || (photo && dayRaw ? formatPhotoDate(photo) : tx(locale, 'app.name'));
-  const sealText = bookSealGlyph(photo, details);
+  const sealText = bookSealGlyph(variant, photo, details);
   const metaPieces = [
     cityLabel ? dateCompact : '',
     details?.season ? `${details.season}` : '',
@@ -145,15 +271,25 @@ export function BookCoverStage({
     details?.weather?.temperature ?? '',
   ].filter(Boolean);
   const poemLine = poem?.lines?.filter(Boolean).slice(0, 2).join('，') ?? '';
+  const brandLabel = variant === 'plaque'
+    ? `${tx(locale, 'app.name')} · 呐喊`
+    : variant === 'atlas'
+      ? `${tx(locale, 'app.name')} · 舆图`
+      : tx(locale, 'app.name');
+  const issuePrefix = variant === 'plaque' ? 'WOODCUT' : variant === 'atlas' ? 'ATLAS' : 'FOLIO';
 
   return (
-    <div className="book-stage" aria-label={translate(locale, 'skin.book')}>
-      {/* Top Lu Xun Plaque Header */}
+    <div
+      className={`book-stage book-stage--${variant}`}
+      data-variant={variant}
+      aria-label={translate(locale, variant === 'plaque' ? 'skin.plaque' : variant === 'atlas' ? 'skin.atlas' : 'skin.book')}
+    >
+      {/* Top Header Plaque */}
       <header className="book-stage__header">
         <div className="book-stage__brand">
-          <span className="book-plaque">{tx(locale, 'app.name')}</span>
+          <span className="book-plaque">{brandLabel}</span>
           <span className="book-stage__issue">
-            {dayRaw ? dayRaw.slice(0, 4) : 'FOLIO'}
+            {dayRaw ? dayRaw.slice(0, 4) : issuePrefix}
             {photos.length > 0 && <em>{index + 1}/{photos.length}</em>}
           </span>
         </div>
@@ -180,7 +316,7 @@ export function BookCoverStage({
         </div>
       </header>
 
-      {/* Main Editorial Folio Plate */}
+      {/* Main Editorial Plate */}
       <main className="book-stage__main" {...handlers}>
         {photo ? (
           <article
@@ -188,6 +324,14 @@ export function BookCoverStage({
             style={dragX ? { transform: `translate3d(${dragX * 0.42}px, 0, 0)` } : undefined}
           >
             <div className="book-stage__frame-wrap">
+              {variant === 'atlas' && (
+                <>
+                  <span className="atlas-reticle atlas-reticle--tl" aria-hidden="true" />
+                  <span className="atlas-reticle atlas-reticle--tr" aria-hidden="true" />
+                  <span className="atlas-reticle atlas-reticle--bl" aria-hidden="true" />
+                  <span className="atlas-reticle atlas-reticle--br" aria-hidden="true" />
+                </>
+              )}
               <button
                 type="button"
                 className="book-stage__frame"
@@ -225,11 +369,19 @@ export function BookCoverStage({
                 )}
               </button>
 
-              {/* Cinnabar Red Stamp Seal */}
+              {/* Cinnabar Stamp Seal / Compass Medallion */}
               <span className="book-seal book-stage__seal" aria-hidden="true">
                 {sealText}
               </span>
             </div>
+
+            {/* Atlas Live Surveyor Coordinate & Scale Rule */}
+            {variant === 'atlas' && (
+              <div className="atlas-survey-bar" aria-hidden="true">
+                <span className="atlas-survey-bar__coord">{formatAtlasCoords(photo)}</span>
+                <span className="atlas-survey-bar__scale"><i /><i /><i /></span>
+              </div>
+            )}
 
             {/* Editorial Title + Hairline Caption */}
             <div className="book-stage__caption">
@@ -266,7 +418,7 @@ export function BookCoverStage({
           </article>
         ) : (
           <div className="book-stage__empty" role="status">
-            <BookYearbookPlate className="book-stage__empty-art" />
+            <BookYearbookPlate variant={variant} className="book-stage__empty-art" />
             <p>{emptyLabel}</p>
           </div>
         )}

@@ -34,18 +34,17 @@ export function sizedPreviewUrl(url: string, maxEdge: number) {
   return `${url}/${Math.round(Math.max(256, Math.min(2048, maxEdge)))}`;
 }
 
-function asPhoto(path: string, item: Entry, location: boolean): Photo {
-  const date = new Date(item.takenAt);
-  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
+function asPhoto(path: string, item: Entry, location: boolean, tzOffsetMs: number): Photo {
+  const localIso = new Date(item.takenAt - tzOffsetMs).toISOString();
   const isVideo = item.mediaType === 'video';
   const photo: Photo = {
     id: item.id, albumId: 'local', source: 'local',
-    title: item.captured ? '拍摄于 ' + local.toISOString().slice(0, 10) : (isVideo ? '本地视频' : '本地照片'),
+    title: item.captured ? '拍摄于 ' + localIso.slice(0, 10) : (isVideo ? '本地视频' : '本地照片'),
     thumbnail: path + 'thumb/' + item.id, src: path + 'preview/' + item.id,
     mediaType: isVideo ? 'video' : 'image',
     durationMs: isVideo ? item.durationMs : undefined,
     videoSrc: isVideo ? path + 'video/' + item.id : undefined,
-    takenAt: local.toISOString(), timeSource: item.captured ? 'media' : 'file',
+    takenAt: localIso, timeSource: item.captured ? 'media' : 'file',
     capturedAtMs: item.captured ? item.takenAt : undefined,
     indexedAtMs: item.takenAt,
     assetKey: item.assetKey, captureGroup: item.captureGroup,
@@ -72,7 +71,20 @@ export async function readIndex(
   signal.throwIfAborted();
   const index = await read<Index>(path + 'index/' + album, signal);
   signal.throwIfAborted();
-  return index.items.map(item => asPhoto(path, item, location));
+  const dayOffsetCache = new Map<number, number>();
+  const items = index.items;
+  const photos = new Array<Photo>(items.length);
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    const dayBucket = Math.floor(item.takenAt / 86_400_000);
+    let tzOffsetMs = dayOffsetCache.get(dayBucket);
+    if (tzOffsetMs === undefined) {
+      tzOffsetMs = new Date(item.takenAt).getTimezoneOffset() * 60_000;
+      dayOffsetCache.set(dayBucket, tzOffsetMs);
+    }
+    photos[i] = asPhoto(path, item, location, tzOffsetMs);
+  }
+  return photos;
 }
 
 export async function readPositions(

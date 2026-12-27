@@ -115,11 +115,13 @@ function YearCard({ memory, skin, onSelect, onPlay, onShare }: { memory: YearMem
   const activeMonths = memory.monthCounts.filter(Boolean).length;
   const monthPeak = Math.max(...memory.monthCounts, 1);
 
-  if (skin === 'book') {
+  if (skin === 'book' || skin === 'plaque' || skin === 'atlas') {
+    const plaqueHeading = skin === 'plaque' ? '拾光 · 呐喊年鉴' : skin === 'atlas' ? '民国舆图 · 年鉴' : '拾光年鉴';
+    const sealGlyph = skin === 'plaque' ? '木刻' : skin === 'atlas' ? '舆图' : '拾光';
     return (
-      <article className="discovery-year-card discovery-year-card--book">
+      <article className={`discovery-year-card discovery-year-card--book discovery-year-card--${skin}`}>
         <div className="book-yearbook__top">
-          <span className="book-plaque book-yearbook__plaque">拾光年鉴</span>
+          <span className="book-plaque book-yearbook__plaque">{plaqueHeading}</span>
           <button type="button" className="discovery-share-year book-yearbook__share" onClick={onShare} aria-label={`分享${memory.year}年度回顾`}>
             <Share2 size={18} strokeWidth={1.75} aria-hidden="true" />
           </button>
@@ -127,9 +129,9 @@ function YearCard({ memory, skin, onSelect, onPlay, onShare }: { memory: YearMem
         <button className="discovery-year-open book-yearbook__hero" type="button" onClick={onSelect}>
           <div className="book-yearbook__year-row">
             <strong className="book-yearbook__year">{memory.year}</strong>
-            <span className="book-seal book-yearbook__seal" aria-hidden="true">拾光</span>
+            <span className="book-seal book-yearbook__seal" aria-hidden="true">{sealGlyph}</span>
           </div>
-          <BookYearbookPlate className="book-yearbook__art" />
+          <BookYearbookPlate variant={skin} className="book-yearbook__art" />
           <div className="book-yearbook__metrics">
             <div>
               <b>{memory.placeGroups.toLocaleString()}</b>

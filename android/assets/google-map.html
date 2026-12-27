@@ -154,6 +154,69 @@
     { elementType: 'labels.text.stroke', stylers: [{ color: '#161513' }, { weight: 3 }] }
   ];
 
+  // High-contrast monochrome woodblock rubbing palette for 'plaque' (呐喊牌匾)
+  var PLAQUE_LIGHT_STYLES = [
+    { elementType: 'geometry', stylers: [{ color: '#f2efe9' }] },
+    { featureType: 'landscape', elementType: 'geometry', stylers: [{ color: '#f2efe9' }] },
+    { featureType: 'landscape.man_made', elementType: 'geometry.fill', stylers: [{ color: '#e7e3db' }] },
+    { featureType: 'poi.park', elementType: 'geometry', stylers: [{ color: '#dad6ce' }] },
+    { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#c8c6bf' }] },
+    { featureType: 'water', elementType: 'labels.text.fill', stylers: [{ color: '#2b2a28' }] },
+    { featureType: 'road', elementType: 'geometry.fill', stylers: [{ color: '#ffffff' }] },
+    { featureType: 'road', elementType: 'geometry.stroke', stylers: [{ color: '#9c9890' }] },
+    { featureType: 'road.highway', elementType: 'geometry.fill', stylers: [{ color: '#e0dcd4' }] },
+    { featureType: 'road.highway', elementType: 'geometry.stroke', stylers: [{ color: '#45433f' }] },
+    { featureType: 'administrative', elementType: 'geometry.stroke', stylers: [{ color: '#6b6862' }] },
+    { elementType: 'labels.text.fill', stylers: [{ color: '#111110' }] },
+    { elementType: 'labels.text.stroke', stylers: [{ color: '#f2efe9' }, { weight: 3 }] }
+  ];
+
+  var PLAQUE_DARK_STYLES = [
+    { elementType: 'geometry', stylers: [{ color: '#111110' }] },
+    { featureType: 'landscape', elementType: 'geometry', stylers: [{ color: '#111110' }] },
+    { featureType: 'poi.park', elementType: 'geometry', stylers: [{ color: '#1b1b19' }] },
+    { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#070707' }] },
+    { featureType: 'road', elementType: 'geometry.fill', stylers: [{ color: '#232320' }] },
+    { featureType: 'road', elementType: 'geometry.stroke', stylers: [{ color: '#383733' }] },
+    { featureType: 'road.highway', elementType: 'geometry.fill', stylers: [{ color: '#2f2e2a' }] },
+    { featureType: 'administrative', elementType: 'geometry.stroke', stylers: [{ color: '#56544e' }] },
+    { elementType: 'labels.text.fill', stylers: [{ color: '#f4f1ea' }] },
+    { elementType: 'labels.text.stroke', stylers: [{ color: '#0d0d0c' }, { weight: 3 }] }
+  ];
+
+  // Copperplate cartography palette for 'atlas' (民国舆图)
+  var ATLAS_LIGHT_STYLES = [
+    { elementType: 'geometry', stylers: [{ color: '#efece2' }] },
+    { featureType: 'landscape', elementType: 'geometry', stylers: [{ color: '#efece2' }] },
+    { featureType: 'landscape.natural', elementType: 'geometry', stylers: [{ color: '#e5e6da' }] },
+    { featureType: 'poi.park', elementType: 'geometry', stylers: [{ color: '#9db199' }] },
+    { featureType: 'poi.park', elementType: 'labels.text.fill', stylers: [{ color: '#394f3a' }] },
+    { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#789bb0' }] },
+    { featureType: 'water', elementType: 'labels.text.fill', stylers: [{ color: '#f6f4ec' }] },
+    { featureType: 'water', elementType: 'labels.text.stroke', stylers: [{ color: '#476a7e' }, { weight: 2 }] },
+    { featureType: 'road', elementType: 'geometry.fill', stylers: [{ color: '#e6e3d6' }] },
+    { featureType: 'road', elementType: 'geometry.stroke', stylers: [{ color: '#c4cbc9' }] },
+    { featureType: 'road.highway', elementType: 'geometry.fill', stylers: [{ color: '#d8d5c4' }] },
+    { featureType: 'road.highway', elementType: 'geometry.stroke', stylers: [{ color: '#8fa3ac' }] },
+    { featureType: 'administrative', elementType: 'geometry.stroke', stylers: [{ color: '#7e959f' }] },
+    { elementType: 'labels.text.fill', stylers: [{ color: '#1e313b' }] },
+    { elementType: 'labels.text.stroke', stylers: [{ color: '#efece2' }, { weight: 3 }] }
+  ];
+
+  var ATLAS_DARK_STYLES = [
+    { elementType: 'geometry', stylers: [{ color: '#141f26' }] },
+    { featureType: 'landscape', elementType: 'geometry', stylers: [{ color: '#141f26' }] },
+    { featureType: 'poi.park', elementType: 'geometry', stylers: [{ color: '#1b2e2a' }] },
+    { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#0d2230' }] },
+    { featureType: 'water', elementType: 'labels.text.fill', stylers: [{ color: '#7ca7bd' }] },
+    { featureType: 'road', elementType: 'geometry.fill', stylers: [{ color: '#1e2e38' }] },
+    { featureType: 'road', elementType: 'geometry.stroke', stylers: [{ color: '#101a20' }] },
+    { featureType: 'road.highway', elementType: 'geometry.fill', stylers: [{ color: '#293e4b' }] },
+    { featureType: 'administrative', elementType: 'geometry.stroke', stylers: [{ color: '#3e5a6b' }] },
+    { elementType: 'labels.text.fill', stylers: [{ color: '#e4e0d4' }] },
+    { elementType: 'labels.text.stroke', stylers: [{ color: '#10181d' }, { weight: 3 }] }
+  ];
+
   var DEFAULT_ELEMENTS = {
     cities: true,
     roads: false,
@@ -188,7 +251,11 @@
   function mapStyles(dark, simplifyLabels, cityNames, rawElements, themeSkin) {
     var el = normalizeElements(rawElements);
     var list = [];
-    if (themeSkin === 'book') {
+    if (themeSkin === 'plaque') {
+      list = list.concat(dark ? PLAQUE_DARK_STYLES : PLAQUE_LIGHT_STYLES);
+    } else if (themeSkin === 'atlas') {
+      list = list.concat(dark ? ATLAS_DARK_STYLES : ATLAS_LIGHT_STYLES);
+    } else if (themeSkin === 'book') {
       list = list.concat(dark ? BOOK_DARK_STYLES : BOOK_LIGHT_STYLES);
     } else if (dark) {
       list = list.concat(DARK_STYLES);
@@ -219,6 +286,13 @@
       list.push({ featureType: 'landscape.natural', elementType: 'labels', stylers: [{ visibility: 'off' }] });
     }
     return list;
+  }
+
+  function mapBgFor(themeSkin, dark) {
+    if (themeSkin === 'plaque') return dark ? '#0d0d0c' : '#f2efe9';
+    if (themeSkin === 'atlas') return dark ? '#10181d' : '#efece2';
+    if (themeSkin === 'book') return dark ? '#161513' : '#f7f4eb';
+    return dark ? '#171a1f' : '#e9e4da';
   }
 
   function mapTypeFor(satellite) {
@@ -546,7 +620,7 @@
       heading: 0,
       minZoom: 2,
       maxZoom: 20,
-      backgroundColor: cfg.themeSkin === 'book' ? (cfg.dark ? '#161513' : '#f7f4eb') : (cfg.dark ? '#171a1f' : '#e9e4da'),
+      backgroundColor: mapBgFor(cfg.themeSkin, cfg.dark),
       renderingType: google.maps.RenderingType ? google.maps.RenderingType.RASTER : undefined
     };
     map = new google.maps.Map(document.getElementById('map'), options);
@@ -729,7 +803,7 @@
       map.setOptions({
         mapTypeId: mapTypeFor(satellite),
         styles: mapStyles(dark, simplifyLabels, cityNames, elements, themeSkin),
-        backgroundColor: themeSkin === 'book' ? (dark ? '#161513' : '#f7f4eb') : (dark ? '#171a1f' : '#e9e4da')
+        backgroundColor: mapBgFor(themeSkin, dark)
       });
     },
 
@@ -776,7 +850,7 @@
       map.setOptions({
         mapTypeId: mapTypeFor(satellite),
         styles: mapStyles(dark, simplifyLabels, cityNames, elements, themeSkin),
-        backgroundColor: themeSkin === 'book' ? (dark ? '#161513' : '#f7f4eb') : (dark ? '#171a1f' : '#e9e4da')
+        backgroundColor: mapBgFor(themeSkin, dark)
       });
       map.setCenter({ lat: lat, lng: lng });
       map.setZoom(zoom);

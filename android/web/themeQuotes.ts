@@ -277,7 +277,7 @@ const PORTAL_QUOTES: readonly Omit<ThemeQuote, 'id' | 'skin'>[] = [
   },
 ];
 
-const POOLS: Record<Exclude<Skin, 'warm' | 'glass' | 'book' | 'vintage'>, readonly Omit<ThemeQuote, 'id' | 'skin'>[]> = {
+const POOLS: Record<Exclude<Skin, 'warm' | 'glass' | 'book' | 'plaque' | 'atlas' | 'vintage'>, readonly Omit<ThemeQuote, 'id' | 'skin'>[]> = {
   polaroid: POLAROID_QUOTES,
   gameboy: GAMEBOY_QUOTES,
   nixie: NIXIE_QUOTES,
@@ -285,7 +285,7 @@ const POOLS: Record<Exclude<Skin, 'warm' | 'glass' | 'book' | 'vintage'>, readon
   portal: PORTAL_QUOTES,
 };
 
-export function usesThemedQuote(skin?: Skin): skin is Exclude<Skin, 'warm' | 'glass' | 'book' | 'vintage'> {
+export function usesThemedQuote(skin?: Skin): skin is Exclude<Skin, 'warm' | 'glass' | 'book' | 'plaque' | 'atlas' | 'vintage'> {
   return skin === 'polaroid' || skin === 'gameboy' || skin === 'nixie' || skin === 'delorean' || skin === 'portal';
 }
 
@@ -323,6 +323,17 @@ export function photoSceneCode(skin: Skin | undefined, photo?: Photo): string | 
       return `${seasons[m - 1] ?? '拾'}卷 · ${day.slice(0, 4)}`;
     }
     return '朝花 · 拾光';
+  }
+  if (skin === 'plaque') {
+    return day ? `木刻 · ${day.replace(/-/g, '.')}` : '呐喊 · 木刻';
+  }
+  if (skin === 'atlas') {
+    if (photo.lat !== undefined && photo.lng !== undefined) {
+      const ns = photo.lat >= 0 ? 'N' : 'S';
+      const ew = photo.lng >= 0 ? 'E' : 'W';
+      return `${ns}${Math.abs(photo.lat).toFixed(2)}° ${ew}${Math.abs(photo.lng).toFixed(2)}°`;
+    }
+    return day ? `舆图 · ${day.slice(0, 4)}` : '民国舆图 · 1:50K';
   }
   if (skin === 'nixie') {
     let seed = 1048596;

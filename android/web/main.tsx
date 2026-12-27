@@ -71,8 +71,8 @@ import ShareComposer, { type ShareSource } from './ShareComposer';
 import SkinPicker, { isAppIconId, type AppIconId } from './SkinPicker';
 import ThemeTransitionOverlay from './ThemeTransitionOverlay';
 import {
-  COLOR_SCHEME_STORAGE_KEY, readColorSchemeMode, readSkin, SKIN_STORAGE_KEY,
-  type ColorSchemeMode, type Skin,
+  APP_ICON_SYNC_STORAGE_KEY, COLOR_SCHEME_STORAGE_KEY, readColorSchemeMode, readSkin,
+  SKIN_DEFAULT_ICON, SKIN_STORAGE_KEY, type ColorSchemeMode, type Skin,
 } from './skin';
 import { localeOptions, useLocale, type LocalePreference } from './i18n';
 import { localizeFestivalName, tx, type ExtraI18nKey } from './i18nExtra';
@@ -305,55 +305,77 @@ function App() {
   useEffect(() => {
     if (isiOS || !path) return;
     let alive = true;
+    let bootTimer = 0;
     let checkTimer = 0;
     const onOtaEvent = (event: Event) => {
       const detail = (event as CustomEvent<OtaStatus>).detail;
       if (alive && detail && typeof detail === 'object') setOtaStatus(detail);
     };
     window.addEventListener('album-ota-status', onOtaEvent);
-    void fetch(path + 'ota-ready', { cache: 'no-store' })
-      .then(res => (res.ok ? res.json() : null))
-      .then((data: OtaStatus | null) => {
-        if (!alive || !data || typeof data !== 'object') return;
-        setOtaStatus(data);
-        const sixHours = 6 * 60 * 60 * 1000;
-        if (!data.lastCheck || Date.now() - data.lastCheck > sixHours) {
-          checkTimer = window.setTimeout(() => {
-            void fetch(path + 'ota-check-silent', { cache: 'no-store' }).catch(() => {});
-          }, 4000);
-        }
-      })
-      .catch(() => {});
+    bootTimer = window.setTimeout(() => {
+      if (!alive) return;
+      void fetch(path + 'ota-ready', { cache: 'no-store' })
+        .then(res => (res.ok ? res.json() : null))
+        .then((data: OtaStatus | null) => {
+          if (!alive || !data || typeof data !== 'object') return;
+          setOtaStatus(data);
+          const sixHours = 6 * 60 * 60 * 1000;
+          if (!data.lastCheck || Date.now() - data.lastCheck > sixHours) {
+            checkTimer = window.setTimeout(() => {
+              void fetch(path + 'ota-check-silent', { cache: 'no-store' }).catch(() => {});
+            }, 4000);
+          }
+        })
+        .catch(() => {});
+    }, 900);
     return () => {
       alive = false;
+      window.clearTimeout(bootTimer);
       window.clearTimeout(checkTimer);
       window.removeEventListener('album-ota-status', onOtaEvent);
     };
   }, [path]);
   const [appIcon, setAppIcon] = useState<AppIconId>('classic');
+  const [availableAppIcons, setAvailableAppIcons] = useState<AppIconId[]>(['classic', 'book-sun', 'book-plaque', 'book-map']);
   const [appIconSupported, setAppIconSupported] = useState(false);
   const [appIconBusy, setAppIconBusy] = useState(false);
   const [appIconNotice, setAppIconNotice] = useState('');
+  const [appIconSync, setAppIconSync] = useState<boolean>(() => {
+    try { return localStorage.getItem(APP_ICON_SYNC_STORAGE_KEY) === 'true'; } catch { return false; }
+  });
   const appIconTimer = useRef(0);
+  const appIconSyncTimer = useRef(0);
   useEffect(() => {
     if (isiOS || !path) return;
     let alive = true;
-    void fetch(path + 'app-icon-status', { cache: 'no-store' })
-      .then(res => (res.ok ? res.json() : null))
-      .then((data: { icon?: unknown; supported?: unknown } | null) => {
-        if (!alive || !data || data.supported !== true) return;
-        setAppIconSupported(true);
-        if (isAppIconId(data.icon)) setAppIcon(data.icon);
-      })
-      .catch(() => {});
+    const probeTimer = window.setTimeout(() => {
+      if (!alive) return;
+      void fetch(path + 'app-icon-status', { cache: 'no-store' })
+        .then(res => (res.ok ? res.json() : null))
+        .then((data: { icon?: unknown; supported?: unknown; icons?: unknown } | null) => {
+          if (!alive || !data || data.supported !== true) return;
+          setAppIconSupported(true);
+          if (isAppIconId(data.icon)) setAppIcon(data.icon);
+          if (Array.isArray(data.icons)) {
+            const valid = data.icons.filter(isAppIconId);
+            if (valid.length) setAvailableAppIcons(valid);
+          }
+        })
+        .catch(() => {});
+    }, 750);
     return () => {
       alive = false;
+      window.clearTimeout(probeTimer);
       window.clearTimeout(appIconTimer.current);
+      window.clearTimeout(appIconSyncTimer.current);
     };
   }, [path]);
   useEffect(() => {
     if (isiOS || !path) return;
-    void fetch(path + 'theme-skin/' + encodeURIComponent(skin), { cache: 'no-store' }).catch(() => {});
+    const syncTimer = window.setTimeout(() => {
+      void fetch(path + 'theme-skin/' + encodeURIComponent(skin), { cache: 'no-store' }).catch(() => {});
+    }, 280);
+    return () => window.clearTimeout(syncTimer);
   }, [path, skin]);
   const [trashBusy, setTrashBusy] = useState(false);
   const [tidyNotice, setTidyNotice] = useState('');
@@ -690,23 +712,10 @@ function App() {
     setStartupEnabled(enabled);
     localStorage.setItem('shiguang-disable-startup', String(!enabled));
   };
-  const chooseSkin = (value: Skin) => {
-    if (value !== skin) {
-      setSkinTransition({ skin: value, key: Date.now() });
-      triggerCardHaptic(path, hapticCards, value === 'nixie' || value === 'delorean' || value === 'portal' ? 'card-refresh' : 'pinch-open');
-    }
-    setSkin(value); document.documentElement.dataset.skin = value;
-    localStorage.setItem(SKIN_STORAGE_KEY, value);
-  };
-  const chooseColorScheme = (mode: ColorSchemeMode) => {
-    if (mode !== colorSchemeMode) triggerCardHaptic(path, hapticCards, 'card-swipe');
-    setColorSchemeMode(mode);
-    localStorage.setItem(COLOR_SCHEME_STORAGE_KEY, mode);
-    applyColorScheme(mode);
-  };
-  const chooseAppIcon = (next: AppIconId) => {
+  const applyAppIcon = (next: AppIconId, haptic: boolean) => {
     if (isiOS || !path || appIconBusy || next === appIcon) return;
-    triggerCardHaptic(path, hapticCards, 'pinch-open');
+    if (!availableAppIcons.includes(next)) return;
+    if (haptic) triggerCardHaptic(path, hapticCards, 'pinch-open');
     setAppIconBusy(true);
     void fetch(path + 'app-icon-set/' + encodeURIComponent(next), { cache: 'no-store' })
       .then(res => (res.ok ? res.json() : null))
@@ -721,6 +730,43 @@ function App() {
       })
       .catch(() => {})
       .finally(() => setAppIconBusy(false));
+  };
+  const chooseSkin = (value: Skin) => {
+    if (value !== skin) {
+      setSkinTransition({ skin: value, key: Date.now() });
+      triggerCardHaptic(path, hapticCards, value === 'nixie' || value === 'delorean' || value === 'portal' ? 'card-refresh' : 'pinch-open');
+    }
+    setSkin(value); document.documentElement.dataset.skin = value;
+    localStorage.setItem(SKIN_STORAGE_KEY, value);
+    window.clearTimeout(appIconSyncTimer.current);
+    if (appIconSync && appIconSupported) {
+      const targetIcon = SKIN_DEFAULT_ICON[value];
+      if (availableAppIcons.includes(targetIcon) && targetIcon !== appIcon) {
+        appIconSyncTimer.current = window.setTimeout(() => applyAppIcon(targetIcon, false), 950);
+      }
+    }
+  };
+  const chooseColorScheme = (mode: ColorSchemeMode) => {
+    if (mode !== colorSchemeMode) triggerCardHaptic(path, hapticCards, 'card-swipe');
+    setColorSchemeMode(mode);
+    localStorage.setItem(COLOR_SCHEME_STORAGE_KEY, mode);
+    applyColorScheme(mode);
+  };
+  const chooseAppIcon = (next: AppIconId) => {
+    window.clearTimeout(appIconSyncTimer.current);
+    applyAppIcon(next, true);
+  };
+  const toggleAppIconSync = (enabled: boolean) => {
+    triggerCardHaptic(path, hapticCards, 'card-swipe');
+    setAppIconSync(enabled);
+    try { localStorage.setItem(APP_ICON_SYNC_STORAGE_KEY, String(enabled)); } catch {}
+    window.clearTimeout(appIconSyncTimer.current);
+    if (enabled && appIconSupported) {
+      const targetIcon = SKIN_DEFAULT_ICON[skin];
+      if (availableAppIcons.includes(targetIcon) && targetIcon !== appIcon) {
+        applyAppIcon(targetIcon, false);
+      }
+    }
   };
   useEffect(() => {
     const saved = () => {
@@ -959,7 +1005,7 @@ function App() {
     return () => window.clearTimeout(timer);
   }, [deletedNotice]);
   useEffect(() => {
-    if (!access?.allowed || !activePage || cacheWorking) return;
+    if (!access?.allowed || !activePage || cacheWorking || loading) return;
     const controller = new AbortController();
     let active = true, timer = 0;
     const activeBackfillStates = new Set(['queued', 'preparing', 'running']);
@@ -989,9 +1035,9 @@ function App() {
       }
       if (active && keepPolling) timer = window.setTimeout(poll, 3000);
     };
-    void poll();
+    timer = window.setTimeout(() => { void poll(); }, guideOpen || cacheOpen || roadOpen ? 0 : 900);
     return () => { active = false; controller.abort(); window.clearTimeout(timer); };
-  }, [path, access?.allowed, activePage, cacheWorking, guideOpen, cacheOpen, roadOpen, routeRevision, cacheRevision, livePrepPulse]);
+  }, [path, access?.allowed, activePage, cacheWorking, loading, guideOpen, cacheOpen, roadOpen, routeRevision, cacheRevision, livePrepPulse]);
   useEffect(() => {
     if (coldGuideAutoChecked.current || startup || !album || !access?.allowed || panel || discoveryOpen || shareSource || opened || playback) return;
     coldGuideAutoChecked.current = true;
@@ -1054,19 +1100,22 @@ function App() {
     };
   }, []);
 
+  const prefetchedIndexRef = useRef<{ key: string; promise: Promise<Photo[]>; controller: AbortController } | null>(null);
   useEffect(() => {
     const controller = new AbortController();
     const signal = controller.signal;
     setError('');
     void (async () => {
       try {
-        const status = await read<Access>(path + 'access', signal);
+        const accessPromise = read<Access>(path + 'access', signal);
+        const albumsPromise = read<{ albums: Album[] }>(path + 'albums', signal).catch(() => null);
+        const status = await accessPromise;
         if (signal.aborted) return;
         setAccess(status);
         setMapConfigured(Boolean(status.mapConfigured));
         setOnline(Boolean(status.mapEnabled));
         if (!status.allowed) return;
-        const catalog = await read<{ albums: Album[] }>(path + 'albums', signal);
+        const catalog = (await albumsPromise) ?? await read<{ albums: Album[] }>(path + 'albums', signal);
         if (signal.aborted) return;
         const available = catalog.albums.filter(a => a.count > 0);
         setAlbums(available);
@@ -1079,7 +1128,17 @@ function App() {
         });
         resumeAlbumId.current = undefined;
         if (available.length && (!album || (!selected && !samples.some(item => item.id === album.id)))) {
-          if (startupTarget) choose(startupTarget, { remember: false });
+          if (startupTarget) {
+            if (!samples.some(a => a.id === startupTarget.id)) {
+              const prefetchKey = `${path}|${startupTarget.id}|${Boolean(status.location)}|${libraryRevision}`;
+              prefetchedIndexRef.current?.controller.abort();
+              const prefetchController = new AbortController();
+              const promise = readIndex(path, startupTarget.id, Boolean(status.location), prefetchController.signal);
+              promise.catch(() => {});
+              prefetchedIndexRef.current = { key: prefetchKey, promise, controller: prefetchController };
+            }
+            choose(startupTarget, { remember: false });
+          }
         } else if (album && !selected && !samples.some(item => item.id === album.id)) {
           setAlbum(undefined); setPhotos([]); setOpened(undefined);
         }
@@ -1230,7 +1289,13 @@ function App() {
       setPhotos(newestDemo.filter(p => p.albumId === album.id));
       setLoading(false);
     } else {
-      void readIndex(path, album.id, Boolean(access?.location), signal).then(items => {
+      const prefetchKey = `${path}|${album.id}|${Boolean(access?.location)}|${libraryRevision}`;
+      const prefetched = prefetchedIndexRef.current?.key === prefetchKey ? prefetchedIndexRef.current : null;
+      if (prefetched) prefetchedIndexRef.current = null;
+      const indexPromise = prefetched
+        ? prefetched.promise
+        : readIndex(path, album.id, Boolean(access?.location), signal);
+      void indexPromise.then(items => {
         if (signal.aborted) return;
         if (access?.location) {
           reader.current = positionReader(path, album.id, items,
@@ -1240,6 +1305,12 @@ function App() {
       }).catch(() => {
         if (!signal.aborted) { setLoading(false); setError('相册读取失败，请重试。'); }
       });
+      return () => {
+        controller.abort();
+        prefetched?.controller.abort();
+        reader.current?.close();
+        reader.current = undefined;
+      };
     }
     return () => { controller.abort(); reader.current?.close(); reader.current = undefined; };
   }, [album, access?.location, path, libraryRevision]);
@@ -2266,9 +2337,12 @@ function App() {
           activeTip={openInfoTip}
           onToggleTip={toggleInfoTip}
           appIcon={appIcon}
+          availableAppIcons={availableAppIcons}
           appIconSupported={appIconSupported}
           appIconBusy={appIconBusy}
           appIconNotice={appIconNotice}
+          appIconSync={appIconSync}
+          onAppIconSyncChange={toggleAppIconSync}
           onAppIconChange={chooseAppIcon}
         />
         <div className="setting-block">
@@ -3097,7 +3171,21 @@ function App() {
             <button onClick={() => { setError(''); setMapError(''); setPositionError(false); }}>{tx(locale, 'common.close')}</button>
           </div>}
           {coldStatusPill}
-          <section key={scope} className="gallery-section" ref={gallery} aria-label={tx(locale, 'app.name')} inert={mapExpanded} aria-hidden={mapExpanded || undefined}>
+          <section key={scope} className={`gallery-section${loading ? '' : ' gallery-fade-in'}`} ref={gallery} aria-label={tx(locale, 'app.name')} inert={mapExpanded} aria-hidden={mapExpanded || undefined}>
+            {loading && <div className="gallery-skeleton" aria-hidden="true">
+              <div className="gallery-skeleton__group">
+                <span className="gallery-skeleton__bar"/>
+                <div className="gallery-skeleton__grid">
+                  {Array.from({ length: 6 }, (_, i) => <span key={i} className="gallery-skeleton__tile"/>)}
+                </div>
+              </div>
+              <div className="gallery-skeleton__group">
+                <span className="gallery-skeleton__bar" style={{ width: '88px' }}/>
+                <div className="gallery-skeleton__grid">
+                  {Array.from({ length: 6 }, (_, i) => <span key={i} className="gallery-skeleton__tile"/>)}
+                </div>
+              </div>
+            </div>}
             {!loading && <DayGrid photos={shown} onOpen={openPhoto} scrollRoot={gallery}
               collapsed={mapExpanded}
               onUserScroll={() => { lastScrollAt.current = Date.now(); setScrolled(true); }} onVisiblePhotosChange={setVisible}

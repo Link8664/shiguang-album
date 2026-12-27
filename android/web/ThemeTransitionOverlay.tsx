@@ -5,7 +5,9 @@ import './themeTransition.css';
 const TRANSITION_LABELS: Record<Skin, { title: string; subtitle: string }> = {
   warm: { title: '拾光原色', subtitle: 'WARM EDITORIAL' },
   glass: { title: '液态玻璃', subtitle: 'LIQUID GLASS' },
-  book: { title: '朝花书衣', subtitle: 'WOODCUT FOLIO' },
+  book: { title: '朝花行迹', subtitle: 'WOODCUT FOLIO' },
+  plaque: { title: '呐喊牌匾', subtitle: 'WOODBLOCK PRINT · 1923' },
+  atlas: { title: '民国舆图', subtitle: 'REPUBLIC ATLAS · 1:50K' },
   vintage: { title: '怀旧手账', subtitle: 'ARCHIVAL EDITION' },
   polaroid: { title: '拍立得 SX-70', subtitle: 'INSTANT DEVELOPING...' },
   gameboy: { title: 'GAME BOY™', subtitle: 'DOT MATRIX STEREO' },
@@ -140,7 +142,31 @@ export default function ThemeTransitionOverlay({
             <strong>{info.title}</strong>
             <small>{info.subtitle}</small>
           </div>
-          <span className="theme-fx__book-chop">拾光</span>
+          <span className="theme-fx__book-chop">朝花</span>
+        </>
+      )}
+
+      {skin === 'plaque' && (
+        <>
+          <span className="theme-fx__plaque-bar theme-fx__plaque-bar--top" />
+          <span className="theme-fx__plaque-bar theme-fx__plaque-bar--bottom" />
+          <div className="theme-fx__plaque-slab">
+            <strong>{info.title}</strong>
+            <small>{info.subtitle}</small>
+          </div>
+          <span className="theme-fx__book-chop theme-fx__plaque-chop">呐喊</span>
+        </>
+      )}
+
+      {skin === 'atlas' && (
+        <>
+          <span className="theme-fx__atlas-grid" />
+          <span className="theme-fx__atlas-compass" />
+          <div className="theme-fx__atlas-cartouche">
+            <strong>{info.title}</strong>
+            <small>{info.subtitle}</small>
+          </div>
+          <span className="theme-fx__book-chop theme-fx__atlas-chop">舆图</span>
         </>
       )}
 

@@ -322,7 +322,7 @@
 }
 
 /* ---------- 2. Douyin-Style MemoryFeed Adaptation ---------- */
-:root[data-skin='book'] .memory-feed__icon-btn {
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .memory-feed__icon-btn {
   border-radius: 3px;
   border-color: rgb(247 244 235 / .28);
   background: rgb(37 35 31 / .68);
@@ -330,7 +330,7 @@
   -webkit-backdrop-filter: blur(10px);
 }
 
-:root[data-skin='book'] .memory-feed__filter-pill {
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .memory-feed__filter-pill {
   border: 0;
   border-bottom: 2px solid transparent;
   border-radius: 0;
@@ -344,14 +344,14 @@
   letter-spacing: .04em;
 }
 
-:root[data-skin='book'] .memory-feed__filter-pill[data-active='true'] {
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .memory-feed__filter-pill[data-active='true'] {
   border-bottom-color: var(--book-cinnabar, #ac392d);
   background: transparent;
   color: #f7f4eb;
   font-weight: 700;
 }
 
-:root[data-skin='book'] .memory-feed__kind-pill {
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .memory-feed__kind-pill {
   border-radius: 2px;
   border-color: rgb(247 244 235 / .24);
   background: rgb(37 35 31 / .82);
@@ -360,22 +360,22 @@
   -webkit-backdrop-filter: none;
 }
 
-:root[data-skin='book'] .memory-feed__kind-pill[data-kind='day'],
-:root[data-skin='book'] .memory-feed__kind-pill[data-kind='city'],
-:root[data-skin='book'] .memory-feed__kind-pill[data-kind='region'] {
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .memory-feed__kind-pill[data-kind='day'],
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .memory-feed__kind-pill[data-kind='city'],
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .memory-feed__kind-pill[data-kind='region'] {
   background: var(--book-cinnabar, #ac392d);
   border-color: transparent;
   color: #f7f4eb;
 }
 
-:root[data-skin='book'] .memory-feed__counter {
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .memory-feed__counter {
   border-radius: 2px;
   background: rgb(37 35 31 / .76);
   border-color: rgb(247 244 235 / .22);
   color: #f7f4eb;
 }
 
-:root[data-skin='book'] .memory-feed__rail-icon {
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .memory-feed__rail-icon {
   border-radius: 3px;
   background: rgb(37 35 31 / .68);
   border-color: rgb(247 244 235 / .24);
@@ -384,29 +384,29 @@
   box-shadow: none;
 }
 
-:root[data-skin='book'] .memory-feed__rail-btn--group .memory-feed__rail-icon {
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .memory-feed__rail-btn--group .memory-feed__rail-icon {
   background: var(--book-cinnabar, #ac392d);
   border-color: rgb(247 244 235 / .32);
 }
 
-:root[data-skin='book'] .memory-feed__rail-badge {
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .memory-feed__rail-badge {
   border-radius: 2px;
   background: #f7f4eb;
   color: #25231f;
 }
 
-:root[data-skin='book'] .memory-feed__video-fill,
-:root[data-skin='book'] .memory-feed__segment[data-active='true'] {
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .memory-feed__video-fill,
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .memory-feed__segment[data-active='true'] {
   background: var(--book-cinnabar, #ac392d);
   box-shadow: none;
 }
 
-:root[data-skin='book'] .memory-feed__video-fill::after {
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .memory-feed__video-fill::after {
   background: #f7f4eb;
   border: 1.5px solid var(--book-cinnabar, #ac392d);
 }
 
-:root[data-skin='book'] .memory-feed__scrub-readout {
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .memory-feed__scrub-readout {
   border-radius: 2px;
   background: #25231f;
   color: #f7f4eb;
@@ -414,15 +414,15 @@
 }
 
 /* ---------- 3. Map Album, Controls, Photo Bubbles & Trail Playback ---------- */
-:root[data-skin='book'] .native-map-tools {
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .native-map-tools {
   background: var(--book-paper, #f7f4eb);
   border-bottom: 1px solid var(--book-hairline, rgb(37 35 31 / .15));
 }
 
-:root[data-skin='book'] .native-map-island,
-:root[data-skin='book'] .native-map-search-pill,
-:root[data-skin='book'] .native-map-tools button,
-:root[data-skin='book'] .map-tools button {
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .native-map-island,
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .native-map-search-pill,
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .native-map-tools button,
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .map-tools button {
   border-radius: 3px;
   background: var(--book-paper, #f7f4eb);
   border: 1px solid var(--book-hairline, rgb(37 35 31 / .18));
@@ -432,7 +432,7 @@
   color: var(--book-ink, #25231f);
 }
 
-:root[data-skin='book'] .photo-sheet {
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .photo-sheet {
   border-radius: 0;
   border-top: 1px solid var(--book-hairline, rgb(37 35 31 / .18));
   background: var(--book-paper, #f7f4eb);
@@ -441,13 +441,13 @@
   -webkit-backdrop-filter: none;
 }
 
-:root[data-skin='book'] .photo-sheet__header h1,
-:root[data-skin='book'] .photo-sheet__header strong {
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .photo-sheet__header h1,
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .photo-sheet__header strong {
   font-family: "Shiguang Memory Serif", "Noto Serif SC", serif;
   letter-spacing: .04em;
 }
 
-:root[data-skin='book'] .day-heading {
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .day-heading {
   background: var(--book-paper, #f7f4eb);
   border-bottom: 1px solid var(--book-hairline, rgb(37 35 31 / .12));
   backdrop-filter: none;
@@ -455,20 +455,20 @@
   font-family: "Shiguang Memory Serif", "Noto Serif SC", serif;
 }
 
-:root[data-skin='book'] .map-photo-bubble {
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .map-photo-bubble {
   border-radius: 3px;
   border: 2.5px solid #f7f4eb;
   box-shadow: 0 3px 10px rgb(37 35 31 / .22);
 }
 
-:root[data-skin='book'] .map-photo-bubble img,
-:root[data-skin='book'] .map-photo-bubble video {
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .map-photo-bubble img,
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .map-photo-bubble video {
   border-radius: 1px;
 }
 
-:root[data-skin='book'] .playback-dock,
-:root[data-skin='book'] .trail-controls,
-:root[data-skin='book'] .trail-dock {
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .playback-dock,
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .trail-controls,
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .trail-dock {
   border-radius: 0;
   border-top: 1px solid var(--book-hairline, rgb(37 35 31 / .18));
   background: var(--book-paper, #f7f4eb);
@@ -477,76 +477,76 @@
   -webkit-backdrop-filter: none;
 }
 
-:root[data-skin='book'] .playback-dock .play-toggle,
-:root[data-skin='book'] .trail-play-button {
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .playback-dock .play-toggle,
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .trail-play-button {
   background: var(--book-ink, #25231f);
   color: var(--book-paper, #f7f4eb);
   border-radius: 999px;
   box-shadow: none;
 }
 
-:root[data-skin='book'] .trail-progress input[type='range'],
-:root[data-skin='book'] .playback-dock input[type='range'] {
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .trail-progress input[type='range'],
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .playback-dock input[type='range'] {
   accent-color: var(--book-cinnabar, #ac392d);
 }
 
 /* ---------- 4. PhotoViewer (Book Folio Plate + Cinnabar Seals) ---------- */
-.photo-viewer[data-skin-viewer='book'] {
+.photo-viewer:is([data-skin-viewer='book'], [data-skin-viewer='plaque'], [data-skin-viewer='atlas']) {
   --viewer-surface: #f7f4eb;
   background: #f7f4eb;
   color: #25231f;
 }
-:root[data-color-scheme='dark'] .photo-viewer[data-skin-viewer='book'] {
+:root[data-color-scheme='dark'] .photo-viewer:is([data-skin-viewer='book'], [data-skin-viewer='plaque'], [data-skin-viewer='atlas']) {
   --viewer-surface: #161513;
   background: #161513;
   color: #ece6d8;
 }
-.photo-viewer[data-skin-viewer='book'] .photo-viewer__ambient {
+.photo-viewer:is([data-skin-viewer='book'], [data-skin-viewer='plaque'], [data-skin-viewer='atlas']) .photo-viewer__ambient {
   display: none;
 }
-.photo-viewer[data-skin-viewer='book'] .photo-viewer__topbar {
+.photo-viewer:is([data-skin-viewer='book'], [data-skin-viewer='plaque'], [data-skin-viewer='atlas']) .photo-viewer__topbar {
   background: var(--book-paper, #f7f4eb);
   border-bottom: 1px solid var(--book-hairline, rgb(37 35 31 / .15));
   color: var(--book-ink, #25231f);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
-.photo-viewer[data-skin-viewer='book'] .photo-viewer__icon,
-.photo-viewer[data-skin-viewer='book'] .photo-viewer__layer-toggle {
+.photo-viewer:is([data-skin-viewer='book'], [data-skin-viewer='plaque'], [data-skin-viewer='atlas']) .photo-viewer__icon,
+.photo-viewer:is([data-skin-viewer='book'], [data-skin-viewer='plaque'], [data-skin-viewer='atlas']) .photo-viewer__layer-toggle {
   color: var(--book-ink, #25231f);
   background: transparent;
   border: 1px solid var(--book-hairline, rgb(37 35 31 / .18));
   border-radius: 3px;
 }
-.photo-viewer[data-skin-viewer='book'] .photo-viewer__position {
+.photo-viewer:is([data-skin-viewer='book'], [data-skin-viewer='plaque'], [data-skin-viewer='atlas']) .photo-viewer__position {
   color: var(--app-muted);
   font-variant-numeric: tabular-nums;
 }
-.photo-viewer[data-skin-viewer='book']:not(.photo-viewer--immersive) .photo-viewer__image {
+.photo-viewer:is([data-skin-viewer='book'], [data-skin-viewer='plaque'], [data-skin-viewer='atlas']):not(.photo-viewer--immersive) .photo-viewer__image {
   padding: 6px;
   background: var(--app-surface-raised, #fbf9f3);
   border: 1px solid var(--book-hairline, rgb(37 35 31 / .18));
   border-radius: 2px;
   box-shadow: none;
 }
-.photo-viewer[data-skin-viewer='book'] .photo-viewer__details {
+.photo-viewer:is([data-skin-viewer='book'], [data-skin-viewer='plaque'], [data-skin-viewer='atlas']) .photo-viewer__details {
   background: var(--book-paper, #f7f4eb);
   border-top: 1px solid var(--book-hairline, rgb(37 35 31 / .16));
   color: var(--book-ink, #25231f);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
-.photo-viewer[data-skin-viewer='book'] .photo-viewer__heading h2 {
+.photo-viewer:is([data-skin-viewer='book'], [data-skin-viewer='plaque'], [data-skin-viewer='atlas']) .photo-viewer__heading h2 {
   font-family: "Shiguang Memory Serif", "Noto Serif SC", serif;
   color: var(--book-ink, #25231f);
   font-weight: 700;
 }
-.photo-viewer[data-skin-viewer='book'] .photo-viewer__location,
-.photo-viewer[data-skin-viewer='book'] .photo-context-date {
+.photo-viewer:is([data-skin-viewer='book'], [data-skin-viewer='plaque'], [data-skin-viewer='atlas']) .photo-viewer__location,
+.photo-viewer:is([data-skin-viewer='book'], [data-skin-viewer='plaque'], [data-skin-viewer='atlas']) .photo-context-date {
   color: var(--app-muted);
 }
-.photo-viewer[data-skin-viewer='book'] .photo-viewer__scene-code,
-.photo-viewer[data-skin-viewer='book'] .photo-context-chip {
+.photo-viewer:is([data-skin-viewer='book'], [data-skin-viewer='plaque'], [data-skin-viewer='atlas']) .photo-viewer__scene-code,
+.photo-viewer:is([data-skin-viewer='book'], [data-skin-viewer='plaque'], [data-skin-viewer='atlas']) .photo-context-chip {
   border-radius: 2px;
   background: var(--book-cinnabar, #ac392d);
   color: #f7f4eb;
@@ -554,46 +554,46 @@
   font-family: "Shiguang Memory Serif", "Noto Serif SC", serif;
   font-weight: 600;
 }
-.photo-viewer[data-skin-viewer='book'] .photo-viewer__day-button {
+.photo-viewer:is([data-skin-viewer='book'], [data-skin-viewer='plaque'], [data-skin-viewer='atlas']) .photo-viewer__day-button {
   border-radius: 3px;
   background: var(--book-ink, #25231f);
   color: var(--book-paper, #f7f4eb);
   box-shadow: none;
 }
-.photo-viewer[data-skin-viewer='book'] .photo-viewer__undo-bar {
+.photo-viewer:is([data-skin-viewer='book'], [data-skin-viewer='plaque'], [data-skin-viewer='atlas']) .photo-viewer__undo-bar {
   border-radius: 2px;
   background: var(--book-ink, #25231f);
   color: var(--book-paper, #f7f4eb);
   border: 0;
 }
-.photo-viewer[data-skin-viewer='book'] .photo-viewer__undo-bar button.is-accent {
+.photo-viewer:is([data-skin-viewer='book'], [data-skin-viewer='plaque'], [data-skin-viewer='atlas']) .photo-viewer__undo-bar button.is-accent {
   border-radius: 2px;
   background: var(--book-cinnabar, #ac392d);
   color: #f7f4eb;
 }
 
 /* ---------- 5. Discovery & "拾光年鉴" Woodcut Yearbook ---------- */
-:root[data-skin='book'] .discovery-page,
-:root[data-skin='book'] .discovery-page header {
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .discovery-page,
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .discovery-page header {
   background: var(--book-paper, #f7f4eb);
   color: var(--book-ink, #25231f);
 }
 
-:root[data-skin='book'] .discovery-page header {
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .discovery-page header {
   border-bottom: 1px solid var(--book-hairline, rgb(37 35 31 / .15));
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
 
-:root[data-skin='book'] .discovery-page h1,
-:root[data-skin='book'] .discovery-page h2 {
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .discovery-page h1,
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .discovery-page h2 {
   font-family: "Shiguang Memory Serif", "Noto Serif SC", serif;
   font-weight: 700;
   letter-spacing: .04em;
 }
 
-:root[data-skin='book'] .discovery-card,
-:root[data-skin='book'] .discovery-memory-card {
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .discovery-card,
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .discovery-memory-card {
   border-radius: 2px;
   border: 0;
   border-bottom: 1px solid var(--book-hairline, rgb(37 35 31 / .15));
@@ -745,31 +745,31 @@
 }
 
 /* ---------- 6. CardTidySheet Ledger (书账风格整理统计) ---------- */
-:root[data-skin='book'] .card-tidy-dialog {
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .card-tidy-dialog {
   border-radius: 4px;
   border: 1px solid var(--book-hairline, rgb(37 35 31 / .24));
   background: var(--book-paper, #f7f4eb);
   box-shadow: 0 16px 40px rgb(37 35 31 / .18);
 }
 
-:root[data-skin='book'] .card-tidy-dialog[data-tab='stats'] {
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .card-tidy-dialog[data-tab='stats'] {
   background: var(--book-paper, #f7f4eb);
 }
 
-:root[data-skin='book'] .card-tidy-header {
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .card-tidy-header {
   background: var(--book-paper, #f7f4eb);
   border-bottom: 1px solid var(--book-hairline, rgb(37 35 31 / .14));
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
 
-:root[data-skin='book'] .card-tidy-tabs {
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .card-tidy-tabs {
   gap: 0;
   padding: 0 18px;
   border-bottom: 1px solid var(--book-hairline, rgb(37 35 31 / .16));
 }
 
-:root[data-skin='book'] .card-tidy-tabs button {
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .card-tidy-tabs button {
   border: 0;
   border-bottom: 2px solid transparent;
   border-radius: 0;
@@ -777,19 +777,19 @@
   color: var(--app-muted);
 }
 
-:root[data-skin='book'] .card-tidy-tabs button[aria-selected='true'] {
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .card-tidy-tabs button[aria-selected='true'] {
   border-bottom-color: var(--book-cinnabar, #ac392d);
   background: transparent;
   color: var(--book-ink, #25231f);
 }
 
-:root[data-skin='book'] .tidy-stats-stack {
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .tidy-stats-stack {
   --tidy-blue: var(--book-indigo, #425e69);
   --tidy-red: var(--book-cinnabar, #ac392d);
   --tidy-lime: var(--book-amber, #e5a238);
 }
 
-:root[data-skin='book'] .tidy-hero-banner {
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .tidy-hero-banner {
   border-radius: 2px;
   background: var(--book-ink, #25231f);
   border: 0;
@@ -797,20 +797,20 @@
   box-shadow: none;
 }
 
-:root[data-skin='book'] .tidy-hero-banner strong {
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .tidy-hero-banner strong {
   color: var(--book-paper, #f7f4eb);
   font-style: normal;
   letter-spacing: .12em;
 }
 
-:root[data-skin='book'] .tidy-hero-banner span {
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .tidy-hero-banner span {
   border-radius: 2px;
   background: var(--book-cinnabar, #ac392d);
   border: 0;
   color: #f7f4eb;
 }
 
-:root[data-skin='book'] .tidy-bento-card {
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .tidy-bento-card {
   border-radius: 2px;
   background: transparent;
   border: 0;
@@ -819,29 +819,29 @@
   box-shadow: none;
 }
 
-:root[data-skin='book'] .tidy-metric strong,
-:root[data-skin='book'] .tidy-space-total {
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .tidy-metric strong,
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .tidy-space-total {
   font-family: "Shiguang Memory Serif", Georgia, serif;
 }
 
 /* ---------- 7. Layered Settings Page (Book Table of Contents) ---------- */
-:root[data-skin='book'] .settings-page,
-:root[data-skin='book'] .settings-page > header {
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .settings-page,
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .settings-page > header {
   background: var(--book-paper, #f7f4eb);
 }
 
-:root[data-skin='book'] .settings-page > header {
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .settings-page > header {
   border-bottom: 1px solid var(--book-hairline, rgb(37 35 31 / .16));
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
 
-:root[data-skin='book'] .settings-page > header strong {
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .settings-page > header strong {
   font-family: "Shiguang Memory Serif", "Noto Serif SC", serif;
   letter-spacing: .06em;
 }
 
-:root[data-skin='book'] .settings-group {
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .settings-group {
   border-radius: 2px;
   border: 0;
   border-bottom: 1px solid var(--book-hairline, rgb(37 35 31 / .16));
@@ -849,89 +849,287 @@
   box-shadow: none;
 }
 
-:root[data-skin='book'] .settings-group__icon {
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .settings-group__icon {
   border-radius: 2px;
   background: var(--book-ink, #25231f) !important;
   color: var(--book-paper, #f7f4eb) !important;
   box-shadow: none !important;
 }
 
-:root[data-skin='book'] .settings-group__titles strong {
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .settings-group__titles strong {
   font-family: "Shiguang Memory Serif", "Noto Serif SC", serif;
   font-size: 16px;
   font-weight: 700;
 }
 
-:root[data-skin='book'] .skin-card {
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .skin-card {
   border-radius: 3px;
   background: var(--book-paper, #f7f4eb);
   border-color: var(--book-hairline, rgb(37 35 31 / .18));
 }
 
-:root[data-skin='book'] .skin-card.is-active {
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .skin-card.is-active {
   border-color: var(--book-cinnabar, #ac392d);
   background: rgb(172 57 45 / .07);
   box-shadow: inset 0 0 0 1px var(--book-cinnabar, #ac392d);
 }
 
-:root[data-skin='book'] .app-icon-card {
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .app-icon-card {
   border-radius: 3px;
   background: var(--book-paper, #f7f4eb);
   border-color: var(--book-hairline, rgb(37 35 31 / .18));
 }
 
-:root[data-skin='book'] .app-icon-card.is-active {
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .app-icon-card.is-active {
   border-color: var(--book-cinnabar, #ac392d);
   background: rgb(172 57 45 / .07);
   box-shadow: inset 0 0 0 1px var(--book-cinnabar, #ac392d);
 }
 
-:root[data-skin='book'] .app-icon-card__thumb {
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .app-icon-card__thumb {
   border-radius: 8px;
   box-shadow: 0 1px 3px rgb(37 35 31 / .14), inset 0 0 0 1px rgb(37 35 31 / .12);
 }
 
-:root[data-skin='book'] .app-icon-card__check {
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .app-icon-card__check {
   border-radius: 2px;
   background: var(--book-cinnabar, #ac392d);
   color: #f7f4eb;
 }
 
-:root[data-skin='book'] .skin-picker__segmented {
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .skin-picker__segmented {
   border-radius: 3px;
   border: 1px solid var(--book-hairline, rgb(37 35 31 / .16));
   background: var(--app-control-fill);
 }
 
-:root[data-skin='book'] .skin-picker__seg-thumb {
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .skin-picker__seg-thumb {
   border-radius: 2px;
   box-shadow: none;
   border: 1px solid var(--book-hairline, rgb(37 35 31 / .14));
 }
 
 /* Keep crisp 48x28 switch geometry without knob overflow */
-:root[data-skin='book'] .native-setting-row input[type=checkbox]:checked,
-:root[data-skin='book'] .map-option input[type=checkbox]:checked,
-:root[data-skin='book'] .context-switch input[type=checkbox]:checked {
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .native-setting-row input[type=checkbox]:checked,
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .map-option input[type=checkbox]:checked,
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .context-switch input[type=checkbox]:checked {
   background: var(--book-cinnabar, #ac392d);
 }
 
-:root[data-skin='book'] .memory-wall__header {
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .memory-wall__header {
   background: var(--book-paper, #f7f4eb);
   border-bottom: 1px solid var(--book-hairline, rgb(37 35 31 / .15));
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
 
-:root[data-skin='book'] .memory-wall__filters button {
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .memory-wall__filters button {
   border-radius: 0;
   border: 0;
   border-bottom: 2px solid transparent;
   background: transparent;
 }
 
-:root[data-skin='book'] .memory-wall__filters button[aria-pressed='true'] {
+:root:is([data-skin='book'], [data-skin='plaque'], [data-skin='atlas']) .memory-wall__filters button[aria-pressed='true'] {
   border-bottom-color: var(--book-cinnabar, #ac392d);
   color: var(--book-cinnabar, #ac392d);
   background: transparent;
+}
+
+
+/* ============================================================================
+ * Flagship D Overrides: 呐喊牌匾 (Woodcut Plaque) — [data-skin='plaque']
+ * Stark black-on-white woodblock print aesthetic: thick ink bands, double ink
+ * frame, sharp 0px geometry, dramatic contrast.
+ * ============================================================================ */
+.book-stage--plaque {
+  border-top: 5px solid var(--book-ink, #111110);
+  border-bottom: 5px solid var(--book-ink, #111110);
+}
+
+.book-stage--plaque .book-stage__header {
+  border-bottom: 2px solid var(--book-ink, #111110);
+}
+
+.book-stage--plaque .book-plaque {
+  border-radius: 0;
+  padding: 5px 12px 6px;
+  letter-spacing: .18em;
+  box-shadow: 0 0 0 1px var(--book-paper, #f2efe9), 0 0 0 2.5px var(--book-ink, #111110);
+}
+
+.book-stage--plaque .book-stage__icon-btn {
+  border-radius: 0;
+  border: 1.5px solid var(--book-ink, #111110);
+}
+
+.book-stage--plaque .book-stage__frame {
+  border-radius: 0;
+  padding: 6px;
+  border: 2px solid var(--book-ink, #111110);
+  box-shadow: inset 0 0 0 1px var(--book-paper, #f2efe9), 4px 4px 0 var(--book-ink, #111110);
+}
+
+.book-stage--plaque .book-stage__frame img,
+.book-stage--plaque .book-stage__frame video {
+  border-radius: 0;
+}
+
+.book-stage--plaque .book-stage__seal {
+  border-radius: 0;
+  transform: rotate(-5deg);
+  border: 1.5px solid var(--book-paper, #f2efe9);
+  box-shadow: 2px 2px 0 rgb(17 17 16 / .42);
+}
+
+.book-stage--plaque .book-stage__pager {
+  border-radius: 0;
+  border: 1.5px solid var(--book-ink, #111110);
+}
+
+.book-stage--plaque .book-stage__pager button + button {
+  border-left: 1.5px solid var(--book-ink, #111110);
+}
+
+.book-stage--plaque .book-stage__footer {
+  border-top: 2px solid var(--book-ink, #111110);
+}
+
+:root[data-skin='plaque'] .native-map-tools {
+  border-bottom: 2px solid var(--book-ink, #111110);
+}
+
+:root[data-skin='plaque'] .native-map-island,
+:root[data-skin='plaque'] .native-map-search-pill,
+:root[data-skin='plaque'] .native-map-tools button,
+:root[data-skin='plaque'] .map-tools button,
+:root[data-skin='plaque'] .skin-card,
+:root[data-skin='plaque'] .app-icon-card,
+:root[data-skin='plaque'] .settings-group__icon {
+  border-radius: 0;
+}
+
+:root[data-skin='plaque'] .photo-sheet {
+  border-top: 2px solid var(--book-ink, #111110);
+}
+
+:root[data-skin='plaque'] .discovery-year-card--plaque {
+  border: 2px solid var(--book-ink, #111110);
+  border-radius: 0;
+  box-shadow: 4px 4px 0 var(--book-ink, #111110);
+}
+
+/* ============================================================================
+ * Flagship E Overrides: 民国舆图 (Republic Atlas) — [data-skin='atlas']
+ * Cartographic lat/lng grid paper, corner registration reticles, live
+ * coordinate & surveyor scale rule, copperplate slate-indigo borders.
+ * ============================================================================ */
+.book-stage--atlas {
+  background-color: var(--book-paper, #efece2);
+  background-image:
+    linear-gradient(to right, var(--book-hairline, rgb(30 49 59 / .12)) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--book-hairline, rgb(30 49 59 / .12)) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+
+.book-stage--atlas .book-stage__header {
+  background: color-mix(in srgb, var(--book-paper, #efece2) 92%, transparent);
+  border-bottom: 1.5px double var(--book-ink, #1e313b);
+}
+
+.book-stage--atlas .book-plaque {
+  background: var(--book-paper, #efece2);
+  color: var(--book-ink, #1e313b);
+  border: 1.5px solid var(--book-ink, #1e313b);
+  box-shadow: inset 0 0 0 2px var(--book-paper, #efece2), inset 0 0 0 3px rgb(30 49 59 / .35);
+}
+
+.book-stage--atlas .book-stage__frame {
+  border: 1.5px solid var(--book-ink, #1e313b);
+  padding: 6px;
+  box-shadow: inset 0 0 0 1px rgb(30 49 59 / .18);
+}
+
+.atlas-reticle {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  z-index: 4;
+  pointer-events: none;
+}
+.atlas-reticle::before,
+.atlas-reticle::after {
+  content: "";
+  position: absolute;
+  background: var(--book-ink, #1e313b);
+  opacity: .68;
+}
+.atlas-reticle::before { left: 0; right: 0; top: 5.5px; height: 1px; }
+.atlas-reticle::after { top: 0; bottom: 0; left: 5.5px; width: 1px; }
+.atlas-reticle--tl { top: -6px; left: -6px; }
+.atlas-reticle--tr { top: -6px; right: -6px; }
+.atlas-reticle--bl { bottom: -6px; left: -6px; }
+.atlas-reticle--br { bottom: -6px; right: -6px; }
+
+.atlas-survey-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 5px 8px;
+  border: 1px dashed var(--book-hairline, rgb(30 49 59 / .28));
+  background: color-mix(in srgb, var(--book-paper, #efece2) 88%, transparent);
+}
+.atlas-survey-bar__coord {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .04em;
+  color: var(--book-ink, #1e313b);
+}
+.atlas-survey-bar__scale {
+  display: inline-flex;
+  align-items: center;
+  height: 5px;
+  border: 1px solid var(--book-ink, #1e313b);
+  overflow: hidden;
+}
+.atlas-survey-bar__scale i {
+  display: block;
+  width: 14px;
+  height: 100%;
+  background: var(--book-ink, #1e313b);
+}
+.atlas-survey-bar__scale i:nth-child(2) {
+  background: var(--book-paper, #efece2);
+}
+
+.book-stage--atlas .book-stage__seal {
+  border-radius: 999px;
+  min-width: 34px;
+  min-height: 34px;
+  padding: 4px;
+  writing-mode: horizontal-tb;
+  font-size: 10px;
+  letter-spacing: .04em;
+  border: 1.5px solid var(--book-paper, #efece2);
+  transform: rotate(-6deg);
+}
+
+.book-stage--atlas .book-stage__footer {
+  background: color-mix(in srgb, var(--book-paper, #efece2) 94%, transparent);
+  border-top: 1.5px double var(--book-ink, #1e313b);
+}
+
+:root[data-skin='atlas'] .settings-page,
+:root[data-skin='atlas'] .discovery-page {
+  background-image:
+    linear-gradient(to right, var(--book-hairline, rgb(30 49 59 / .08)) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--book-hairline, rgb(30 49 59 / .08)) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+
+:root[data-skin='atlas'] .discovery-year-card--atlas {
+  border: 1.5px solid var(--book-ink, #1e313b);
+  box-shadow: inset 0 0 0 3px var(--book-paper, #efece2), inset 0 0 0 4px var(--book-hairline, rgb(30 49 59 / .24));
 }

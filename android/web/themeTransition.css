@@ -504,6 +504,149 @@
   100% { transform: scale(.92) rotate(-4deg); opacity: 0; }
 }
 
+/* 9. PLAQUE (呐喊牌匾): Stark black woodblock borders + inverted slab + vermilion chop */
+.theme-fx--plaque {
+  background: #f2efe9;
+}
+:root[data-color-scheme='dark'] .theme-fx--plaque {
+  background: #0d0d0c;
+}
+.theme-fx__plaque-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 18px;
+  background: #111110;
+  animation: tfx-plaque-bar 620ms cubic-bezier(.22, 1, .36, 1) both;
+}
+:root[data-color-scheme='dark'] .theme-fx__plaque-bar {
+  background: #f4f1ea;
+}
+.theme-fx__plaque-bar--top { top: 0; }
+.theme-fx__plaque-bar--bottom { bottom: 0; }
+@keyframes tfx-plaque-bar {
+  0% { transform: scaleY(0); opacity: 0; }
+  30% { transform: scaleY(1); opacity: 1; }
+  82% { transform: scaleY(1); opacity: 1; }
+  100% { transform: scaleY(0); opacity: 0; }
+}
+.theme-fx__plaque-slab {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 18px 34px;
+  background: #111110;
+  color: #f2efe9;
+  border: 2px solid #111110;
+  box-shadow: 0 0 0 4px #f2efe9, 0 0 0 6px #111110;
+  animation: tfx-book-plaque 620ms cubic-bezier(.22, 1, .36, 1) both;
+}
+:root[data-color-scheme='dark'] .theme-fx__plaque-slab {
+  background: #f4f1ea;
+  color: #0d0d0c;
+  border-color: #f4f1ea;
+  box-shadow: 0 0 0 4px #0d0d0c, 0 0 0 6px #f4f1ea;
+}
+.theme-fx__plaque-slab strong {
+  font-family: "Shiguang Memory Serif", "Noto Serif SC", serif;
+  font-size: 26px;
+  font-weight: 800;
+  letter-spacing: .2em;
+}
+.theme-fx__plaque-slab small {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .24em;
+  opacity: .76;
+}
+.theme-fx__plaque-chop {
+  background: #b82925;
+}
+
+/* 10. ATLAS (民国舆图): Cartographic lat/lng grid + rotating compass + cartouche */
+.theme-fx--atlas {
+  background: #efece2;
+}
+:root[data-color-scheme='dark'] .theme-fx--atlas {
+  background: #10181d;
+}
+.theme-fx__atlas-grid {
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(to right, rgb(30 49 59 / .14) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(30 49 59 / .14) 1px, transparent 1px);
+  background-size: 32px 32px;
+  animation: tfx-atlas-grid 620ms ease-out both;
+}
+:root[data-color-scheme='dark'] .theme-fx__atlas-grid {
+  background-image:
+    linear-gradient(to right, rgb(164 198 214 / .12) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(164 198 214 / .12) 1px, transparent 1px);
+}
+@keyframes tfx-atlas-grid {
+  0% { transform: scale(1.1); opacity: 0; }
+  35% { transform: scale(1); opacity: 1; }
+  80% { transform: scale(1); opacity: 1; }
+  100% { transform: scale(.98); opacity: 0; }
+}
+.theme-fx__atlas-compass {
+  position: absolute;
+  width: 210px;
+  height: 210px;
+  border-radius: 50%;
+  border: 1.5px dashed rgb(75 112 130 / .45);
+  box-shadow: inset 0 0 0 18px rgb(120 155 176 / .10);
+  animation: tfx-atlas-compass 620ms cubic-bezier(.22, 1, .36, 1) both;
+}
+@keyframes tfx-atlas-compass {
+  0% { transform: scale(.55) rotate(-45deg); opacity: 0; }
+  42% { transform: scale(1) rotate(0deg); opacity: 1; }
+  82% { transform: scale(1) rotate(12deg); opacity: .9; }
+  100% { transform: scale(1.08) rotate(24deg); opacity: 0; }
+}
+.theme-fx__atlas-cartouche {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 14px 28px;
+  background: #f6f4ec;
+  color: #1e313b;
+  border: 1.5px solid #1e313b;
+  box-shadow: inset 0 0 0 3px #f6f4ec, inset 0 0 0 4px rgb(30 49 59 / .38), 0 10px 26px rgb(30 49 59 / .16);
+  animation: tfx-book-plaque 620ms cubic-bezier(.22, 1, .36, 1) both;
+}
+:root[data-color-scheme='dark'] .theme-fx__atlas-cartouche {
+  background: #152027;
+  color: #e4e0d4;
+  border-color: #6c96aa;
+  box-shadow: inset 0 0 0 3px #152027, inset 0 0 0 4px rgb(108 150 170 / .45), 0 12px 28px rgb(0 0 0 / .42);
+}
+.theme-fx__atlas-cartouche strong {
+  font-family: "Shiguang Memory Serif", "Noto Serif SC", serif;
+  font-size: 23px;
+  font-weight: 700;
+  letter-spacing: .16em;
+}
+.theme-fx__atlas-cartouche small {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: .2em;
+  color: #4b7082;
+}
+:root[data-color-scheme='dark'] .theme-fx__atlas-cartouche small {
+  color: #8ea5b2;
+}
+.theme-fx__atlas-chop {
+  background: #b23a2e;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .theme-fx,
   .theme-fx * {

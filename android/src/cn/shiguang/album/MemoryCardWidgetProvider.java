@@ -299,15 +299,18 @@ public final class MemoryCardWidgetProvider extends AppWidgetProvider {
         return renderCardInternal(context, config, widthDp, heightDp).bitmap;
     }
 
-    private static boolean isBookTheme(Context context) {
-        return "book".equals(context.getSharedPreferences("shiguang-ui", Context.MODE_PRIVATE)
-                .getString("theme-skin", "warm"));
+    private static String editorialSkin(Context context) {
+        String skin = context.getSharedPreferences("shiguang-ui", Context.MODE_PRIVATE)
+                .getString("theme-skin", "warm");
+        if ("book".equals(skin) || "plaque".equals(skin) || "atlas".equals(skin)) return skin;
+        return null;
     }
 
     private static RenderedCard renderCardInternal(Context context, CardConfig config, int widthDp, int heightDp) {
         boolean dark = (context.getResources().getConfiguration().uiMode
                 & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
-        boolean bookTheme = isBookTheme(context);
+        String bookSkin = editorialSkin(context);
+        boolean bookTheme = bookSkin != null;
         float density = Math.min(2f, Math.min(680f / Math.max(120, widthDp), 520f / Math.max(120, heightDp)));
         int w = Math.max(200, Math.round(widthDp * density));
         int h = Math.max(160, Math.round(heightDp * density));
@@ -315,7 +318,12 @@ public final class MemoryCardWidgetProvider extends AppWidgetProvider {
         Canvas canvas = new Canvas(bitmap);
 
         if (bookTheme) {
-            canvas.drawColor(dark ? 0xff161513 : 0xfff7f4eb);
+            int paperColor = "plaque".equals(bookSkin)
+                    ? (dark ? 0xff0d0d0c : 0xfff2efe9)
+                    : "atlas".equals(bookSkin)
+                            ? (dark ? 0xff10181d : 0xffefece2)
+                            : (dark ? 0xff161513 : 0xfff7f4eb);
+            canvas.drawColor(paperColor);
         } else {
             int bgTop = dark ? 0xff1a2420 : 0xfff8f3ea;
             int bgBot = dark ? 0xff121a17 : 0xffede5d5;

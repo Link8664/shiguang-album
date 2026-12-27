@@ -9,8 +9,8 @@ SOURCE_DIR="$ANDROID_DIR/src"
 WEB_DIR="$ANDROID_DIR/build/web"
 OUTPUT_DIR="$ANDROID_DIR/build"
 BUILD_MODE="${1:-release}"
-APK_BASENAME="Shiguang-1.0.67"
-AAPT2_OPTIONS=(--min-sdk-version 29 --target-sdk-version 36 --version-code 68 --version-name 1.0.67)
+APK_BASENAME="Shiguang-1.0.68"
+AAPT2_OPTIONS=(--min-sdk-version 29 --target-sdk-version 36 --version-code 69 --version-name 1.0.68)
 JAVAC_OPTIONS=(--release 8 -encoding UTF-8)
 case "$BUILD_MODE" in
   release) D8_MODE=--release ;;
@@ -235,8 +235,10 @@ APK_ENTRIES="$BUILD_TMP/apk-entries.txt"
 unzip -Z1 "$SIGNED_APK" > "$APK_ENTRIES"
 required_entries=(classes.dex lib/arm64-v8a/libAMapSDK_MAP_v11_3_100.so
   assets/google-map.html
-  assets/app-icons/classic.webp assets/app-icons/book-sun.webp
-  assets/app-icons/book-plaque.webp assets/app-icons/book-map.webp
+  assets/app-icons/classic.webp assets/app-icons/glass.webp
+  assets/app-icons/book-sun.webp assets/app-icons/book-plaque.webp assets/app-icons/book-map.webp
+  assets/app-icons/vintage.webp assets/app-icons/polaroid.webp assets/app-icons/gameboy.webp
+  assets/app-icons/nixie.webp assets/app-icons/delorean.webp assets/app-icons/portal.webp
   assets/brouter/LICENSE assets/brouter/profiles2/lookups.dat
   assets/brouter/profiles2/car-vario.brf assets/brouter/profiles2/hiking-mountain.brf)
 for required_web_file in "${required_web_files[@]}"; do
@@ -254,13 +256,13 @@ if ! grep -Eq '^assets/assets/.+' "$APK_ENTRIES"; then
 fi
 RESOURCE_DUMP="$BUILD_TMP/resources.txt"
 "$AAPT2" dump resources "$SIGNED_APK" > "$RESOURCE_DUMP"
-for drawable in ic_album ic_album_foreground ic_album_monochrome ic_album_book_bg ic_album_book_sun_fg ic_album_book_plaque_fg ic_album_book_map_fg trail_baby; do
+for drawable in ic_album ic_album_foreground ic_album_monochrome ic_album_book_bg ic_album_book_sun_fg ic_album_book_plaque_fg ic_album_book_map_fg ic_album_glass_fg ic_album_vintage_fg ic_album_polaroid_fg ic_album_gameboy_fg ic_album_nixie_fg ic_album_delorean_fg ic_album_portal_fg trail_baby; do
   if ! grep -Fq "drawable/$drawable" "$RESOURCE_DUMP"; then
     echo "错误：APK 缺少 drawable/$drawable 图标资源。" >&2
     exit 1
   fi
 done
-for mipmap in ic_album_adaptive ic_album_book_sun_adaptive ic_album_book_plaque_adaptive ic_album_book_map_adaptive; do
+for mipmap in ic_album_adaptive ic_album_glass_adaptive ic_album_book_sun_adaptive ic_album_book_plaque_adaptive ic_album_book_map_adaptive ic_album_vintage_adaptive ic_album_polaroid_adaptive ic_album_gameboy_adaptive ic_album_nixie_adaptive ic_album_delorean_adaptive ic_album_portal_adaptive; do
   if ! grep -Fq "mipmap/$mipmap" "$RESOURCE_DUMP"; then
     echo "错误：APK 缺少 mipmap/$mipmap 自适应启动图标。" >&2
     exit 1

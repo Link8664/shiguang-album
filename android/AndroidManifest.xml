@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="cn.shiguang.album" android:versionCode="68" android:versionName="1.0.67">
+    package="cn.shiguang.album" android:versionCode="69" android:versionName="1.0.68">
     <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="36"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
@@ -32,6 +32,14 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity-alias>
+        <activity-alias android:name=".LauncherGlass" android:targetActivity=".MainActivity"
+            android:enabled="false" android:exported="true" android:label="拾光"
+            android:icon="@mipmap/ic_album_glass_adaptive" android:roundIcon="@mipmap/ic_album_glass_adaptive">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
         <activity-alias android:name=".LauncherBookSun" android:targetActivity=".MainActivity"
             android:enabled="false" android:exported="true" android:label="拾光"
             android:icon="@mipmap/ic_album_book_sun_adaptive" android:roundIcon="@mipmap/ic_album_book_sun_adaptive">
@@ -51,6 +59,54 @@
         <activity-alias android:name=".LauncherBookMap" android:targetActivity=".MainActivity"
             android:enabled="false" android:exported="true" android:label="拾光"
             android:icon="@mipmap/ic_album_book_map_adaptive" android:roundIcon="@mipmap/ic_album_book_map_adaptive">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".LauncherVintage" android:targetActivity=".MainActivity"
+            android:enabled="false" android:exported="true" android:label="拾光"
+            android:icon="@mipmap/ic_album_vintage_adaptive" android:roundIcon="@mipmap/ic_album_vintage_adaptive">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".LauncherPolaroid" android:targetActivity=".MainActivity"
+            android:enabled="false" android:exported="true" android:label="拾光"
+            android:icon="@mipmap/ic_album_polaroid_adaptive" android:roundIcon="@mipmap/ic_album_polaroid_adaptive">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".LauncherGameBoy" android:targetActivity=".MainActivity"
+            android:enabled="false" android:exported="true" android:label="拾光"
+            android:icon="@mipmap/ic_album_gameboy_adaptive" android:roundIcon="@mipmap/ic_album_gameboy_adaptive">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".LauncherNixie" android:targetActivity=".MainActivity"
+            android:enabled="false" android:exported="true" android:label="拾光"
+            android:icon="@mipmap/ic_album_nixie_adaptive" android:roundIcon="@mipmap/ic_album_nixie_adaptive">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".LauncherDeLorean" android:targetActivity=".MainActivity"
+            android:enabled="false" android:exported="true" android:label="拾光"
+            android:icon="@mipmap/ic_album_delorean_adaptive" android:roundIcon="@mipmap/ic_album_delorean_adaptive">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".LauncherPortal" android:targetActivity=".MainActivity"
+            android:enabled="false" android:exported="true" android:label="拾光"
+            android:icon="@mipmap/ic_album_portal_adaptive" android:roundIcon="@mipmap/ic_album_portal_adaptive">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>

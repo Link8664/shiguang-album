@@ -206,8 +206,9 @@ export default function RandomPhotoHome({ source, catalog, filter, skin, preferr
   }, [wall, feedMode, hidden, blocked, skin]);
 
   const gbConsole = skin === 'gameboy' && !wall && !feedMode;
+  const editorialSkin = skin === 'book' || skin === 'plaque' || skin === 'atlas';
   const customStage = !wall && !feedMode && (
-    skin === 'book' || skin === 'vintage' || skin === 'polaroid' || skin === 'nixie' || skin === 'delorean' || skin === 'portal'
+    editorialSkin || skin === 'vintage' || skin === 'polaroid' || skin === 'nixie' || skin === 'delorean' || skin === 'portal'
   );
   const prevSelected = index > 0 ? visibleOrder[index - 1] : visibleOrder[visibleOrder.length - 1];
   const stageProps = {
@@ -242,7 +243,7 @@ export default function RandomPhotoHome({ source, catalog, filter, skin, preferr
           {activeGroup && <span className="memory-wall__group-size">{tx(locale, 'home.photosCountFull', { n: activeGroup.photos.length.toLocaleString() })}</span>}
         </div>
       </div>
-      {activeGroup && (poem || (skin && skin !== 'warm' && skin !== 'glass' && skin !== 'book' && skin !== 'vintage')) && (
+      {activeGroup && (poem || (skin && skin !== 'warm' && skin !== 'glass' && !editorialSkin && skin !== 'vintage')) && (
         <DayPoetry key={activeGroup.id} poem={poem} skin={skin} photo={poemPhoto ?? activeGroup.photos[0]}/>
       )}
       <div className="random-photo-home__tools">
@@ -313,9 +314,10 @@ export default function RandomPhotoHome({ source, catalog, filter, skin, preferr
         onSettings={onSettings}
         onHaptic={onHaptic}
       />
-    ) : skin === 'book' ? (
+    ) : skin === 'book' || skin === 'plaque' || skin === 'atlas' ? (
       <BookCoverStage
         {...stageProps}
+        variant={skin}
         poem={selected ? poemFor(selected) : undefined}
         onSwitchToFeed={() => switchHomeMode('feed')}
       />

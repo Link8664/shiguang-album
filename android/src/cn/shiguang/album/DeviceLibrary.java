@@ -113,7 +113,22 @@ final class DeviceLibrary {
         return result;
     }
 
-    JSONObject index(String albumId) throws Exception {
+    void prewarmAsync() {
+        final long requestGeneration = currentGeneration();
+        Thread worker = new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    catalogFor(requestGeneration);
+                } catch (Exception ignored) {
+                    // Best-effort prewarm; real requests surface errors if needed.
+                }
+            }
+        }, "shiguang-catalog-prewarm");
+        worker.setDaemon(true);
+        worker.start();
+    }
+
+    String indexJson(String albumId) throws Exception {
         long requestGeneration = currentGeneration();
         Catalog current = catalogFor(requestGeneration);
         Album album = current.albumsById.get(albumId);
@@ -124,33 +139,64 @@ final class DeviceLibrary {
         boolean locationAllowed = hasPermission(Manifest.permission.ACCESS_MEDIA_LOCATION);
         Map<String, PhotoLocationCache.Location> cached = locationAllowed
                 ? cachedLocations(album.photos) : Collections.<String, PhotoLocationCache.Location>emptyMap();
-        JSONArray items = new JSONArray();
-        List<String> delivered = new ArrayList<String>(album.photos.size());
-        for (Photo photo : album.photos) {
-            JSONObject item = new JSONObject()
-                    .put("id", photo.id)
-                    .put("takenAt", photo.takenAt)
-                    .put("captured", photo.captured);
+        int count = album.photos.size();
+        StringBuilder out = new StringBuilder(Math.max(256, count * 168));
+        out.append("{\"total\":").append(count).append(",\"items\":[");
+        Map<String, String> captureGroupCache = new HashMap<String, String>(32);
+        List<String> delivered = new ArrayList<String>(count);
+        for (int i = 0; i < count; i++) {
+            if (i > 0) out.append(',');
+            Photo photo = album.photos.get(i);
+            out.append("{\"id\":");
+            appendJsonString(out, photo.id);
+            out.append(",\"takenAt\":").append(photo.takenAt)
+                    .append(",\"captured\":").append(photo.captured);
             if (photo.isVideo) {
-                item.put("mediaType", "video");
-                item.put("durationMs", photo.durationMs);
-                if (photo.mimeType != null) item.put("mimeType", photo.mimeType);
+                out.append(",\"mediaType\":\"video\",\"durationMs\":").append(photo.durationMs);
+                if (photo.mimeType != null) {
+                    out.append(",\"mimeType\":");
+                    appendJsonString(out, photo.mimeType);
+                }
             }
             if (photo.identity != null) {
-                item.put("assetKey", new JSONArray().put(photo.id)
-                        .put(photo.identity.mediaVersion).put(photo.identity.changeToken).toString());
-                if (!photo.path.isEmpty()) item.put("captureGroup", albumId(photo.identity.volume + "/" + photo.path));
+                // Match legacy JSONArray([id, mediaVersion, changeToken]).toString() wire format.
+                StringBuilder assetKey = new StringBuilder(64);
+                assetKey.append('[');
+                appendJsonString(assetKey, photo.id);
+                assetKey.append(',');
+                appendJsonString(assetKey, photo.identity.mediaVersion);
+                assetKey.append(',');
+                appendJsonString(assetKey, photo.identity.changeToken);
+                assetKey.append(']');
+                out.append(",\"assetKey\":");
+                appendJsonString(out, assetKey.toString());
+                if (!photo.path.isEmpty()) {
+                    String rawGroup = photo.identity.volume + "/" + photo.path;
+                    String group = captureGroupCache.get(rawGroup);
+                    if (group == null) {
+                        group = albumId(rawGroup);
+                        captureGroupCache.put(rawGroup, group);
+                    }
+                    out.append(",\"captureGroup\":");
+                    appendJsonString(out, group);
+                }
+                if (locationAllowed) {
+                    PhotoLocationCache.Location location = cached.get(photo.identity.key());
+                    if (location != null) {
+                        if (location.hasGps) {
+                            out.append(",\"status\":\"gps\",\"lat\":").append(location.latitude)
+                                    .append(",\"lng\":").append(location.longitude);
+                        } else {
+                            out.append(",\"status\":\"no-gps\"");
+                        }
+                    }
+                }
             }
-            PhotoLocationCache.Location location = photo.identity == null ? null
-                    : cached.get(photo.identity.key());
-            if (locationAllowed && location != null) putLocation(item, location);
-            items.put(item);
+            out.append('}');
             delivered.add(photo.id);
         }
+        out.append("]}");
 
-        JSONObject result = new JSONObject()
-                .put("total", album.photos.size())
-                .put("items", items);
         synchronized (stateLock) {
             requireActiveLocked(requestGeneration);
             if (locationAllowed && !hasPermission(Manifest.permission.ACCESS_MEDIA_LOCATION)) {
@@ -158,7 +204,39 @@ final class DeviceLibrary {
             }
             deliveredIds.addAll(delivered);
         }
-        return result;
+        return out.toString();
+    }
+
+    private static void appendJsonString(StringBuilder out, String value) {
+        if (value == null) {
+            out.append("null");
+            return;
+        }
+        out.append('"');
+        int len = value.length();
+        for (int i = 0; i < len; i++) {
+            char c = value.charAt(i);
+            switch (c) {
+                case '"': out.append("\\\""); break;
+                case '\\': out.append("\\\\"); break;
+                case '\b': out.append("\\b"); break;
+                case '\f': out.append("\\f"); break;
+                case '\n': out.append("\\n"); break;
+                case '\r': out.append("\\r"); break;
+                case '\t': out.append("\\t"); break;
+                default:
+                    if (c < 0x20) {
+                        out.append(String.format(Locale.ROOT, "\\u%04x", (int) c));
+                    } else {
+                        out.append(c);
+                    }
+            }
+        }
+        out.append('"');
+    }
+
+    JSONObject index(String albumId) throws Exception {
+        return new JSONObject(indexJson(albumId));
     }
 
     /** Lightweight, cache-only location view for home-screen widgets. Never reads EXIF. */
@@ -821,6 +899,7 @@ final class DeviceLibrary {
             int pathColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.RELATIVE_PATH);
             int bucketColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.BUCKET_DISPLAY_NAME);
             Map<String, String> versions = new HashMap<String, String>();
+            Map<String, String> volumePrefixes = new HashMap<String, String>();
             while (cursor.moveToNext()) {
                 long mediaId = cursor.getLong(idColumn);
                 long dateTaken = cursor.isNull(takenColumn) ? 0L : cursor.getLong(takenColumn);
@@ -842,12 +921,18 @@ final class DeviceLibrary {
                     mediaVersion = mediaStoreVersion(volume);
                     versions.put(volume, mediaVersion);
                 }
+                String volEncoded = volumePrefixes.get(volume);
+                if (volEncoded == null) {
+                    volEncoded = Base64.encodeToString(volume.getBytes(StandardCharsets.UTF_8),
+                            Base64.URL_SAFE | Base64.NO_PADDING | Base64.NO_WRAP);
+                    volumePrefixes.put(volume, volEncoded);
+                }
                 long size = cursor.isNull(sizeColumn) ? 0L : cursor.getLong(sizeColumn);
                 long modifiedIdentity = cursor.isNull(generationColumn) ? 0L : cursor.getLong(generationColumn);
                 String changeToken = Build.VERSION.SDK_INT >= 30 ? "g:" + modifiedIdentity
                         : "m:" + modifiedIdentity + ":s:" + size;
                 Uri uri = ContentUris.withAppendedId(MediaStore.Images.Media.getContentUri(volume), mediaId);
-                photos.add(new Photo(photoId(volume, mediaId), mediaId, uri, takenAt, captured, path,
+                photos.add(new Photo("p_" + volEncoded + "~" + mediaId, mediaId, uri, takenAt, captured, path,
                         albumName(path, bucket), mediaVersion == null ? null
                                 : new PhotoLocationCache.Identity(
                                         volume, mediaId, mediaVersion, changeToken)));
@@ -892,6 +977,7 @@ final class DeviceLibrary {
                     int durCol = videoCursor.getColumnIndexOrThrow(MediaStore.Video.Media.DURATION);
                     int mimeCol = videoCursor.getColumnIndexOrThrow(MediaStore.Video.Media.MIME_TYPE);
                     Map<String, String> videoVersions = new HashMap<String, String>();
+                    Map<String, String> videoVolPrefixes = new HashMap<String, String>();
                     while (videoCursor.moveToNext()) {
                         long mediaId = videoCursor.getLong(idCol);
                         long dateTaken = videoCursor.isNull(takenCol) ? 0L : videoCursor.getLong(takenCol);
@@ -913,6 +999,12 @@ final class DeviceLibrary {
                             mediaVersion = mediaStoreVersion(volume);
                             videoVersions.put(volume, mediaVersion);
                         }
+                        String volEncoded = videoVolPrefixes.get(volume);
+                        if (volEncoded == null) {
+                            volEncoded = Base64.encodeToString(volume.getBytes(StandardCharsets.UTF_8),
+                                    Base64.URL_SAFE | Base64.NO_PADDING | Base64.NO_WRAP);
+                            videoVolPrefixes.put(volume, volEncoded);
+                        }
                         long size = videoCursor.isNull(sizeCol) ? 0L : videoCursor.getLong(sizeCol);
                         long modifiedIdentity = videoCursor.isNull(genCol) ? 0L : videoCursor.getLong(genCol);
                         String changeToken = Build.VERSION.SDK_INT >= 30 ? "vg:" + modifiedIdentity
@@ -920,7 +1012,7 @@ final class DeviceLibrary {
                         String rawMime = videoCursor.isNull(mimeCol) ? null : videoCursor.getString(mimeCol);
                         String mime = (rawMime != null && rawMime.startsWith("video/")) ? rawMime : "video/mp4";
                         Uri uri = ContentUris.withAppendedId(MediaStore.Video.Media.getContentUri(volume), mediaId);
-                        photos.add(new Photo(videoId(volume, mediaId), mediaId, uri, takenAt, captured, path,
+                        photos.add(new Photo("v_" + volEncoded + "~" + mediaId, mediaId, uri, takenAt, captured, path,
                                 albumName(path, bucket), mediaVersion == null ? null
                                         : new PhotoLocationCache.Identity(
                                                 volume, -mediaId - 1L, mediaVersion, changeToken),

@@ -212,6 +212,7 @@ public final class MainActivity extends Activity {
         privacyCover = new TrailAvatar(getApplicationContext(), "privacy-cover.jpg");
         locationCache = new PhotoLocationCache(getApplicationContext());
         session = new Session();
+        if (session.permissions != 0) session.library.prewarmAsync();
         weather = PhotoWeatherStore.get(getApplicationContext());
         if ((session.permissions & 6) != 6) PhotoWidgetProvider.clearPlaceOptions(this);
         widgetAppOps = getSystemService(AppOpsManager.class);
@@ -332,7 +333,7 @@ public final class MainActivity extends Activity {
         settings.setAllowContentAccess(false);
         settings.setGeolocationEnabled(false);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-        settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
+        settings.setCacheMode(WebSettings.LOAD_DEFAULT);
         settings.setMediaPlaybackRequiresUserGesture(false);
         browser.addJavascriptInterface(posterExport, PosterExportBridge.JS_NAME);
         browser.addJavascriptInterface(new ReplayControls(), "AlbumReplay");
@@ -1334,40 +1335,40 @@ public final class MainActivity extends Activity {
                     return !cacheResetting && active == session && active.permissions == permissionState() ? result : failure(403);
                 }
                 if (url.equals(LOCAL + "/world-countries.geojson")) {
-                    return response("application/geo+json", asset("world-countries.geojson"), null);
+                    return cachedResponse("application/geo+json", asset("world-countries.geojson"));
                 }
                 if (url.equals(LOCAL + "/poster-water.geojson")) {
-                    return response("application/geo+json", asset("poster-water.geojson"), null);
+                    return cachedResponse("application/geo+json", asset("poster-water.geojson"));
                 }
                 if (url.equals(LOCAL + "/" + TrailAvatar.BABY_GIF)) {
-                    return response("image/gif", asset(TrailAvatar.BABY_GIF), null);
+                    return cachedResponse("image/gif", asset(TrailAvatar.BABY_GIF));
                 }
                 if (url.startsWith(LOCAL + "/demo-photos/")) {
                     String path = url.substring(LOCAL.length() + 1);
                     if (!path.matches("demo-photos/[a-z-]+\\.webp")) return failure(404);
-                    return response("image/webp", asset(path), null);
+                    return cachedResponse("image/webp", asset(path));
                 }
                 if (url.startsWith(LOCAL + "/app-icons/")) {
                     String path = url.substring(LOCAL.length() + 1);
                     if (!path.matches("app-icons/[a-z-]+\\.webp")) return failure(404);
-                    return response("image/webp", asset(path), null);
+                    return cachedResponse("image/webp", asset(path));
                 }
                 if (url.startsWith(LOCAL + "/assets/")) {
                     String path = url.substring(LOCAL.length() + 1);
                     if (path.equals("assets/festival-serif.otf") || path.equals("assets/festival-serif-hant.otf")) {
-                        return response("font/otf", asset(path), null);
+                        return cachedResponse("font/otf", asset(path));
                     }
                     if (path.matches("assets/memory-poetry-[A-Za-z0-9_-]+\\.json")) {
-                        return response("application/json", openBundledAssetWithFallback(path, "memory-poetry-", ".json"), null);
+                        return cachedResponse("application/json", openBundledAssetWithFallback(path, "memory-poetry-", ".json"));
                     }
                     if (path.matches("assets/memory-serif-[A-Za-z0-9_-]+\\.woff")) {
-                        return response("font/woff", openBundledAssetWithFallback(path, "memory-serif-", ".woff"), null);
+                        return cachedResponse("font/woff", openBundledAssetWithFallback(path, "memory-serif-", ".woff"));
                     }
                     if (path.matches("assets/verse-serif-[A-Za-z0-9_-]+\\.woff2")) {
-                        return response("font/woff2", openBundledAssetWithFallback(path, "verse-serif-", ".woff2"), null);
+                        return cachedResponse("font/woff2", openBundledAssetWithFallback(path, "verse-serif-", ".woff2"));
                     }
                     if (!path.matches("assets/[A-Za-z0-9_.-]+\\.(js|css)")) return failure(404);
-                    return response(path.endsWith(".js") ? "text/javascript" : "text/css", webAsset(path), null);
+                    return cachedResponse(path.endsWith(".js") ? "text/javascript" : "text/css", webAsset(path));
                 }
                 return failure(403);
             } catch (SecurityException e) { return failure(403); }
@@ -2090,7 +2091,8 @@ public final class MainActivity extends Activity {
             return failure(400);
         }
         if (route.equals("app-icon-status")) {
-            return json("{\"icon\":" + JSONObject.quote(activeAppIconId()) + ",\"supported\":true}");
+            return json("{\"icon\":" + JSONObject.quote(activeAppIconId())
+                    + ",\"supported\":true,\"icons\":" + supportedAppIconsJson() + "}");
         }
         if (route.startsWith("app-icon-set/")) {
             String target = route.substring("app-icon-set/".length());
@@ -2107,8 +2109,12 @@ public final class MainActivity extends Activity {
                 if (googleMap != null) googleMap.setThemeSkin(nextSkin);
             });
             if (!nextSkin.equals(previousSkin)) {
-                MemoryCardWidgetProvider.refreshAll(this);
-                PhotoWidgetProvider.refreshAll(this);
+                Thread widgetWorker = new Thread(() -> {
+                    MemoryCardWidgetProvider.refreshAll(MainActivity.this);
+                    PhotoWidgetProvider.refreshAll(MainActivity.this);
+                }, "shiguang-theme-widget-refresh");
+                widgetWorker.setDaemon(true);
+                widgetWorker.start();
             }
             return json("{\"skin\":" + JSONObject.quote(nextSkin) + "}");
         }
@@ -2171,7 +2177,7 @@ public final class MainActivity extends Activity {
             return streamVideo(active, parts[1], requestHeaders);
         }
         if (parts.length == 2 && "index".equals(parts[0])) {
-            return json(active.library.index(parts[1]).toString());
+            return json(active.library.indexJson(parts[1]));
         }
         if (parts.length == 4 && "locations".equals(parts[0])) {
             return json(active.library.locations(parts[1], Integer.parseInt(parts[2]),
@@ -2451,14 +2457,28 @@ public final class MainActivity extends Activity {
     }
 
     private static final String[] APP_ICON_IDS = new String[] {
-            "classic", "book-sun", "book-plaque", "book-map"
+            "classic", "glass", "book-sun", "book-plaque", "book-map",
+            "vintage", "polaroid", "gameboy", "nixie", "delorean", "portal"
     };
     private static final String[] APP_ICON_ALIASES = new String[] {
             "cn.shiguang.album.LauncherClassic",
+            "cn.shiguang.album.LauncherGlass",
             "cn.shiguang.album.LauncherBookSun",
             "cn.shiguang.album.LauncherBookPlaque",
-            "cn.shiguang.album.LauncherBookMap"
+            "cn.shiguang.album.LauncherBookMap",
+            "cn.shiguang.album.LauncherVintage",
+            "cn.shiguang.album.LauncherPolaroid",
+            "cn.shiguang.album.LauncherGameBoy",
+            "cn.shiguang.album.LauncherNixie",
+            "cn.shiguang.album.LauncherDeLorean",
+            "cn.shiguang.album.LauncherPortal"
     };
+
+    private static String supportedAppIconsJson() {
+        JSONArray list = new JSONArray();
+        for (String id : APP_ICON_IDS) list.put(id);
+        return list.toString();
+    }
 
     private static boolean isSupportedAppIcon(String id) {
         for (String candidate : APP_ICON_IDS) {
@@ -2515,6 +2535,20 @@ public final class MainActivity extends Activity {
         if (csp != null) headers.put("Content-Security-Policy", csp);
         if (!type.equals("text/html")) headers.put("Cross-Origin-Resource-Policy", "same-origin");
         return new WebResourceResponse(type, type.startsWith("image/") ? null : "UTF-8",
+                200, "OK", headers, data);
+    }
+
+    private static WebResourceResponse cachedResponse(String type, byte[] data) {
+        return cachedResponse(type, new ByteArrayInputStream(data));
+    }
+
+    private static WebResourceResponse cachedResponse(String type, InputStream data) {
+        Map<String, String> headers = new HashMap<>();
+        headers.put("Cache-Control", "public, max-age=31536000, immutable");
+        headers.put("Referrer-Policy", "same-origin");
+        headers.put("X-Content-Type-Options", "nosniff");
+        headers.put("Cross-Origin-Resource-Policy", "same-origin");
+        return new WebResourceResponse(type, type.startsWith("image/") || type.startsWith("font/") ? null : "UTF-8",
                 200, "OK", headers, data);
     }
 }

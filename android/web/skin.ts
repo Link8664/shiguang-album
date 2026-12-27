@@ -1,7 +1,9 @@
 export const SKINS = [
   { value: 'warm', label: '拾光原色', badge: '温润人文', description: '象牙白与墨绿，温润人文的经典回忆卡片墙' },
   { value: 'glass', label: '液态玻璃', badge: '极简通透', description: '纯净冷白与暗夜纯黑，高透折射液态玻璃浮岛' },
-  { value: 'book', label: '朝花书衣', badge: '版画·舆图', description: '书纸白与松烟墨，民国装帧反白字标、套色版画与朱砂行迹' },
+  { value: 'book', label: '朝花行迹', badge: '套色·版画', description: '陶元庆《朝花夕拾》暖橘落日、靛青山峦与朱砂小路木刻版画' },
+  { value: 'plaque', label: '呐喊牌匾', badge: '木刻·反白', description: '鲁迅书籍装帧高对比松烟墨黑底白字牌匾、双墨框与朱砂斜印' },
+  { value: 'atlas', label: '民国舆图', badge: '测绘·经纬', description: '民国铜版测绘舆图：宣青纸底、灰蓝水系、经纬网格与朱红航迹' },
   { value: 'vintage', label: '怀旧手账', badge: '硫酸纸·邮戳', description: '皮质书脊、半透硫酸纸、城市邮戳与火漆翻页' },
   { value: 'polaroid', label: '拍立得', badge: '快门吐片显影', description: 'SX-70 复古机身，按快门吐片并在镜头下慢慢显影' },
   { value: 'gameboy', label: 'Game Boy', badge: '掌机·贪吃蛇', description: '经典 DMG-01 掌机按键与贪吃蛇像素地图足迹' },
@@ -11,6 +13,47 @@ export const SKINS = [
 ] as const;
 
 export type Skin = (typeof SKINS)[number]['value'];
+export type EditorialSkin = 'book' | 'plaque' | 'atlas';
+
+export function isEditorialSkin(value: unknown): value is EditorialSkin {
+  return value === 'book' || value === 'plaque' || value === 'atlas';
+}
+
+export const APP_ICONS = [
+  'classic',
+  'glass',
+  'book-sun',
+  'book-plaque',
+  'book-map',
+  'vintage',
+  'polaroid',
+  'gameboy',
+  'nixie',
+  'delorean',
+  'portal',
+] as const;
+
+export type AppIconId = (typeof APP_ICONS)[number];
+
+export function isAppIconId(value: unknown): value is AppIconId {
+  return typeof value === 'string' && (APP_ICONS as readonly string[]).includes(value);
+}
+
+export const SKIN_DEFAULT_ICON: Record<Skin, AppIconId> = {
+  warm: 'classic',
+  glass: 'glass',
+  book: 'book-sun',
+  plaque: 'book-plaque',
+  atlas: 'book-map',
+  vintage: 'vintage',
+  polaroid: 'polaroid',
+  gameboy: 'gameboy',
+  nixie: 'nixie',
+  delorean: 'delorean',
+  portal: 'portal',
+};
+
+export const APP_ICON_SYNC_STORAGE_KEY = 'shiguang-app-icon-sync';
 
 export const DEFAULT_SKIN: Skin = 'warm';
 export const SKIN_STORAGE_KEY = 'shiguang-skin';

@@ -1,17 +1,14 @@
-import { Check, Monitor, Moon, Sun } from 'lucide-react';
-import { COLOR_SCHEME_MODES, SKINS, type ColorSchemeMode, type Skin } from './skin';
+import { Check, Link2, Monitor, Moon, Sun } from 'lucide-react';
+import {
+  APP_ICONS, COLOR_SCHEME_MODES, SKINS, isAppIconId,
+  type AppIconId, type ColorSchemeMode, type Skin,
+} from './skin';
 import { schemeLabel, skinLabel, translate, type ResolvedLocale } from './i18n';
 import { skinBadge, skinDescription, tx, type ExtraI18nKey } from './i18nExtra';
 import { InfoTipButton, InfoTipPopover } from './SettingInfoTip';
 import './skin.css';
 
-export type AppIconId = 'classic' | 'book-sun' | 'book-plaque' | 'book-map';
-
-export const APP_ICONS: readonly AppIconId[] = ['classic', 'book-sun', 'book-plaque', 'book-map'];
-
-export function isAppIconId(value: unknown): value is AppIconId {
-  return value === 'classic' || value === 'book-sun' || value === 'book-plaque' || value === 'book-map';
-}
+export { APP_ICONS, isAppIconId, type AppIconId };
 
 function SkinPreviewArt({ skin }: { skin: Skin }) {
   switch (skin) {
@@ -39,6 +36,22 @@ function SkinPreviewArt({ skin }: { skin: Skin }) {
           <span className="sp-bk-peaks" />
           <i className="sp-bk-road" />
           <i className="sp-bk-seal" />
+        </div>
+      );
+    case 'plaque':
+      return (
+        <div className="sp-art sp-art--plaque" aria-hidden="true">
+          <span className="sp-pl-slab">拾</span>
+          <i className="sp-pl-chop" />
+          <i className="sp-pl-band" />
+        </div>
+      );
+    case 'atlas':
+      return (
+        <div className="sp-art sp-art--atlas" aria-hidden="true">
+          <span className="sp-at-river" />
+          <span className="sp-at-route" />
+          <i className="sp-at-pin" />
         </div>
       );
     case 'vintage':
@@ -108,9 +121,12 @@ export default function SkinPicker({
   activeTip = null,
   onToggleTip,
   appIcon = 'classic',
+  availableAppIcons = APP_ICONS,
   appIconSupported = false,
   appIconBusy = false,
   appIconNotice = '',
+  appIconSync = false,
+  onAppIconSyncChange,
   onAppIconChange,
 }: {
   value: Skin;
@@ -121,9 +137,12 @@ export default function SkinPicker({
   activeTip?: string | null;
   onToggleTip?: (id: string) => void;
   appIcon?: AppIconId;
+  availableAppIcons?: readonly AppIconId[];
   appIconSupported?: boolean;
   appIconBusy?: boolean;
   appIconNotice?: string;
+  appIconSync?: boolean;
+  onAppIconSyncChange?: (enabled: boolean) => void;
   onAppIconChange?: (icon: AppIconId) => void;
 }) {
   const toggle = (id: string) => onToggleTip?.(id);
@@ -228,16 +247,30 @@ export default function SkinPicker({
                 />
               )}
             </span>
-            <span className="skin-picker__active-pill">{iconLabel(appIcon)}</span>
+            <div className="app-icon-head-actions">
+              {onAppIconSyncChange && (
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={appIconSync}
+                  className={`app-icon-sync-pill${appIconSync ? ' is-on' : ''}`}
+                  onClick={() => onAppIconSyncChange(!appIconSync)}
+                >
+                  <Link2 size={11} strokeWidth={2.2} aria-hidden="true" />
+                  <span>{tx(locale, 'appIcon.syncToggle')}</span>
+                </button>
+              )}
+              <span className="skin-picker__active-pill">{iconLabel(appIcon)}</span>
+            </div>
           </div>
           <InfoTipPopover
             id="tip.appIcon"
             activeId={activeTip}
-            text={tx(locale, 'appIcon.tip')}
+            text={`${tx(locale, 'appIcon.tip')} ${tx(locale, 'appIcon.syncTip')}`}
             onDismiss={() => toggle('tip.appIcon')}
           />
-          <div className="app-icon-grid" role="radiogroup" aria-label={tx(locale, 'appIcon.title')}>
-            {APP_ICONS.map(id => {
+          <div className="app-icon-deck" role="radiogroup" aria-label={tx(locale, 'appIcon.title')}>
+            {availableAppIcons.map(id => {
               const selected = appIcon === id;
               return (
                 <button
@@ -247,10 +280,13 @@ export default function SkinPicker({
                   aria-checked={selected}
                   disabled={appIconBusy}
                   className={`app-icon-card${selected ? ' is-active' : ''}`}
-                  onClick={() => onAppIconChange(id)}
+                  onClick={event => {
+                    event.currentTarget.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+                    onAppIconChange(id);
+                  }}
                 >
                   <span className="app-icon-card__thumb">
-                    <img src={`/app-icons/${id}.webp`} alt="" width={44} height={44} loading="lazy" />
+                    <img src={`/app-icons/${id}.webp`} alt="" width={46} height={46} loading="lazy" />
                   </span>
                   <span className="app-icon-card__name">{iconLabel(id)}</span>
                   {selected && (

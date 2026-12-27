@@ -73,9 +73,36 @@ final class PhotoLocationCache extends SQLiteOpenHelper {
             }
             volume.add(identity);
         }
-        Map<String, Location> result = new HashMap<String, Location>();
+        Map<String, Location> result = new HashMap<String, Location>(Math.min(identities.size(), 16384));
         try {
             SQLiteDatabase database = getReadableDatabase();
+            if (identities.size() >= 1000) {
+                Cursor cursor = database.query("locations", new String[] {
+                    "volume", "media_id", "media_version", "change_token",
+                    "has_gps", "latitude", "longitude"
+                }, null, null, null, null, null);
+                try {
+                    while (cursor.moveToNext()) {
+                        String volume = cursor.getString(0);
+                        long mediaId = cursor.getLong(1);
+                        Identity identity = expected.get(Identity.key(volume, mediaId));
+                        if (identity == null
+                                || !identity.mediaVersion.equals(cursor.getString(2))
+                                || !identity.changeToken.equals(cursor.getString(3))) continue;
+                        int gpsValue = cursor.getInt(4);
+                        if (gpsValue != 0 && gpsValue != 1) continue;
+                        boolean hasGps = gpsValue == 1;
+                        if (hasGps && (cursor.isNull(5) || cursor.isNull(6))) continue;
+                        double latitude = hasGps ? cursor.getDouble(5) : 0.0d;
+                        double longitude = hasGps ? cursor.getDouble(6) : 0.0d;
+                        if (hasGps && !validCoordinates(latitude, longitude)) continue;
+                        result.put(identity.key(), new Location(hasGps, latitude, longitude));
+                    }
+                } finally {
+                    cursor.close();
+                }
+                return result;
+            }
             for (Map.Entry<String, List<Identity>> volumeEntry : byVolume.entrySet()) {
                 List<Identity> volumeIdentities = volumeEntry.getValue();
                 for (int start = 0; start < volumeIdentities.size(); start += QUERY_CHUNK) {
@@ -187,55 +214,68 @@ final class PhotoLocationCache extends SQLiteOpenHelper {
         final List<Identity> safeSnapshot = new ArrayList<Identity>(snapshot);
         final Set<String> safeVolumes = new HashSet<String>(mountedVolumes);
         final long expectedEpoch = writeEpoch;
-        try {
-            executor.execute(new Runnable() {
-                @Override public void run() {
-                    if (!guard.active() || expectedEpoch != writeEpoch) return;
-                    Map<String, Identity> current = new HashMap<String, Identity>();
-                    for (Identity identity : safeSnapshot) current.put(identity.key(), identity);
-                    SQLiteDatabase database = null;
-                    try {
-                        database = getWritableDatabase();
-                        database.beginTransaction();
-                        List<Identity> stale = new ArrayList<Identity>();
-                        Cursor cursor = database.query("locations", new String[] {
-                                "volume", "media_id", "media_version", "change_token"
-                        }, null, null, null, null, null);
-                        try {
-                            while (cursor.moveToNext()) {
-                                if (!guard.active() || expectedEpoch != writeEpoch) return;
-                                String volume = cursor.getString(0);
-                                if (!safeVolumes.contains(volume)) continue;
-                                long mediaId = cursor.getLong(1);
-                                Identity identity = current.get(Identity.key(volume, mediaId));
-                                if (identity == null
-                                        || !identity.mediaVersion.equals(cursor.getString(2))
-                                        || !identity.changeToken.equals(cursor.getString(3))) {
-                                    stale.add(new Identity(volume, mediaId,
-                                            cursor.getString(2), cursor.getString(3)));
-                                }
-                            }
-                        } finally {
-                            cursor.close();
-                        }
-                        for (Identity identity : stale) {
-                            if (!guard.active() || expectedEpoch != writeEpoch) return;
-                            database.delete("locations", "volume=? AND media_id=? "
-                                            + "AND media_version=? AND change_token=?",
-                                    new String[] { identity.volume, Long.toString(identity.mediaId),
-                                            identity.mediaVersion, identity.changeToken });
-                        }
-                        if (guard.active() && expectedEpoch == writeEpoch) database.setTransactionSuccessful();
-                    } catch (RuntimeException ignored) {
-                        // Cleanup is opportunistic and must not affect the visible library.
-                    } finally {
-                        if (database != null && database.inTransaction()) database.endTransaction();
-                    }
+        Thread delayThread = new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    Thread.sleep(12_000L);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    return;
                 }
-            });
-        } catch (RuntimeException ignored) {
-            // The owning library was cleared before cleanup could start.
-        }
+                if (!guard.active() || expectedEpoch != writeEpoch) return;
+                try {
+                    executor.execute(new Runnable() {
+                        @Override public void run() {
+                            if (!guard.active() || expectedEpoch != writeEpoch) return;
+                            Map<String, Identity> current = new HashMap<String, Identity>();
+                            for (Identity identity : safeSnapshot) current.put(identity.key(), identity);
+                            SQLiteDatabase database = null;
+                            try {
+                                database = getWritableDatabase();
+                                database.beginTransaction();
+                                List<Identity> stale = new ArrayList<Identity>();
+                                Cursor cursor = database.query("locations", new String[] {
+                                        "volume", "media_id", "media_version", "change_token"
+                                }, null, null, null, null, null);
+                                try {
+                                    while (cursor.moveToNext()) {
+                                        if (!guard.active() || expectedEpoch != writeEpoch) return;
+                                        String volume = cursor.getString(0);
+                                        if (!safeVolumes.contains(volume)) continue;
+                                        long mediaId = cursor.getLong(1);
+                                        Identity identity = current.get(Identity.key(volume, mediaId));
+                                        if (identity == null
+                                                || !identity.mediaVersion.equals(cursor.getString(2))
+                                                || !identity.changeToken.equals(cursor.getString(3))) {
+                                            stale.add(new Identity(volume, mediaId,
+                                                    cursor.getString(2), cursor.getString(3)));
+                                        }
+                                    }
+                                } finally {
+                                    cursor.close();
+                                }
+                                for (Identity identity : stale) {
+                                    if (!guard.active() || expectedEpoch != writeEpoch) return;
+                                    database.delete("locations", "volume=? AND media_id=? "
+                                                    + "AND media_version=? AND change_token=?",
+                                            new String[] { identity.volume, Long.toString(identity.mediaId),
+                                                    identity.mediaVersion, identity.changeToken });
+                                }
+                                if (guard.active() && expectedEpoch == writeEpoch) database.setTransactionSuccessful();
+                            } catch (RuntimeException ignored) {
+                                // Cleanup is opportunistic and must not affect the visible library.
+                            } finally {
+                                if (database != null && database.inTransaction()) database.endTransaction();
+                            }
+                        }
+                    });
+                } catch (RuntimeException ignored) {
+                    // The owning library was cleared before cleanup could start.
+                }
+            }
+        }, "photo-location-cleanup-delay");
+        delayThread.setDaemon(true);
+        delayThread.start();
     }
 
     Status status() {
