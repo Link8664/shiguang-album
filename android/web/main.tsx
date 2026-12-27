@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ArrowLeft, BarChart3, Check, Download, FlaskConical, Images, Image as ImageIcon, CalendarDays, CloudSun, Search, Play, Pause, Maximize2, Minimize2, X, Database, ChevronRight, Settings, Share2, PanelsTopLeft, Pin, Map, Train, MoreHorizontal, Shuffle, Sparkles, Palette, Compass, Layers, ShieldCheck, Globe } from 'lucide-react';
+import { ArrowLeft, BarChart3, Check, Download, FlaskConical, Images, Image as ImageIcon, CalendarDays, CloudSun, Search, Play, Pause, Maximize2, Minimize2, X, Database, ChevronRight, Settings, Share2, PanelsTopLeft, Pin, Map, Train, MoreHorizontal, Shirt, Shuffle, Sparkles, Palette, Compass, Layers, ShieldCheck, Globe } from 'lucide-react';
 import { demoAlbums, type Photo } from '../../src/data';
 import { localDemoPhotos } from '../../src/localExamples';
 import { filterPhotos, formatPhotoDate, haversineKm } from '../../src/lib/photos';
@@ -2682,16 +2682,16 @@ function App() {
     {!isiOS && (
       <details className="settings-group" data-settings-group="lab" open>
         <summary className="settings-group__summary">
-          <span className="settings-group__icon"><FlaskConical size={17}/></span>
+          <span className="settings-group__icon"><Shirt size={17}/></span>
           <span className="settings-group__titles">
-            <strong>实验室</strong>
-            <small>100% 本地离线端侧计算，独立索引库不改动原相册</small>
+            <strong>人物与衣橱</strong>
+            <small>100% 本地离线人脸聚类、透明衣服抠图与试衣</small>
           </span>
           <ChevronRight size={17} className="settings-group__chevron"/>
         </summary>
         <div className="settings-group__body">
           <label className="native-setting-row">
-            <span className="setting-label-wrap">启用物品足迹（PoC）</span>
+            <span className="setting-label-wrap">在首页显示「人物衣橱」快捷入口</span>
             <input
               type="checkbox"
               checked={labItemFootprintEnabled}
@@ -2702,20 +2702,18 @@ function App() {
               }}
             />
           </label>
-          {labItemFootprintEnabled && (
-            <button
-              className="native-setting-row settings-entry"
-              type="button"
-              onClick={() => {
-                setPanel(false);
-                setItemFootprintLaunch(null);
-                setItemFootprintOpen(true);
-              }}
-            >
-              <span className="setting-label-wrap"><FlaskConical size={18}/> 物品足迹（寻找衣物足迹）</span>
-              <span className="settings-row-status">M0 + M1<ChevronRight size={18}/></span>
-            </button>
-          )}
+          <button
+            className="native-setting-row settings-entry"
+            type="button"
+            onClick={() => {
+              setPanel(false);
+              setItemFootprintLaunch(null);
+              setItemFootprintOpen(true);
+            }}
+          >
+            <span className="setting-label-wrap"><Shirt size={18}/> 打开人物与衣橱</span>
+            <span className="settings-row-status">人物 · 衣橱 · 试衣间<ChevronRight size={18}/></span>
+          </button>
         </div>
       </details>
     )}
@@ -3177,6 +3175,19 @@ function App() {
               ? (weatherIndex.pending ? tx(locale, 'home.weatherLoading') : weatherIndex.error || tx(locale, 'home.weatherEmpty'))
               : place || bounds ? tx(locale, 'home.areaEmpty') : tx(locale, 'home.rangeEmpty')}</p>}
           </section>
+          {!isiOS && labItemFootprintEnabled && !dayOnMap && !playback && !mapExpanded && !itemFootprintOpen && (
+            <button
+              type="button"
+              className="wardrobe-home-toggle"
+              aria-label="人物与衣橱"
+              onClick={() => {
+                setItemFootprintLaunch(null);
+                setItemFootprintOpen(true);
+              }}
+            >
+              <Shirt size={16}/><span>人物衣橱</span>
+            </button>
+          )}
         </section>
       </div>
       {playbackDock}
@@ -3191,11 +3202,13 @@ function App() {
       detailsFor={randomCoverDetails} poemFor={poemFor} showPlace={randomPreferences.place} hidden={!randomHomeVisible} onWeather={setRandomWeatherPhotos}
       emptyLabel={loading ? tx(locale, 'chooser.openLoading') : randomWaitingForPositions ? tx(locale, 'home.emptyPositions')
         : randomSource.length ? tx(locale, 'home.emptyFiltered') : tx(locale, 'home.emptyNoPhotos')}
-      blocked={Boolean(opened || panel || shareSource || discoveryOpen || albumPickerOpen || tidySheet)}
+      blocked={Boolean(opened || panel || shareSource || discoveryOpen || albumPickerOpen || tidySheet || itemFootprintOpen)}
       onPhoto={(photo, scope) => { setRandomPreviewPhotos(scope); openPhoto(photo); }}
       onHaptic={cue => triggerCardHaptic(path, hapticCards, cue)}
       onCardReviewed={() => updateTidy(current => recordCardKeep(current, 1))}
-      onSettings={openSettings} onMap={openMapFromRandom} onTrail={openTrailFromRandom}/>}
+      onSettings={openSettings}
+      onOpenWardrobe={!isiOS && labItemFootprintEnabled ? () => { setItemFootprintLaunch(null); setItemFootprintOpen(true); } : undefined}
+      onMap={openMapFromRandom} onTrail={openTrailFromRandom}/>}
     {preview && <PhotoViewer skin={skin} photo={preview} photos={previewPhotos.filter(p => p.id === preview.id || !pendingTrash.some(t => t.id === p.id))}
       onClose={() => { setViewerFullscreen(false); setOpened(undefined); }} onChange={photo => setOpened(photo.id)}
       allowLayers={true}

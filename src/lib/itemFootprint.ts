@@ -558,3 +558,327 @@ export function selectTopReferenceRegions<T extends { regionId: string; localDat
   }
   return picked;
 }
+
+/**
+ * Maps a normalized [0, 1] box on the upright photo into visible [0, 1] percentages inside an
+ * `object-fit: cover` container of aspect ratio `containerAspect` (width / height).
+ * Fixes box visual drift on portrait/landscape photos displayed in square thumbnails.
+ */
+export function mapNormalizedBoxToCoverBox(
+  box: NormalizedBox,
+  imageWidth: number,
+  imageHeight: number,
+  containerAspect = 1,
+): NormalizedBox | null {
+  if (imageWidth <= 0 || imageHeight <= 0 || containerAspect <= 0) return box;
+  const imgAspect = imageWidth / imageHeight;
+  let visLeft = 0;
+  let visTop = 0;
+  let visW = 1;
+  let visH = 1;
+  if (imgAspect > containerAspect) {
+    // Wide image: left & right cropped off by cover.
+    visW = containerAspect / imgAspect;
+    visLeft = (1 - visW) * 0.5;
+  } else if (imgAspect < containerAspect) {
+    // Tall image: top & bottom cropped off by cover.
+    visH = imgAspect / containerAspect;
+    visTop = (1 - visH) * 0.5;
+  }
+  const left = clamp01((box.left - visLeft) / visW);
+  const top = clamp01((box.top - visTop) / visH);
+  const right = clamp01((box.right - visLeft) / visW);
+  const bottom = clamp01((box.bottom - visTop) / visH);
+  if (right - left < 0.005 || bottom - top < 0.005) return null;
+  return { left, top, right, bottom };
+}
+
+export type FaceSampleInput = {
+  faceId: string;
+  photoId: string;
+  embedding: readonly number[];
+  confidence: number;
+  /** Non-null when user manually assigned this face to a specific cluster. */
+  manualClusterId?: string | null;
+};
+
+export type FaceClusterGroup = {
+  clusterId: string;
+  faceIds: string[];
+  centroid: number[];
+  isManual: boolean;
+};
+
+/**
+ * Offline centroid-verified face clustering with two real-world guarantees:
+ * 1. Two faces appearing in the SAME photo are never merged into one person.
+ * 2. User-locked (manualClusterId) assignments are always preserved as seed centroids.
+ */
+export function clusterFaceSamples(
+  samples: readonly FaceSampleInput[],
+  options: { assignThreshold?: number; mergeThreshold?: number } = {},
+): FaceClusterGroup[] {
+  const assignThreshold = options.assignThreshold ?? 0.60;
+  const mergeThreshold = options.mergeThreshold ?? 0.66;
+  if (samples.length === 0) return [];
+
+  const normMap = new Map<string, number[]>();
+  const valid: FaceSampleInput[] = [];
+  for (const s of samples) {
+    try {
+      normMap.set(s.faceId, Array.from(l2Normalize(s.embedding)));
+      valid.push(s);
+    } catch {
+      // Skip invalid zero/NaN embedding.
+    }
+  }
+  if (valid.length === 0) return [];
+  const dim = normMap.get(valid[0].faceId)!.length;
+
+  type MutableCluster = {
+    clusterId: string;
+    faceIds: string[];
+    photoIds: Set<string>;
+    sum: number[];
+    centroid: number[];
+    isManual: boolean;
+  };
+
+  const recomputeCentroid = (c: MutableCluster) => {
+    c.centroid = Array.from(l2Normalize(c.sum));
+  };
+
+  const addFace = (c: MutableCluster, s: FaceSampleInput, vec: number[]) => {
+    c.faceIds.push(s.faceId);
+    c.photoIds.add(s.photoId);
+    for (let i = 0; i < dim; i++) c.sum[i] += vec[i];
+    recomputeCentroid(c);
+  };
+
+  const clusters = new Map<string, MutableCluster>();
+  const autoFaces: FaceSampleInput[] = [];
+
+  // 1. Seed manually assigned clusters first.
+  for (const s of valid) {
+    if (s.manualClusterId) {
+      const vec = normMap.get(s.faceId)!;
+      let c = clusters.get(s.manualClusterId);
+      if (!c) {
+        c = {
+          clusterId: s.manualClusterId,
+          faceIds: [],
+          photoIds: new Set<string>(),
+          sum: new Array<number>(dim).fill(0),
+          centroid: vec.slice(),
+          isManual: true,
+        };
+        clusters.set(s.manualClusterId, c);
+      }
+      addFace(c, s, vec);
+    } else {
+      autoFaces.push(s);
+    }
+  }
+
+  // 2. Sort auto faces by descending confidence so clear frontal faces become clean seeds.
+  autoFaces.sort((a, b) => b.confidence - a.confidence || a.faceId.localeCompare(b.faceId));
+  let autoSeq = 1;
+  const clusterList = Array.from(clusters.values());
+
+  for (const s of autoFaces) {
+    const vec = normMap.get(s.faceId)!;
+    let best: MutableCluster | null = null;
+    let bestSim = assignThreshold;
+    for (const c of clusterList) {
+      if (c.photoIds.has(s.photoId)) continue; // Same-photo mutual exclusion
+      const sim = dotProduct(vec, c.centroid);
+      if (sim > bestSim) {
+        bestSim = sim;
+        best = c;
+      }
+    }
+    if (best) {
+      addFace(best, s, vec);
+    } else {
+      const nc: MutableCluster = {
+        clusterId: `auto_${autoSeq++}`,
+        faceIds: [s.faceId],
+        photoIds: new Set([s.photoId]),
+        sum: vec.slice(),
+        centroid: vec.slice(),
+        isManual: false,
+      };
+      clusterList.push(nc);
+    }
+  }
+
+  // 3. Merge compatible auto clusters whose centroids exceed mergeThreshold and share no photos.
+  let merged = true;
+  while (merged) {
+    merged = false;
+    let bestI = -1;
+    let bestJ = -1;
+    let bestSim = mergeThreshold;
+    for (let i = 0; i < clusterList.length; i++) {
+      for (let j = i + 1; j < clusterList.length; j++) {
+        const a = clusterList[i];
+        const b = clusterList[j];
+        if (a.isManual && b.isManual) continue;
+        let overlap = false;
+        for (const pid of b.photoIds) {
+          if (a.photoIds.has(pid)) {
+            overlap = true;
+            break;
+          }
+        }
+        if (overlap) continue;
+        const sim = dotProduct(a.centroid, b.centroid);
+        if (sim > bestSim) {
+          bestSim = sim;
+          bestI = i;
+          bestJ = j;
+        }
+      }
+    }
+    if (bestI >= 0 && bestJ >= 0) {
+      let keep = clusterList[bestI];
+      let drop = clusterList[bestJ];
+      if (!keep.isManual && drop.isManual) {
+        keep = clusterList[bestJ];
+        drop = clusterList[bestI];
+        clusterList.splice(bestI, 1);
+      } else {
+        clusterList.splice(bestJ, 1);
+      }
+      for (const fid of drop.faceIds) keep.faceIds.push(fid);
+      for (const pid of drop.photoIds) keep.photoIds.add(pid);
+      for (let d = 0; d < dim; d++) keep.sum[d] += drop.sum[d];
+      recomputeCentroid(keep);
+      merged = true;
+    }
+  }
+
+  return clusterList
+    .sort((a, b) => b.faceIds.length - a.faceIds.length || a.clusterId.localeCompare(b.clusterId))
+    .map(c => ({
+      clusterId: c.clusterId,
+      faceIds: c.faceIds,
+      centroid: c.centroid,
+      isManual: c.isManual,
+    }));
+}
+
+export type GarmentCategory = 'upper' | 'lower' | 'accessory';
+
+export type TryOnBodyAnchors = {
+  faceBox?: NormalizedBox | null;
+  leftShoulder?: { x: number; y: number } | null;
+  rightShoulder?: { x: number; y: number } | null;
+  leftHip?: { x: number; y: number } | null;
+  rightHip?: { x: number; y: number } | null;
+};
+
+export type TryOnPlacement = {
+  cx: number;
+  cy: number;
+  width: number;
+  height: number;
+  rotationDeg: number;
+};
+
+/**
+ * Computes initial 2D virtual try-on placement (normalized [0, 1] canvas coordinates) for a
+ * transparent garment cutout aligned to the target person's pose/face anchors.
+ */
+export function computeTryOnPlacement(
+  category: GarmentCategory,
+  anchors: TryOnBodyAnchors | null | undefined,
+  garmentAspect = 0.85,
+): TryOnPlacement {
+  const safeAspect = Number.isFinite(garmentAspect) && garmentAspect > 0.15 && garmentAspect < 5
+    ? garmentAspect : 0.85;
+
+  const ls = anchors?.leftShoulder;
+  const rs = anchors?.rightShoulder;
+  const lh = anchors?.leftHip;
+  const rh = anchors?.rightHip;
+  const face = anchors?.faceBox;
+
+  if (category === 'accessory') {
+    if (face) {
+      const fw = Math.max(0.12, face.right - face.left);
+      const fh = Math.max(0.12, face.bottom - face.top);
+      const w = Math.min(0.7, fw * 1.25);
+      return {
+        cx: clamp01((face.left + face.right) * 0.5),
+        cy: clamp01(face.top + fh * 0.25),
+        width: w,
+        height: Math.min(0.6, w / safeAspect),
+        rotationDeg: 0,
+      };
+    }
+    return { cx: 0.5, cy: 0.24, width: 0.28, height: 0.28 / safeAspect, rotationDeg: 0 };
+  }
+
+  if (ls && rs) {
+    const dx = ls.x - rs.x;
+    const dy = ls.y - rs.y;
+    const shoulderW = Math.max(0.14, Math.hypot(dx, dy));
+    // Angle of shoulder line relative to horizontal (rightShoulder on left in viewer coords)
+    let rotDeg = (Math.atan2(dy, dx) * 180) / Math.PI;
+    if (rotDeg > 90) rotDeg -= 180;
+    if (rotDeg < -90) rotDeg += 180;
+    rotDeg = Math.max(-25, Math.min(25, rotDeg));
+
+    const shoulderMidX = (ls.x + rs.x) * 0.5;
+    const shoulderMidY = (ls.y + rs.y) * 0.5;
+    const hipMidX = lh && rh ? (lh.x + rh.x) * 0.5 : shoulderMidX;
+    const hipMidY = lh && rh ? (lh.y + rh.y) * 0.5 : Math.min(0.92, shoulderMidY + shoulderW * 1.35);
+    const torsoH = Math.max(shoulderW * 1.0, hipMidY - shoulderMidY);
+
+    if (category === 'lower') {
+      const hipW = lh && rh ? Math.max(shoulderW * 0.72, Math.hypot(lh.x - rh.x, lh.y - rh.y)) : shoulderW * 0.85;
+      const w = Math.min(0.88, hipW * 1.45);
+      const h = Math.min(0.75, Math.max(w / safeAspect, torsoH * 1.1));
+      return {
+        cx: clamp01(hipMidX),
+        cy: clamp01(hipMidY + h * 0.42),
+        width: w,
+        height: h,
+        rotationDeg: rotDeg * 0.5,
+      };
+    }
+
+    // Upper garment aligned from slightly above shoulders to slightly below hips
+    const w = Math.min(0.92, shoulderW * 1.55);
+    const h = Math.min(0.78, Math.max(torsoH * 1.25, w / safeAspect));
+    return {
+      cx: clamp01((shoulderMidX + hipMidX) * 0.5),
+      cy: clamp01(shoulderMidY + torsoH * 0.48),
+      width: w,
+      height: h,
+      rotationDeg: rotDeg,
+    };
+  }
+
+  if (face) {
+    const fw = Math.max(0.10, face.right - face.left);
+    const fh = Math.max(0.10, face.bottom - face.top);
+    const fcx = (face.left + face.right) * 0.5;
+    if (category === 'lower') {
+      const w = Math.min(0.85, fw * 2.3);
+      const h = Math.min(0.65, w / safeAspect);
+      return { cx: clamp01(fcx), cy: clamp01(face.bottom + fh * 2.6), width: w, height: h, rotationDeg: 0 };
+    }
+    const w = Math.min(0.88, fw * 2.55);
+    const h = Math.min(0.68, w / safeAspect);
+    return { cx: clamp01(fcx), cy: clamp01(face.bottom + fh * 1.35), width: w, height: h, rotationDeg: 0 };
+  }
+
+  // Fallback studio center placement (OOTD board or unanchored photo)
+  if (category === 'lower') {
+    return { cx: 0.5, cy: 0.72, width: 0.46, height: Math.min(0.46 / safeAspect, 0.48), rotationDeg: 0 };
+  }
+  return { cx: 0.5, cy: 0.46, width: 0.54, height: Math.min(0.54 / safeAspect, 0.52), rotationDeg: 0 };
+}
+

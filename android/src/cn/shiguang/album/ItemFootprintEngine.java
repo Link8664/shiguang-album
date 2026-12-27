@@ -80,6 +80,10 @@ final class ItemFootprintEngine {
     private final ItemFootprintDb db;
     private final ItemFootprintEmbedder embedder;
     private final ItemFootprintPoseDetector poseDetector;
+    private final ItemFootprintFaceEngine faceEngine;
+    private final ItemFootprintGarmentSegmenter garmentSegmenter;
+    private final ItemFootprintPeopleStore peopleStore;
+    private final ItemFootprintPeopleController peopleController;
     private final File cacheDir;
     private final boolean offlineOnlyBuild;
     private final EventListener eventListener;
@@ -141,6 +145,9 @@ final class ItemFootprintEngine {
         this.db = new ItemFootprintDb(this.context);
         this.embedder = new ItemFootprintEmbedder(this.context);
         this.poseDetector = new ItemFootprintPoseDetector(this.context);
+        this.faceEngine = new ItemFootprintFaceEngine(this.context);
+        this.garmentSegmenter = new ItemFootprintGarmentSegmenter(this.context);
+        this.peopleStore = new ItemFootprintPeopleStore(this.db);
         this.cacheDir = new File(this.context.getCacheDir(), "item-footprints");
         if (!this.cacheDir.exists()) this.cacheDir.mkdirs();
         this.offlineOnlyBuild = offlineOnlyBuild;
@@ -152,6 +159,76 @@ final class ItemFootprintEngine {
             // Fall back to wall-clock time if timezone table is unavailable.
         }
         this.timeZones = tz;
+        this.peopleController = new ItemFootprintPeopleController(
+                this, this.db, this.peopleStore, this.faceEngine, this.garmentSegmenter, this.cacheDir);
+    }
+
+    ItemFootprintPeopleController people() {
+        return peopleController;
+    }
+
+    boolean isOfflineOnlyBuild() {
+        return offlineOnlyBuild;
+    }
+
+    JSONObject embedderMetadataJson() throws Exception {
+        return embedder.metadataJson();
+    }
+
+    JSONObject poseMetadataJson() throws Exception {
+        return poseDetector.metadataJson();
+    }
+
+    boolean isPoseAvailablePublic() {
+        return poseDetector.isAvailable();
+    }
+
+    ItemFootprintPoseDetector.PoseDetectionResult detectPosePublic(Bitmap uprightBitmap) {
+        return poseDetector.detectTorsos(uprightBitmap);
+    }
+
+    ItemFootprintEmbedder.EmbeddingResult embedCutoutBitmapPublic(Bitmap transparentCutout) {
+        return embedder.embedCutoutBitmap(transparentCutout);
+    }
+
+    Bitmap decodeUprightPublic(Uri uri, int maxEdge) throws IOException {
+        return decodeUpright(uri, maxEdge);
+    }
+
+    String checkDeviceGuardrailsPublic() {
+        return checkDeviceGuardrails();
+    }
+
+    void invalidateVectorIndexPublic() {
+        invalidateVectorIndex();
+    }
+
+    void emitEventPublic(String eventName, String json) {
+        if (eventListener != null) {
+            eventListener.onEvent(eventName, json);
+        }
+    }
+
+    TimeMeta resolveTimeMetaForAlbum(Long epochMs, boolean captured, Double lat, Double lon) {
+        return resolveTimeMeta(null, epochMs, captured, lat, lon, false);
+    }
+
+    JSONArray listItemsSummaryJson() throws Exception {
+        JSONArray itemsArray = new JSONArray();
+        for (ItemFootprintDb.ItemRow it : db.listItems()) {
+            JSONObject detail = getItemDetail(it.itemId);
+            ItemFootprintDb.RegionRow cov = it.coverRegionId != null ? db.getRegion(it.coverRegionId) : null;
+            itemsArray.put(new JSONObject()
+                    .put("itemId", it.itemId)
+                    .put("name", it.name)
+                    .put("coverRegionId", it.coverRegionId == null ? JSONObject.NULL : it.coverRegionId)
+                    .put("coverHasCutout", cov != null && cov.maskPath != null && !cov.maskPath.isEmpty())
+                    .put("category", cov != null ? cov.category : "upper")
+                    .put("createdAt", it.createdAt)
+                    .put("updatedAt", it.updatedAt)
+                    .put("stats", detail.getJSONObject("stats")));
+        }
+        return itemsArray;
     }
 
     ExecutorService rpcExecutor() {
@@ -822,6 +899,8 @@ final class ItemFootprintEngine {
                     .put("score", h.score)
                     .put("decision", h.decision == null ? JSONObject.NULL : h.decision)
                     .put("personTag", r.personTag)
+                    .put("category", r.category)
+                    .put("hasCutout", r.maskPath != null && !r.maskPath.isEmpty())
                     .put("quality", r.quality)
                     .put("source", r.source)
                     .put("note", r.note == null ? JSONObject.NULL : r.note));
@@ -1200,6 +1279,7 @@ final class ItemFootprintEngine {
         if (runningTask != null) {
             try { runningTask.get(); } catch (Exception ignored) { }
         }
+        peopleController.stopAllBackground();
         Set<String> pickerUris = db.clearAllAndReturnPickerUris();
         for (String raw : pickerUris) {
             try {
@@ -1220,6 +1300,8 @@ final class ItemFootprintEngine {
         }
         embedder.close();
         poseDetector.close();
+        faceEngine.close();
+        garmentSegmenter.close();
         emitScanEvent();
         return new JSONObject().put("cleared", true);
     }
@@ -1286,6 +1368,7 @@ final class ItemFootprintEngine {
         synchronized (scanLock) {
             cancelRequested = true;
         }
+        peopleController.close();
         scanExecutor.shutdownNow();
         rpcExecutor.shutdownNow();
         embedder.close();
@@ -1404,7 +1487,7 @@ final class ItemFootprintEngine {
         return null;
     }
 
-    private static final class TimeMeta {
+    static final class TimeMeta {
         final Long takenAt;
         final String localDate;
         final String timeSource;
@@ -1564,6 +1647,7 @@ final class ItemFootprintEngine {
                 .put("source", r.source)
                 .put("personTag", r.personTag)
                 .put("category", r.category)
+                .put("hasCutout", r.maskPath != null && !r.maskPath.isEmpty())
                 .put("quality", r.quality)
                 .put("note", r.note == null ? JSONObject.NULL : r.note)
                 .put("revision", r.revision);

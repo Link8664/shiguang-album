@@ -3,13 +3,16 @@ import assert from 'node:assert/strict';
 import {
   applyExifOrientationToBox,
   buildOfflineFootprintClusters,
+  clusterFaceSamples,
   combinedScore,
   computeContainRect,
   computeItemStats,
+  computeTryOnPlacement,
   dotProduct,
   expandBox,
   histogramIntersection,
   l2Normalize,
+  mapNormalizedBoxToCoverBox,
   normalizedPointToScreen,
   rankAndGroupCandidates,
   screenPointToNormalized,
@@ -257,4 +260,78 @@ test('重复入库幂等、未知日期不计跨度，以及单点离线散点�
   assert.equal(singleCluster[0].x, 0.5);
   assert.equal(singleCluster[0].y, 0.5);
 });
+
+test('cover 缩略图坐标映射：消除竖图与横图上框位视觉偏移', () => {
+  // 3:4 portrait photo in 1:1 square cover container -> visible Y is [0.125, 0.875]
+  const mapped = mapNormalizedBoxToCoverBox(
+    { left: 0.2, top: 0.5, right: 0.8, bottom: 0.875 },
+    3000,
+    4000,
+    1,
+  );
+  assert.ok(mapped);
+  assert.ok(Math.abs(mapped.left - 0.2) < 1e-6);
+  assert.ok(Math.abs(mapped.right - 0.8) < 1e-6);
+  assert.ok(Math.abs(mapped.top - 0.5) < 1e-6);
+  assert.ok(Math.abs(mapped.bottom - 1.0) < 1e-6);
+
+  // Box completely cropped outside top margin returns null
+  const clipped = mapNormalizedBoxToCoverBox(
+    { left: 0.2, top: 0.0, right: 0.8, bottom: 0.10 },
+    3000,
+    4000,
+    1,
+  );
+  assert.equal(clipped, null);
+});
+
+test('离线人脸聚类：同图互斥、保留人工绑定种子与自动聚类合并', () => {
+  const clusters = clusterFaceSamples([
+    // Person A (me) locked manually on p1, plus two auto faces on p2 and p3
+    { faceId: 'f1', photoId: 'p1', embedding: [1, 0, 0, 0], confidence: 0.95, manualClusterId: 'person_me' },
+    { faceId: 'f2', photoId: 'p2', embedding: [0.96, 0.28, 0, 0], confidence: 0.90 },
+    { faceId: 'f3', photoId: 'p3', embedding: [0.95, -0.31, 0, 0], confidence: 0.88 },
+    // Similar-looking face appearing in SAME photo p1 must NEVER merge into person_me
+    { faceId: 'f_same_photo', photoId: 'p1', embedding: [0.98, 0.2, 0, 0], confidence: 0.85 },
+    // Person B on p2 & p4
+    { faceId: 'f4', photoId: 'p2', embedding: [0, 1, 0, 0], confidence: 0.92 },
+    { faceId: 'f5', photoId: 'p4', embedding: [0.05, 0.998, 0, 0], confidence: 0.89 },
+  ]);
+
+  const me = clusters.find(c => c.clusterId === 'person_me');
+  assert.ok(me);
+  assert.deepEqual(me.faceIds.slice().sort(), ['f1', 'f2', 'f3']);
+  assert.ok(!me.faceIds.includes('f_same_photo'));
+
+  const personB = clusters.find(c => c.faceIds.includes('f4'));
+  assert.ok(personB);
+  assert.deepEqual(personB.faceIds.slice().sort(), ['f4', 'f5']);
+});
+
+test('离线 2D 试衣对齐：根据肩髋/人脸锚点正确定位上装、下装与配饰', () => {
+  const upper = computeTryOnPlacement('upper', {
+    leftShoulder: { x: 0.62, y: 0.34 },
+    rightShoulder: { x: 0.38, y: 0.34 },
+    leftHip: { x: 0.58, y: 0.62 },
+    rightHip: { x: 0.42, y: 0.62 },
+  }, 0.85);
+  assert.ok(Math.abs(upper.cx - 0.5) < 1e-4);
+  assert.ok(upper.cy > 0.40 && upper.cy < 0.56);
+  assert.ok(upper.width >= 0.35 && upper.height >= 0.32);
+
+  const lower = computeTryOnPlacement('lower', {
+    leftShoulder: { x: 0.62, y: 0.34 },
+    rightShoulder: { x: 0.38, y: 0.34 },
+    leftHip: { x: 0.58, y: 0.62 },
+    rightHip: { x: 0.42, y: 0.62 },
+  }, 0.75);
+  assert.ok(lower.cy > upper.cy);
+
+  const acc = computeTryOnPlacement('accessory', {
+    faceBox: { left: 0.4, top: 0.12, right: 0.6, bottom: 0.30 },
+  }, 1.5);
+  assert.ok(Math.abs(acc.cx - 0.5) < 1e-4);
+  assert.ok(acc.cy < 0.25);
+});
+
 

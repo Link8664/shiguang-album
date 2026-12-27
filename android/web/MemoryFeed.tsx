@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Calendar, Compass, Images, Layers, LayoutGrid, Map as MapIcon, MapPin,
-  Play, Route, Settings, Shuffle, Sparkles, SquareStack, Volume2, VolumeX,
+  Play, Route, Settings, Shirt, Shuffle, Sparkles, SquareStack, Volume2, VolumeX,
 } from 'lucide-react';
 import type { Photo } from '../../src/data';
 import { formatPhotoDate } from '../../src/lib/photos';
@@ -575,6 +575,7 @@ export default function MemoryFeed({
   onSwitchToCards,
   onOpenWall,
   onSettings,
+  onOpenWardrobe,
   onWeather,
   onHaptic,
   onCardReviewed,
@@ -593,6 +594,7 @@ export default function MemoryFeed({
   onSwitchToCards: () => void;
   onOpenWall: () => void;
   onSettings: () => void;
+  onOpenWardrobe?: () => void;
   onWeather: (photos: readonly Photo[]) => void;
   onHaptic?: (cue: CardHapticCue) => void;
   onCardReviewed?: () => void;
@@ -705,6 +707,18 @@ export default function MemoryFeed({
             </button>
           ))}
         </nav>
+
+        {onOpenWardrobe && (
+          <button
+            type="button"
+            className="memory-feed__icon-btn"
+            aria-label="人物与衣橱"
+            title="人物与衣橱"
+            onClick={onOpenWardrobe}
+          >
+            <Shirt size={18} strokeWidth={1.8} />
+          </button>
+        )}
 
         <button
           type="button"

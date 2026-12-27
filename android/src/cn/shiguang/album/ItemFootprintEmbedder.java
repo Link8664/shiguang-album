@@ -238,6 +238,110 @@ final class ItemFootprintEmbedder {
         }
     }
 
+    /**
+     * Embeds a transparent-background garment PNG cutout by compositing onto clean neutral gray
+     * (removing background distraction) and computing HSV color histogram strictly over opaque
+     * garment pixels (alpha >= 128).
+     */
+    EmbeddingResult embedCutoutBitmap(Bitmap transparentCutout) {
+        ensureLoaded();
+        synchronized (lock) {
+            if (interpreter == null || unavailableReason != null) {
+                throw new IllegalStateException(unavailableReason != null ? unavailableReason : "离线视觉模型不可用");
+            }
+            if (transparentCutout == null || transparentCutout.isRecycled()) {
+                throw new IllegalArgumentException("输入抠图位图无效");
+            }
+            int w = transparentCutout.getWidth();
+            int h = transparentCutout.getHeight();
+            ItemFootprintMath.LetterboxLayout layout = ItemFootprintMath.computeLetterbox(
+                    w, h, Math.min(inputWidth, inputHeight));
+
+            // 1. Render cutout scaled onto transparent scratch to isolate opaque garment pixels for HSV.
+            int[] alphaScratch = new int[inputWidth * inputHeight];
+            Bitmap alphaBmp = Bitmap.createBitmap(inputWidth, inputHeight, Bitmap.Config.ARGB_8888);
+            try {
+                Canvas ac = new Canvas(alphaBmp);
+                Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
+                ac.drawBitmap(transparentCutout,
+                        new Rect(0, 0, w, h),
+                        new Rect(layout.contentLeft, layout.contentTop, layout.contentRight(), layout.contentBottom()),
+                        paint);
+                alphaBmp.getPixels(alphaScratch, 0, inputWidth, 0, 0, inputWidth, inputHeight);
+            } finally {
+                alphaBmp.recycle();
+            }
+
+            // 2. Composite onto neutral gray (128) for clean neural embedding + collect opaque HSV.
+            float[] hist = new float[ItemFootprintMath.HISTOGRAM_BINS];
+            int opaqueCount = 0;
+            inputBuffer.rewind();
+            float invStd = 1.0f / normStd;
+            for (int i = 0; i < alphaScratch.length; i++) {
+                int argb = alphaScratch[i];
+                int a = (argb >>> 24) & 0xFF;
+                int r, g, b;
+                if (a >= 250) {
+                    r = (argb >>> 16) & 0xFF;
+                    g = (argb >>> 8) & 0xFF;
+                    b = argb & 0xFF;
+                } else if (a <= 5) {
+                    r = ItemFootprintMath.NEUTRAL_GRAY;
+                    g = ItemFootprintMath.NEUTRAL_GRAY;
+                    b = ItemFootprintMath.NEUTRAL_GRAY;
+                } else {
+                    float fa = a / 255f;
+                    float invA = 1f - fa;
+                    r = Math.round(((argb >>> 16) & 0xFF) * fa + ItemFootprintMath.NEUTRAL_GRAY * invA);
+                    g = Math.round(((argb >>> 8) & 0xFF) * fa + ItemFootprintMath.NEUTRAL_GRAY * invA);
+                    b = Math.round((argb & 0xFF) * fa + ItemFootprintMath.NEUTRAL_GRAY * invA);
+                }
+                inputBuffer.putFloat((r - normMean) * invStd);
+                inputBuffer.putFloat((g - normMean) * invStd);
+                inputBuffer.putFloat((b - normMean) * invStd);
+
+                if (a >= 128) {
+                    int max = Math.max(r, Math.max(g, b));
+                    int min = Math.min(r, Math.min(g, b));
+                    float v = max / 255f;
+                    float delta = (max - min) / 255f;
+                    float s = max == 0 ? 0f : delta / v;
+                    if (s < 0.16f) {
+                        hist[48 + Math.min(15, (int) (v * 16f))] += 1f;
+                    } else {
+                        float hue;
+                        if (max == r) {
+                            hue = 60f * (((g - b) / 255f) / delta);
+                            if (hue < 0f) hue += 360f;
+                        } else if (max == g) {
+                            hue = 60f * (((b - r) / 255f) / delta + 2f);
+                        } else {
+                            hue = 60f * (((r - g) / 255f) / delta + 4f);
+                        }
+                        int hBin = Math.min(11, Math.max(0, (int) (hue / 30f)));
+                        int sBin = s < 0.50f ? 0 : 1;
+                        int vBin = v < 0.50f ? 0 : 1;
+                        hist[hBin * 4 + sBin * 2 + vBin] += 1f;
+                    }
+                    opaqueCount++;
+                }
+            }
+            if (opaqueCount > 0) {
+                float inv = 1f / opaqueCount;
+                for (int i = 0; i < hist.length; i++) hist[i] *= inv;
+            }
+            inputBuffer.rewind();
+
+            float[][] rawOutput = new float[1][outputDim];
+            long startNs = SystemClock.elapsedRealtimeNanos();
+            interpreter.run(inputBuffer, rawOutput);
+            long elapsedMs = Math.max(1L, (SystemClock.elapsedRealtimeNanos() - startNs) / 1_000_000L);
+
+            float[] unit = ItemFootprintMath.l2Normalize(rawOutput[0]);
+            return new EmbeddingResult(unit, hist, outputDim, elapsedMs);
+        }
+    }
+
     void close() {
         synchronized (lock) {
             if (interpreter != null) {

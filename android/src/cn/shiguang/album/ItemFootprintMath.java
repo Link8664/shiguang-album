@@ -339,60 +339,74 @@ final class ItemFootprintMath {
 
     /**
      * Generates an upper-body torso bounding box from MediaPipe 33-keypoint pose landmarks:
-     * 11 = left_shoulder, 12 = right_shoulder, 23 = left_hip, 24 = right_hip.
-     * Rules per design doc Section 3.2:
-     * - Full torso: expand left/right by 15% of shoulder width, top by 10% of torso height, bottom by 5%.
-     * - Half-body (hips missing/unreliable): estimate downward 1.2x shoulder width, mark low_confidence.
-     * - Unreliable shoulders or tiny box: return null (or needs_review).
+     * 0 = nose, 11 = left_shoulder, 12 = right_shoulder, 23 = left_hip, 24 = right_hip.
+     * Enforces strict visibility AND presence + anatomical head-above-shoulders / shoulder-above-hips
+     * checks so illustrations, trees, aquariums, and bottles are rejected.
      */
     static TorsoCandidate torsoFromLandmarks(Landmark[] landmarks, float posePresence) {
-        if (landmarks == null || landmarks.length < 25 || posePresence < 0.45f) return null;
+        if (landmarks == null || landmarks.length < 25 || posePresence < 0.62f) return null;
+        Landmark nose = landmarks[0];
         Landmark ls = landmarks[11];
         Landmark rs = landmarks[12];
         Landmark lh = landmarks[23];
         Landmark rh = landmarks[24];
-        if (!isReliable(ls, 0.45f) || !isReliable(rs, 0.45f)) {
+        if (!isReliable(ls, 0.58f) || !isReliable(rs, 0.58f)) {
             return null;
         }
         float shoulderW = (float) Math.hypot(ls.x - rs.x, ls.y - rs.y);
-        if (shoulderW < 0.03f) {
+        if (shoulderW < 0.055f || shoulderW > 0.92f) {
             return null;
         }
-        boolean leftHipOk = isReliable(lh, 0.40f);
-        boolean rightHipOk = isReliable(rh, 0.40f);
+        // Require shoulders not absurdly tilted (> 50 deg) and at least one facial landmark above shoulders
+        float shoulderTilt = Math.abs(ls.y - rs.y) / Math.max(1e-4f, Math.abs(ls.x - rs.x));
+        if (shoulderTilt > 1.25f) return null;
+
+        boolean hasHead = isReliable(nose, 0.50f)
+                || (landmarks.length > 8 && (isReliable(landmarks[2], 0.50f) || isReliable(landmarks[5], 0.50f)));
         float minShoulderX = Math.min(ls.x, rs.x);
         float maxShoulderX = Math.max(ls.x, rs.x);
         float minShoulderY = Math.min(ls.y, rs.y);
         float maxShoulderY = Math.max(ls.y, rs.y);
+        float avgShoulderY = (ls.y + rs.y) * 0.5f;
+        if (hasHead && isReliable(nose, 0.50f)) {
+            // Nose must be above shoulders (within normal upright range)
+            if (nose.y > maxShoulderY + shoulderW * 0.15f) return null;
+        }
+
+        boolean leftHipOk = isReliable(lh, 0.50f) && lh.y > avgShoulderY + shoulderW * 0.25f;
+        boolean rightHipOk = isReliable(rh, 0.50f) && rh.y > avgShoulderY + shoulderW * 0.25f;
+        // If neither hips nor head are reliably visible, reject hallucinated pose
+        if (!hasHead && !(leftHipOk && rightHipOk)) return null;
 
         float rawL, rawT, rawR, rawB;
         boolean halfBody = false;
         if (leftHipOk && rightHipOk) {
             rawL = Math.min(minShoulderX, Math.min(lh.x, rh.x));
             rawR = Math.max(maxShoulderX, Math.max(lh.x, rh.x));
-            rawT = Math.min(minShoulderY, Math.min(lh.y, rh.y));
-            rawB = Math.max(maxShoulderY, Math.max(lh.y, rh.y));
-            if (rawB - rawT < shoulderW * 0.35f) {
+            rawT = minShoulderY;
+            rawB = Math.max(lh.y, rh.y);
+            if (rawB - rawT < shoulderW * 0.45f) {
                 halfBody = true;
-                rawB = maxShoulderY + shoulderW * 1.2f;
+                rawB = maxShoulderY + shoulderW * 1.15f;
             }
         } else if (leftHipOk || rightHipOk) {
             Landmark hip = leftHipOk ? lh : rh;
             rawL = Math.min(minShoulderX, hip.x);
             rawR = Math.max(maxShoulderX, hip.x);
             rawT = minShoulderY;
-            rawB = Math.max(hip.y, maxShoulderY + shoulderW * 0.9f);
+            rawB = Math.max(hip.y, maxShoulderY + shoulderW * 0.95f);
             halfBody = true;
         } else {
-            // Half-body photo: estimate torso box downward ~1.2x shoulder width, flagged low_confidence.
+            // Half-body portrait: shoulders visible near bottom of frame; reject face-only close-ups
+            if (minShoulderY > 0.90f) return null;
             halfBody = true;
             rawL = minShoulderX;
             rawR = maxShoulderX;
             rawT = minShoulderY;
-            rawB = maxShoulderY + shoulderW * 1.2f;
+            rawB = maxShoulderY + shoulderW * 1.15f;
         }
 
-        float torsoH = Math.max(0.03f, rawB - rawT);
+        float torsoH = Math.max(0.04f, rawB - rawT);
         float expandX = shoulderW * 0.15f;
         float expandTop = torsoH * 0.10f;
         float expandBottom = torsoH * 0.05f;
@@ -402,12 +416,12 @@ final class ItemFootprintMath {
                 clamp01(rawR + expandX),
                 clamp01(rawB + expandBottom));
 
-        if (box.width() < 0.045f || box.height() < 0.045f) {
-            return new TorsoCandidate(box, "needs_review", posePresence, "检测框过小，请手工微调");
+        if (box.width() < 0.06f || box.height() < 0.06f) {
+            return null;
         }
-        float conf = Math.min(posePresence, (ls.visibility + rs.visibility) * 0.5f);
+        float conf = Math.min(posePresence, Math.min(ls.visibility, rs.visibility));
         if (halfBody) {
-            return new TorsoCandidate(box, "low_confidence", conf * 0.75f, "半身照按肩宽估算，确认前不计入足迹");
+            return new TorsoCandidate(box, "low_confidence", conf * 0.80f, "半身照按肩宽估算");
         }
         return new TorsoCandidate(box, "ok", conf, "自动躯干检测");
     }
@@ -415,8 +429,8 @@ final class ItemFootprintMath {
     private static boolean isReliable(Landmark lm, float minScore) {
         if (lm == null) return false;
         if (Float.isNaN(lm.x) || Float.isNaN(lm.y)) return false;
-        if (lm.x < -0.1f || lm.x > 1.1f || lm.y < -0.1f || lm.y > 1.1f) return false;
-        return Math.max(lm.visibility, lm.presence) >= minScore;
+        if (lm.x < -0.05f || lm.x > 1.05f || lm.y < -0.05f || lm.y > 1.05f) return false;
+        return lm.visibility >= minScore && lm.presence >= minScore;
     }
 
     /** Flag heavy overlap (> 0.65 IoU) between multiple detected torsos in a group photo. */
@@ -434,7 +448,7 @@ final class ItemFootprintMath {
                 }
             }
             if (heavyOverlap && "ok".equals(c.quality)) {
-                out.add(new TorsoCandidate(c.box, "needs_review", c.confidence, "多人躯干重叠严重，建议核对框选"));
+                out.add(new TorsoCandidate(c.box, "needs_review", c.confidence, "多人躯干重叠严重"));
             } else {
                 out.add(c);
             }
@@ -469,4 +483,289 @@ final class ItemFootprintMath {
         }
         return anchors.toArray(new float[anchors.size()][]);
     }
+
+    /**
+     * Exact BlazeFace Full-Range 192x192 SSD 2304 anchors:
+     * num_layers=1, stride=4 -> 48x48 grid, 1 anchor per cell (interpolated_scale_aspect_ratio=0.0).
+     */
+    static float[][] generateBlazeFace2304Anchors() {
+        int grid = 48; // 192 / 4
+        float[][] anchors = new float[grid * grid][2];
+        int idx = 0;
+        for (int y = 0; y < grid; y++) {
+            float cy = (y + 0.5f) / grid;
+            for (int x = 0; x < grid; x++) {
+                anchors[idx][0] = (x + 0.5f) / grid;
+                anchors[idx][1] = cy;
+                idx++;
+            }
+        }
+        return anchors;
+    }
+
+    static final class FaceSample {
+        final String faceId;
+        final String photoId;
+        final float[] embedding; // L2-normalized
+        final float confidence;
+        final String manualClusterId; // non-null if manually locked to a cluster
+
+        FaceSample(String faceId, String photoId, float[] embedding, float confidence, String manualClusterId) {
+            this.faceId = faceId;
+            this.photoId = photoId;
+            this.embedding = embedding;
+            this.confidence = confidence;
+            this.manualClusterId = manualClusterId;
+        }
+    }
+
+    static final class FaceClusterResult {
+        final String clusterId;
+        final List<String> faceIds;
+        final float[] centroid;
+        final boolean manualSeed;
+
+        FaceClusterResult(String clusterId, List<String> faceIds, float[] centroid, boolean manualSeed) {
+            this.clusterId = clusterId;
+            this.faceIds = faceIds;
+            this.centroid = centroid;
+            this.manualSeed = manualSeed;
+        }
+    }
+
+    private static final class MutableFaceCluster {
+        final String clusterId;
+        final List<String> faceIds = new ArrayList<String>();
+        final Set<String> photoIds = new HashSet<String>();
+        final float[] sum;
+        float[] centroid;
+        final boolean manualSeed;
+
+        MutableFaceCluster(String clusterId, int dim, boolean manualSeed) {
+            this.clusterId = clusterId;
+            this.sum = new float[dim];
+            this.centroid = new float[dim];
+            this.manualSeed = manualSeed;
+        }
+
+        void add(FaceSample s) {
+            faceIds.add(s.faceId);
+            photoIds.add(s.photoId);
+            for (int i = 0; i < sum.length; i++) sum[i] += s.embedding[i];
+            recomputeCentroid();
+        }
+
+        void absorb(MutableFaceCluster other) {
+            faceIds.addAll(other.faceIds);
+            photoIds.addAll(other.photoIds);
+            for (int i = 0; i < sum.length; i++) sum[i] += other.sum[i];
+            recomputeCentroid();
+        }
+
+        void recomputeCentroid() {
+            double normSq = 0d;
+            for (int i = 0; i < sum.length; i++) normSq += (double) sum[i] * (double) sum[i];
+            double norm = Math.sqrt(normSq);
+            if (norm <= 1e-12d) return;
+            for (int i = 0; i < sum.length; i++) centroid[i] = (float) (sum[i] / norm);
+        }
+    }
+
+    /**
+     * Offline centroid-verified face clustering:
+     * - Preserves manually assigned / named clusters as fixed seeds.
+     * - Enforces same-photo mutual exclusion (two faces in one photo are never the same person).
+     * - Merges compatible auto clusters whose centroids exceed mergeThreshold.
+     */
+    static List<FaceClusterResult> clusterFaceSamples(
+            List<FaceSample> samples,
+            float assignThreshold,
+            float mergeThreshold) {
+        if (samples == null || samples.isEmpty()) return Collections.emptyList();
+        int dim = 0;
+        List<FaceSample> valid = new ArrayList<FaceSample>(samples.size());
+        for (FaceSample s : samples) {
+            if (s == null || s.embedding == null || s.embedding.length == 0) continue;
+            if (dim == 0) dim = s.embedding.length;
+            if (s.embedding.length != dim) continue;
+            valid.add(s);
+        }
+        if (valid.isEmpty() || dim == 0) return Collections.emptyList();
+
+        Map<String, MutableFaceCluster> manualMap = new LinkedHashMap<String, MutableFaceCluster>();
+        List<FaceSample> autoSamples = new ArrayList<FaceSample>();
+        for (FaceSample s : valid) {
+            if (s.manualClusterId != null && !s.manualClusterId.isEmpty()) {
+                MutableFaceCluster c = manualMap.get(s.manualClusterId);
+                if (c == null) {
+                    c = new MutableFaceCluster(s.manualClusterId, dim, true);
+                    manualMap.put(s.manualClusterId, c);
+                }
+                c.add(s);
+            } else {
+                autoSamples.add(s);
+            }
+        }
+
+        Collections.sort(autoSamples, new Comparator<FaceSample>() {
+            @Override public int compare(FaceSample a, FaceSample b) {
+                int cmp = Float.compare(b.confidence, a.confidence);
+                return cmp != 0 ? cmp : a.faceId.compareTo(b.faceId);
+            }
+        });
+
+        List<MutableFaceCluster> clusters = new ArrayList<MutableFaceCluster>(manualMap.values());
+        int seq = 1;
+        for (FaceSample s : autoSamples) {
+            MutableFaceCluster best = null;
+            float bestSim = assignThreshold;
+            for (MutableFaceCluster c : clusters) {
+                if (c.photoIds.contains(s.photoId)) continue;
+                float sim = dotProduct(s.embedding, 0, c.centroid, 0, dim);
+                if (sim > bestSim) {
+                    bestSim = sim;
+                    best = c;
+                }
+            }
+            if (best != null) {
+                best.add(s);
+            } else {
+                MutableFaceCluster nc = new MutableFaceCluster("auto_" + (seq++), dim, false);
+                nc.add(s);
+                clusters.add(nc);
+            }
+        }
+
+        boolean merged = true;
+        int mergeGuard = 0;
+        while (merged && mergeGuard++ < 4000) {
+            merged = false;
+            int bestI = -1;
+            int bestJ = -1;
+            float bestSim = mergeThreshold;
+            int n = clusters.size();
+            for (int i = 0; i < n; i++) {
+                MutableFaceCluster a = clusters.get(i);
+                for (int j = i + 1; j < n; j++) {
+                    MutableFaceCluster b = clusters.get(j);
+                    if (a.manualSeed && b.manualSeed) continue;
+                    boolean overlap = false;
+                    for (String pid : b.photoIds) {
+                        if (a.photoIds.contains(pid)) {
+                            overlap = true;
+                            break;
+                        }
+                    }
+                    if (overlap) continue;
+                    float sim = dotProduct(a.centroid, 0, b.centroid, 0, dim);
+                    if (sim > bestSim) {
+                        bestSim = sim;
+                        bestI = i;
+                        bestJ = j;
+                    }
+                }
+            }
+            if (bestI >= 0 && bestJ >= 0) {
+                MutableFaceCluster keep = clusters.get(bestI);
+                MutableFaceCluster drop = clusters.get(bestJ);
+                if (!keep.manualSeed && drop.manualSeed) {
+                    keep = clusters.get(bestJ);
+                    drop = clusters.get(bestI);
+                    clusters.remove(bestI);
+                } else {
+                    clusters.remove(bestJ);
+                }
+                keep.absorb(drop);
+                merged = true;
+            }
+        }
+
+        Collections.sort(clusters, new Comparator<MutableFaceCluster>() {
+            @Override public int compare(MutableFaceCluster a, MutableFaceCluster b) {
+                int cmp = Integer.compare(b.faceIds.size(), a.faceIds.size());
+                return cmp != 0 ? cmp : a.clusterId.compareTo(b.clusterId);
+            }
+        });
+
+        List<FaceClusterResult> results = new ArrayList<FaceClusterResult>(clusters.size());
+        for (MutableFaceCluster c : clusters) {
+            results.add(new FaceClusterResult(c.clusterId, c.faceIds, c.centroid, c.manualSeed));
+        }
+        return results;
+    }
+
+    /** Softmax over 6 semantic classes: 0=bg, 1=hair, 2=body-skin, 3=face-skin, 4=clothes, 5=others. */
+    static void softmax6(float[] logits, int offset, float[] outProbs) {
+        float max = logits[offset];
+        for (int c = 1; c < 6; c++) {
+            if (logits[offset + c] > max) max = logits[offset + c];
+        }
+        float sum = 0f;
+        for (int c = 0; c < 6; c++) {
+            float e = (float) Math.exp(Math.max(-60f, Math.min(60f, logits[offset + c] - max)));
+            outProbs[c] = e;
+            sum += e;
+        }
+        float inv = sum > 1e-12f ? (1f / sum) : (1f / 6f);
+        for (int c = 0; c < 6; c++) outProbs[c] *= inv;
+    }
+
+    /**
+     * Retains only the connected component(s) of a binary mask that touch or lie closest to the
+     * target anchor point (ax, ay) in [0..w-1, 0..h-1], preventing neighboring people's garments
+     * in group photos from leaking into the cutout.
+     */
+    static byte[] keepTargetComponent(byte[] mask, int w, int h, int seedX, int seedY, int minPixels) {
+        byte[] out = new byte[w * h];
+        if (mask == null || mask.length < w * h || w <= 0 || h <= 0) return out;
+        int sx = Math.max(0, Math.min(w - 1, seedX));
+        int sy = Math.max(0, Math.min(h - 1, seedY));
+
+        int[] labels = new int[w * h];
+        int[] queue = new int[w * h];
+        int bestLabel = 0;
+        double bestScore = Double.MAX_VALUE;
+        int bestSize = 0;
+        int curLabel = 0;
+
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                int idx = y * w + x;
+                if (mask[idx] == 0 || labels[idx] != 0) continue;
+                curLabel++;
+                int head = 0;
+                int tail = 0;
+                queue[tail++] = idx;
+                labels[idx] = curLabel;
+                int count = 0;
+                double minDistSq = Double.MAX_VALUE;
+                while (head < tail) {
+                    int p = queue[head++];
+                    int px = p % w;
+                    int py = p / w;
+                    count++;
+                    double dsq = (double) (px - sx) * (px - sx) + (double) (py - sy) * (py - sy);
+                    if (dsq < minDistSq) minDistSq = dsq;
+                    if (px > 0 && mask[p - 1] != 0 && labels[p - 1] == 0) { labels[p - 1] = curLabel; queue[tail++] = p - 1; }
+                    if (px + 1 < w && mask[p + 1] != 0 && labels[p + 1] == 0) { labels[p + 1] = curLabel; queue[tail++] = p + 1; }
+                    if (py > 0 && mask[p - w] != 0 && labels[p - w] == 0) { labels[p - w] = curLabel; queue[tail++] = p - w; }
+                    if (py + 1 < h && mask[p + w] != 0 && labels[p + w] == 0) { labels[p + w] = curLabel; queue[tail++] = p + w; }
+                }
+                if (count < minPixels) continue;
+                // Prefer component touching the seed (minDistSq == 0) and larger size
+                double score = Math.sqrt(minDistSq) - Math.min(20.0, Math.sqrt(count) * 0.25);
+                if (score < bestScore) {
+                    bestScore = score;
+                    bestLabel = curLabel;
+                    bestSize = count;
+                }
+            }
+        }
+        if (bestLabel == 0 || bestSize < minPixels) return out;
+        for (int i = 0; i < w * h; i++) {
+            if (labels[i] == bestLabel) out[i] = 1;
+        }
+        return out;
+    }
 }
+

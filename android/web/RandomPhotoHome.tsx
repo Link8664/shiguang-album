@@ -1,5 +1,5 @@
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowLeft, GalleryVerticalEnd, Images, Map, Route, Settings, Shuffle } from 'lucide-react';
+import { ArrowDown, ArrowLeft, GalleryVerticalEnd, Images, Map, Route, Settings, Shirt, Shuffle } from 'lucide-react';
 import type { Photo } from '../../src/data';
 import { formatPhotoDate } from '../../src/lib/photos';
 import DayPoetry from './DayPoetry';
@@ -38,7 +38,7 @@ function readHomeMode(): RandomHomeMode {
 }
 
 export default function RandomPhotoHome({ source, catalog, filter, skin, preferredMode, detailsFor, poemFor, showPlace, emptyLabel, hidden, exiting, blocked, reducedMotion,
-  excludedIds = emptyExcluded, onPhoto, onMap, onTrail, onHaptic, onSettings, onWeather, onCardReviewed }: {
+  excludedIds = emptyExcluded, onPhoto, onMap, onTrail, onHaptic, onSettings, onOpenWardrobe, onWeather, onCardReviewed }: {
   source: readonly Photo[];
   catalog: MemoryDays & { places: MemoryGroup[] };
   filter: string;
@@ -58,6 +58,7 @@ export default function RandomPhotoHome({ source, catalog, filter, skin, preferr
   onTrail?: (focusPhoto?: Photo) => void;
   onHaptic?: (cue: CardHapticCue) => void;
   onSettings: () => void;
+  onOpenWardrobe?: () => void;
   onWeather: (photos: readonly Photo[]) => void;
   onCardReviewed?: () => void;
 }) {
@@ -264,6 +265,17 @@ export default function RandomPhotoHome({ source, catalog, filter, skin, preferr
         {wall && <button type="button" className="random-photo-home__settings" aria-label={tx(locale, 'home.map')} onClick={() => onMap(activeGroup?.photos[0] ?? selected)}>
           <Map size={20} strokeWidth={1.65}/>
         </button>}
+        {onOpenWardrobe && (
+          <button
+            type="button"
+            className="random-photo-home__settings"
+            aria-label="人物与衣橱"
+            title="人物与衣橱"
+            onClick={onOpenWardrobe}
+          >
+            <Shirt size={20} strokeWidth={1.7}/>
+          </button>
+        )}
         <button type="button" className="random-photo-home__settings" aria-label={tx(locale, 'chooser.openSettings')} onClick={onSettings}>
           <Settings size={21} strokeWidth={1.65}/>
         </button>
@@ -291,6 +303,7 @@ export default function RandomPhotoHome({ source, catalog, filter, skin, preferr
         onSwitchToCards={() => switchHomeMode('cards')}
         onOpenWall={openWall}
         onSettings={onSettings}
+        onOpenWardrobe={onOpenWardrobe}
         onWeather={onWeather}
         onHaptic={onHaptic}
         onCardReviewed={onCardReviewed}

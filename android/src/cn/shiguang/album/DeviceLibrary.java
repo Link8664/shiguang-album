@@ -1563,6 +1563,56 @@ final class DeviceLibrary {
                 hasGps, lat, lon, photo.albumName);
     }
 
+    /** Returns up to `limit` (0 = all) local non-video photo snapshots sorted newest-first. */
+    List<ItemPhotoSnapshot> listItemPhotoSnapshots(int limit) throws Exception {
+        long requestGeneration = currentGeneration();
+        Catalog current = catalogFor(requestGeneration);
+        List<Photo> images = new ArrayList<Photo>(current.photosById.size());
+        for (Photo p : current.photosById.values()) {
+            if (p != null && !p.isVideo && isPhotoId(p.id)) {
+                images.add(p);
+            }
+        }
+        Collections.sort(images, new Comparator<Photo>() {
+            @Override public int compare(Photo a, Photo b) {
+                int cmp = Long.compare(b.takenAt, a.takenAt);
+                return cmp != 0 ? cmp : a.id.compareTo(b.id);
+            }
+        });
+        int count = (limit > 0 && limit < images.size()) ? limit : images.size();
+        List<Photo> selected = images.subList(0, count);
+        boolean canGps = hasPermission(Manifest.permission.ACCESS_MEDIA_LOCATION);
+        Map<String, PhotoLocationCache.Location> locMap = new HashMap<String, PhotoLocationCache.Location>();
+        if (canGps && !selected.isEmpty()) {
+            int chunk = 500;
+            for (int i = 0; i < selected.size(); i += chunk) {
+                List<Photo> sub = selected.subList(i, Math.min(selected.size(), i + chunk));
+                locMap.putAll(cachedLocations(sub));
+            }
+        }
+        ensureActive(requestGeneration);
+        List<ItemPhotoSnapshot> out = new ArrayList<ItemPhotoSnapshot>(selected.size());
+        for (Photo photo : selected) {
+            String revision = photo.identity != null
+                    ? (photo.identity.mediaVersion + ":" + photo.identity.changeToken)
+                    : ("t:" + photo.takenAt);
+            boolean hasGps = false;
+            double lat = 0d;
+            double lon = 0d;
+            if (canGps && photo.identity != null) {
+                PhotoLocationCache.Location loc = locMap.get(photo.identity.key());
+                if (loc != null && loc.hasGps) {
+                    hasGps = true;
+                    lat = loc.latitude;
+                    lon = loc.longitude;
+                }
+            }
+            out.add(new ItemPhotoSnapshot(photo.id, photo.uri, revision, photo.takenAt, photo.captured,
+                    hasGps, lat, lon, photo.albumName));
+        }
+        return out;
+    }
+
     static final class WidgetMeta {
         final List<WidgetAlbumOption> albums;
         final List<Integer> years;

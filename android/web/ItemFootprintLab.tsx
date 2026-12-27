@@ -1,40 +1,44 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Activity, AlertTriangle, ArrowLeft, Check, CheckCircle2, ChevronDown, ChevronRight,
-  Clock, Copy, Cpu, Crop, Eye, FolderPlus, HelpCircle, Image as ImageIcon, Layers,
-  MapPin, Pause, Play, Plus, RefreshCw, Search, ShieldAlert, Sliders, Sparkles,
-  Square, Trash2, Undo2, X, XCircle, ZoomIn,
+  AlertTriangle, ArrowLeft, Check, CheckCircle2, ChevronDown, ChevronRight,
+  Clock, Edit3, Eye, EyeOff, FolderInput, MapPin, Merge, Pause, Play, Plus,
+  RefreshCw, Search, Settings, Shirt, Sparkles, Trash2, Undo2, User, UserCheck,
+  Users, X, XCircle,
 } from 'lucide-react';
 import type { Photo } from '../../src/data';
 import {
   buildOfflineFootprintClusters,
   computeItemStats,
+  mapNormalizedBoxToCoverBox,
   rankAndGroupCandidates,
   type CandidateRegion,
   type ConfirmedRecord,
-  type PersonTag,
-  type ScoringMode,
 } from '../../src/lib/itemFootprint';
 import {
-  formatBytes,
   invokeItemFootprint,
   isItemFootprintSupported,
   labCropUrl,
+  labCutoutUrl,
+  labFaceUrl,
   labPhotoUrl,
   labThumbUrl,
-  type BenchmarkResult,
+  type FaceScanStatus,
   type LabItemDetail,
   type LabPhoto,
-  type LabRegion,
-  type ScanStatus,
+  type PeopleOverview,
+  type PersonCluster,
+  type PersonDetailResponse,
+  type PersonPhotoFace,
   type SearchResponse,
-  type WorkspaceState,
+  type WardrobeCutout,
+  type WardrobeScanStatus,
 } from './itemFootprintApi';
 import ItemFootprintCropper from './ItemFootprintCropper';
+import ItemFootprintTryOn from './ItemFootprintTryOn';
 import './itemFootprint.css';
 
-type LabTab = 'photos' | 'search' | 'items' | 'diagnostics';
-type ItemDetailTab = 'timeline' | 'footprint' | 'compare' | 'reviewed';
+type MainTab = 'people' | 'wardrobe' | 'tryon';
+type ItemDetailTab = 'timeline' | 'footprint' | 'compare';
 
 export type ItemFootprintLaunchTarget = {
   photoId: string;
@@ -49,6 +53,18 @@ type ItemFootprintLabProps = {
   onOpenOriginalPhoto?: (photoId: string) => void;
 };
 
+function categoryLabel(cat: string): string {
+  if (cat === 'lower') return '下装';
+  if (cat === 'accessory') return '配饰';
+  return '上装';
+}
+
+function personDisplayName(p: PersonCluster): string {
+  if (p.name && p.name.trim()) return p.name.trim();
+  if (p.isMe) return '我';
+  return '未命名人物';
+}
+
 export default function ItemFootprintLab({
   path,
   albumPhotos,
@@ -57,229 +73,460 @@ export default function ItemFootprintLab({
   onOpenOriginalPhoto,
 }: ItemFootprintLabProps) {
   const supported = isItemFootprintSupported();
-  const [tab, setTab] = useState<LabTab>('photos');
-  const [workspace, setWorkspace] = useState<WorkspaceState | null>(null);
+  const [tab, setTab] = useState<MainTab>('people');
+  const [overview, setOverview] = useState<PeopleOverview | null>(null);
+  const [ignoredPeople, setIgnoredPeople] = useState<PersonCluster[]>([]);
+  const [showIgnored, setShowIgnored] = useState(false);
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
-
-  // Album selection modal (reusing Shiguang's already-loaded album photos)
-  const [albumPickerOpen, setAlbumPickerOpen] = useState(false);
-  const [selectedAlbumIds, setSelectedAlbumIds] = useState<Set<string>>(() => new Set());
   const [importing, setImporting] = useState(false);
 
-  // Scan controls
-  const [autoPose, setAutoPose] = useState(true);
-  const [photoFilter, setPhotoFilter] = useState<'all' | 'searchable' | 'needs_input' | 'skipped'>('all');
-  const [reasonsOpen, setReasonsOpen] = useState(false);
+  // Person detail state
+  const [personDetail, setPersonDetail] = useState<PersonDetailResponse | null>(null);
+  const [loadingPerson, setLoadingPerson] = useState(false);
+  const [editingPersonName, setEditingPersonName] = useState(false);
+  const [personNameInput, setPersonNameInput] = useState('');
+  const [organizeMode, setOrganizeMode] = useState(false);
+  const [selectedFaceIds, setSelectedFaceIds] = useState<Set<string>>(() => new Set());
+  const [moveTargetModal, setMoveTargetModal] = useState<'faces' | 'merge' | null>(null);
 
-  // Cropper & M0 batch continuous cropping queue
-  const [cropperState, setCropperState] = useState<{
-    photo: LabPhoto;
-    initialRegionId?: string | null;
-    initialTouch?: { x: number; y: number } | null;
-    batchIds?: string[];
-    batchIndex?: number;
-  } | null>(null);
+  // Wardrobe state
+  const [wardrobePersonFilter, setWardrobePersonFilter] = useState<string>('all');
+  const [wardrobeCatFilter, setWardrobeCatFilter] = useState<'all' | 'upper' | 'lower' | 'accessory'>('all');
+  const [cutouts, setCutouts] = useState<WardrobeCutout[]>([]);
+  const [cutoutsHasMore, setCutoutsHasMore] = useState(false);
+  const [loadingWardrobe, setLoadingWardrobe] = useState(false);
 
-  // Search state
-  const [searchResult, setSearchResult] = useState<SearchResponse | null>(null);
-  const [searching, setSearching] = useState(false);
-  const [scoringMode, setScoringMode] = useState<ScoringMode>('visual_color');
-  const [groupByDay, setGroupByDay] = useState(true);
-  const [excludeSameDate, setExcludeSameDate] = useState(false);
-  const [personFilter, setPersonFilter] = useState<'all' | 'me'>('all');
-  const [thumbView, setThumbView] = useState<'crop' | 'full'>('crop');
-  const [cardViewOverride, setCardViewOverride] = useState<Record<string, 'crop' | 'full'>>({});
-  const [expandedDays, setExpandedDays] = useState<Record<string, boolean>>({});
-  const [selectedAltRegion, setSelectedAltRegion] = useState<Record<string, string>>({});
+  // Selected cutout -> quick detail & similar finder
+  const [activeCutout, setActiveCutout] = useState<WardrobeCutout | null>(null);
+  const [similarSearch, setSimilarSearch] = useState<SearchResponse | null>(null);
+  const [searchingSimilar, setSearchingSimilar] = useState(false);
   const [activeItemId, setActiveItemId] = useState<string>('');
-  const [pendingNameDialog, setPendingNameDialog] = useState<{
-    queryRegionId: string;
-    candidateRegionId?: string;
-    decision?: 'confirmed' | 'rejected' | 'unsure';
-  } | null>(null);
-  const [newItemName, setNewItemName] = useState('');
-  const [loupeCandidate, setLoupeCandidate] = useState<{
-    regionId: string;
-    photoId: string;
-    dateLabel: string;
-    zoom: number;
-  } | null>(null);
+  const [lastUndo, setLastUndo] = useState<{ itemId: string; regionId: string; label: string } | null>(null);
 
-  // Manual photo supplement picker
-  const [manualAddOpen, setManualAddOpen] = useState(false);
-  const [manualAddTargetItemId, setManualAddTargetItemId] = useState<string>('');
-
-  // Item detail view
+  // Confirmed Wardrobe Item detail (timeline / footprint / compare)
   const [itemDetail, setItemDetail] = useState<LabItemDetail | null>(null);
   const [detailTab, setDetailTab] = useState<ItemDetailTab>('timeline');
-  const [renaming, setRenaming] = useState(false);
-  const [renameText, setRenameText] = useState('');
+  const [renamingItem, setRenamingItem] = useState(false);
+  const [renameItemInput, setRenameItemInput] = useState('');
   const [activeClusterId, setActiveClusterId] = useState<string | null>(null);
-  const [playbackIdx, setPlaybackIdx] = useState<number>(-1);
-  const [compareLeftId, setCompareLeftId] = useState<string>('');
-  const [compareRightId, setCompareRightId] = useState<string>('');
-  const [compareZoom, setCompareZoom] = useState<number>(1);
-  const [compareView, setCompareView] = useState<'full' | 'crop'>('full');
-  const [localPhotoPreview, setLocalPhotoPreview] = useState<{ photoId: string; title: string } | null>(null);
+  const [compareLeftId, setCompareLeftId] = useState('');
+  const [compareRightId, setCompareRightId] = useState('');
 
-  // Diagnostics & benchmark & clear confirmation
-  const [benchmark, setBenchmark] = useState<BenchmarkResult | null>(null);
-  const [benchmarking, setBenchmarking] = useState(false);
+  // Try-on handoff
+  const [tryOnInitialGarment, setTryOnInitialGarment] = useState<WardrobeCutout | null>(null);
+
+  // Lightbox / Cropper (fallback for PhotoViewer long-press) / Settings Drawer
+  const [previewPhoto, setPreviewPhoto] = useState<{ photoId: string; title: string; sourceKind: 'album' | 'picker' } | null>(null);
+  const [cropperState, setCropperState] = useState<{ photo: LabPhoto; initialTouch?: { x: number; y: number } | null } | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
   const [clearing, setClearing] = useState(false);
 
-  const loadWorkspace = useCallback(async (silent = false) => {
+  const albumImageCount = useMemo(
+    () => albumPhotos.filter(p => p.source === 'local' && p.mediaType !== 'video').length,
+    [albumPhotos],
+  );
+
+  const loadOverview = useCallback(async (silent = false) => {
     if (!supported) {
       setLoading(false);
       return;
     }
     if (!silent) setLoading(true);
     try {
-      const ws = await invokeItemFootprint<WorkspaceState>(path, 'workspace');
-      setWorkspace(ws);
+      const ov = await invokeItemFootprint<PeopleOverview>(path, 'overview');
+      setOverview(ov);
       setError('');
     } catch (err) {
-      setError(err instanceof Error ? err.message : '加载物品足迹工作区失败');
+      setError(err instanceof Error ? err.message : '加载人物与衣橱失败');
     } finally {
       if (!silent) setLoading(false);
     }
   }, [path, supported]);
+
+  const loadIgnoredPeople = useCallback(async () => {
+    if (!supported) return;
+    try {
+      const res = await invokeItemFootprint<{ people: PersonCluster[]; ignored: PersonCluster[] }>(
+        path, 'listPeople', { includeIgnored: true },
+      );
+      setIgnoredPeople(res.ignored ?? []);
+    } catch { /* ignore */ }
+  }, [path, supported]);
+
+  const loadPersonDetail = useCallback(async (clusterId: string, appendOffset = 0) => {
+    setLoadingPerson(true);
+    try {
+      const res = await invokeItemFootprint<PersonDetailResponse>(path, 'getPersonDetail', {
+        clusterId,
+        offset: appendOffset,
+        limit: 60,
+      });
+      setPersonDetail(prev => {
+        if (appendOffset > 0 && prev && prev.person.clusterId === clusterId) {
+          return { ...res, photos: [...prev.photos, ...res.photos] };
+        }
+        return res;
+      });
+      setPersonNameInput(res.person.name || '');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '加载人物照片失败');
+    } finally {
+      setLoadingPerson(false);
+    }
+  }, [path]);
+
+  const loadWardrobe = useCallback(async (clusterId = wardrobePersonFilter, category = wardrobeCatFilter, appendOffset = 0) => {
+    if (!supported) return;
+    setLoadingWardrobe(true);
+    try {
+      const res = await invokeItemFootprint<{
+        cutouts: WardrobeCutout[];
+        offset: number;
+        hasMore: boolean;
+      }>(path, 'listWardrobe', {
+        clusterId,
+        category,
+        offset: appendOffset,
+        limit: 60,
+      });
+      setCutouts(prev => (appendOffset > 0 ? [...prev, ...res.cutouts] : res.cutouts));
+      setCutoutsHasMore(res.hasMore);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '加载衣橱失败');
+    } finally {
+      setLoadingWardrobe(false);
+    }
+  }, [path, supported, wardrobePersonFilter, wardrobeCatFilter]);
 
   const loadItemDetail = useCallback(async (itemId: string) => {
     try {
       const detail = await invokeItemFootprint<LabItemDetail>(path, 'getItemDetail', { itemId });
       setItemDetail(detail);
       setActiveItemId(itemId);
-      setRenameText(detail.name);
+      setRenameItemInput(detail.name);
       setActiveClusterId(null);
-      setPlaybackIdx(-1);
+      setDetailTab('timeline');
     } catch (err) {
-      setError(err instanceof Error ? err.message : '加载物品详情失败');
+      setError(err instanceof Error ? err.message : '加载单品详情失败');
     }
   }, [path]);
 
   useEffect(() => {
-    loadWorkspace(false);
-  }, [loadWorkspace]);
+    void loadOverview(false);
+  }, [loadOverview]);
 
-  // Listen to native scan progress & system picker completion events
   useEffect(() => {
-    const onScan = (e: Event) => {
-      const scan = (e as CustomEvent)?.detail as ScanStatus | undefined;
-      if (!scan) return;
-      setWorkspace(prev => (prev ? { ...prev, scan } : prev));
-      if (!scan.running) {
-        loadWorkspace(true);
+    if (showIgnored) void loadIgnoredPeople();
+  }, [showIgnored, loadIgnoredPeople]);
+
+  // Load wardrobe whenever switching to wardrobe or tryon tab, or changing filters
+  useEffect(() => {
+    if (tab === 'wardrobe' || tab === 'tryon') {
+      void loadWardrobe(
+        tab === 'tryon' ? 'all' : wardrobePersonFilter,
+        tab === 'tryon' ? 'all' : wardrobeCatFilter,
+        0,
+      );
+    }
+  }, [tab, wardrobePersonFilter, wardrobeCatFilter, loadWardrobe]);
+
+  // Live native scan event listeners
+  useEffect(() => {
+    const onFaceScan = (e: Event) => {
+      const status = (e as CustomEvent)?.detail as FaceScanStatus | undefined;
+      if (!status) return;
+      setOverview(prev => (prev ? { ...prev, faceScan: status } : prev));
+      // Refresh people grid live whenever new people appear or scan completes
+      if (!status.running || status.activePeople !== overview?.faceScan.activePeople) {
+        void loadOverview(true);
+      }
+    };
+    const onWardrobeScan = (e: Event) => {
+      const status = (e as CustomEvent)?.detail as WardrobeScanStatus | undefined;
+      if (!status) return;
+      setOverview(prev => (prev ? { ...prev, wardrobeScan: status } : prev));
+      if (personDetail && status.clusterId === personDetail.person.clusterId) {
+        setPersonDetail(prev => (prev ? {
+          ...prev,
+          wardrobeProgress: {
+            totalPhotos: status.totalPhotos,
+            extractedPhotos: status.extractedPhotos,
+            cutoutCount: status.cutoutCount,
+          },
+          wardrobeScan: status,
+        } : prev));
+      }
+      if (!status.running) {
+        void loadOverview(true);
+        if (tab === 'wardrobe' || tab === 'tryon') void loadWardrobe(wardrobePersonFilter, wardrobeCatFilter, 0);
       }
     };
     const onPicked = (e: Event) => {
-      const detail = (e as CustomEvent)?.detail as {
-        added?: number; duplicate?: number; unavailable?: number; nonPersistable?: number;
-        cancelled?: boolean; error?: string;
-      } | undefined;
-      if (!detail || detail.cancelled) return;
-      if (detail.error) {
-        setError(detail.error);
-        return;
-      }
-      const parts = [`新增 ${detail.added ?? 0} 张`];
-      if ((detail.duplicate ?? 0) > 0) parts.push(`重复已跳过 ${detail.duplicate} 张`);
-      if ((detail.unavailable ?? 0) > 0) parts.push(`本地不可用 ${detail.unavailable} 张`);
-      if ((detail.nonPersistable ?? 0) > 0) parts.push('部分临时授权重启后需重选');
-      setNotice(`系统照片已加入：${parts.join(' · ')}`);
-      loadWorkspace(true);
+      const d = (e as CustomEvent)?.detail as { added?: number; cancelled?: boolean; error?: string } | undefined;
+      if (!d || d.cancelled) return;
+      if (d.error) { setError(d.error); return; }
+      setNotice(`已加入 ${d.added ?? 0} 张照片，正在离线识别人脸…`);
+      void invokeItemFootprint(path, 'startFaceScan').then(() => loadOverview(true)).catch(() => {});
     };
-    window.addEventListener('item-footprint-scan', onScan);
+    window.addEventListener('item-footprint-face-scan', onFaceScan);
+    window.addEventListener('item-footprint-wardrobe-scan', onWardrobeScan);
     window.addEventListener('item-footprint-picked', onPicked);
     return () => {
-      window.removeEventListener('item-footprint-scan', onScan);
+      window.removeEventListener('item-footprint-face-scan', onFaceScan);
+      window.removeEventListener('item-footprint-wardrobe-scan', onWardrobeScan);
       window.removeEventListener('item-footprint-picked', onPicked);
     };
-  }, [loadWorkspace]);
+  }, [path, overview?.faceScan.activePeople, personDetail, tab, wardrobePersonFilter, wardrobeCatFilter, loadOverview, loadWardrobe]);
 
-  // Handle direct entry from PhotoViewer long-press / "圈选物品"
+  // Support launching from PhotoViewer long-press ("找这件衣服")
   useEffect(() => {
     if (!initialLaunch || !supported) return;
     let cancelled = false;
     (async () => {
       try {
-        setNotice('正在准备所选照片并识别上身候选框…');
         await invokeItemFootprint<LabPhoto>(path, 'ensureAlbumPhoto', { photoId: initialLaunch.photoId });
         const photo = await invokeItemFootprint<LabPhoto>(path, 'detectRegions', { photoId: initialLaunch.photoId });
-        if (cancelled) return;
-        setNotice('');
-        await loadWorkspace(true);
-        setCropperState({
-          photo,
-          initialTouch: initialLaunch.touchNorm ?? null,
-        });
-      } catch (err) {
         if (!cancelled) {
-          setNotice('');
-          setError(err instanceof Error ? err.message : '无法从照片详情打开框选器');
+          setCropperState({ photo, initialTouch: initialLaunch.touchNorm ?? null });
         }
+      } catch (err) {
+        if (!cancelled) setError(err instanceof Error ? err.message : '打开照片框选失败');
       }
     })();
     return () => { cancelled = true; };
-  }, [initialLaunch?.photoId, initialLaunch?.touchNorm?.x, initialLaunch?.touchNorm?.y, path, supported, loadWorkspace]);
+  }, [initialLaunch?.photoId, initialLaunch?.touchNorm?.x, initialLaunch?.touchNorm?.y, path, supported]);
 
-  // Search execution
-  const runSearch = useCallback(async (
-    queryRegionId: string,
-    opts?: {
-      itemId?: string;
-      mode?: ScoringMode;
-      person?: 'all' | 'me';
-      noSameDate?: boolean;
-    },
-  ) => {
-    const mode = opts?.mode ?? scoringMode;
-    const itemId = opts?.itemId !== undefined ? opts.itemId : activeItemId;
-    const person = opts?.person ?? personFilter;
-    const noSameDate = opts?.noSameDate ?? excludeSameDate;
-    setSearching(true);
+  // ==================== ACTIONS ====================
+
+  const startAlbumFaceScan = async (limit: number) => {
+    setImporting(true);
+    setError('');
+    try {
+      const res = await invokeItemFootprint<{ totalInScope: number; added: number; faceScan: FaceScanStatus }>(
+        path,
+        'importAlbumScope',
+        { limit, autoStart: true },
+      );
+      setNotice(
+        limit === 0
+          ? `已接入全部相册（${res.totalInScope} 张），正在离线自动聚类人脸…`
+          : `已接入最近 ${res.totalInScope} 张照片，正在离线自动聚类人脸…`,
+      );
+      await loadOverview(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '启动全相册人脸聚类失败');
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  const handleSavePersonName = async () => {
+    if (!personDetail) return;
+    try {
+      const res = await invokeItemFootprint<{ person: PersonCluster }>(path, 'updatePerson', {
+        clusterId: personDetail.person.clusterId,
+        name: personNameInput.trim(),
+      });
+      setPersonDetail(prev => (prev ? { ...prev, person: res.person } : prev));
+      setEditingPersonName(false);
+      setNotice(res.person.name ? `已命名为「${res.person.name}」` : '已清除名称');
+      void loadOverview(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '修改名称失败');
+    }
+  };
+
+  const handleTogglePersonMe = async () => {
+    if (!personDetail) return;
+    const nextMe = !personDetail.person.isMe;
+    try {
+      const res = await invokeItemFootprint<{ person: PersonCluster }>(path, 'updatePerson', {
+        clusterId: personDetail.person.clusterId,
+        isMe: nextMe,
+        name: nextMe && !personDetail.person.name ? '我' : undefined,
+      });
+      setPersonDetail(prev => (prev ? { ...prev, person: res.person } : prev));
+      setPersonNameInput(res.person.name);
+      setNotice(nextMe ? '已设为「我」并置顶，优先用于衣橱与试衣' : '已取消「我」标记');
+      void loadOverview(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '更新失败');
+    }
+  };
+
+  const handleIgnorePerson = async (clusterId: string, ignore: boolean) => {
+    try {
+      await invokeItemFootprint(path, 'updatePerson', { clusterId, isIgnored: ignore });
+      if (ignore && personDetail?.person.clusterId === clusterId) {
+        setPersonDetail(null);
+      }
+      setNotice(ignore ? '已忽略该人物（可在底部「已忽略」随时恢复）' : '已恢复显示该人物');
+      await loadOverview(true);
+      if (showIgnored) await loadIgnoredPeople();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '操作失败');
+    }
+  };
+
+  const handleMoveOrMergeTarget = async (targetClusterId: string) => {
+    if (!personDetail) return;
+    try {
+      if (moveTargetModal === 'merge') {
+        const res = await invokeItemFootprint<{ person: PersonCluster }>(path, 'mergePeople', {
+          sourceClusterId: personDetail.person.clusterId,
+          targetClusterId,
+        });
+        setMoveTargetModal(null);
+        setNotice(`已合并到「${personDisplayName(res.person)}」`);
+        await loadOverview(true);
+        await loadPersonDetail(targetClusterId, 0);
+      } else if (moveTargetModal === 'faces') {
+        const ids = Array.from(selectedFaceIds);
+        if (ids.length === 0) return;
+        await invokeItemFootprint(path, 'reassignFaces', { faceIds: ids, targetClusterId });
+        setMoveTargetModal(null);
+        setOrganizeMode(false);
+        setSelectedFaceIds(new Set());
+        setNotice(`已将 ${ids.length} 张分错的照片移到目标人物`);
+        await loadOverview(true);
+        await loadPersonDetail(personDetail.person.clusterId, 0);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '迁移失败');
+    }
+  };
+
+  const handleExcludeSelectedFaces = async () => {
+    if (!personDetail || selectedFaceIds.size === 0) return;
+    const ids = Array.from(selectedFaceIds);
+    try {
+      await invokeItemFootprint(path, 'excludeFaces', { faceIds: ids });
+      setOrganizeMode(false);
+      setSelectedFaceIds(new Set());
+      setNotice(`已从该人物中移出 ${ids.length} 张照片`);
+      await loadOverview(true);
+      await loadPersonDetail(personDetail.person.clusterId, 0);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '移出失败');
+    }
+  };
+
+  const handleStartWardrobeExtract = async (clusterId: string) => {
+    try {
+      await invokeItemFootprint(path, 'startWardrobeExtract', { clusterId });
+      setNotice('正在离线抠出该人物的透明单品（自动过滤风景与旁人）…');
+      await loadOverview(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '启动抠图失败');
+    }
+  };
+
+  const runSimilarForCutout = async (cutout: WardrobeCutout, existingItemId = '') => {
+    setActiveCutout(cutout);
+    setActiveItemId(existingItemId || cutout.itemId || '');
+    setSearchingSimilar(true);
+    setSimilarSearch(null);
     setError('');
     try {
       const res = await invokeItemFootprint<SearchResponse>(path, 'search', {
-        queryRegionId,
-        itemId,
-        scoringMode: mode,
-        personFilter: person,
-        excludeSameDate: noSameDate,
+        queryRegionId: cutout.regionId,
+        itemId: existingItemId || cutout.itemId || '',
+        scoringMode: 'visual_color',
+        personFilter: 'all',
+        excludeSameDate: false,
       });
-      setSearchResult(res);
-      setTab('search');
-      setItemDetail(null);
-      loadWorkspace(true);
+      setSimilarSearch(res);
     } catch (err) {
-      setError(err instanceof Error ? err.message : '离线检索失败');
+      setError(err instanceof Error ? err.message : '查找同款失败');
     } finally {
-      setSearching(false);
+      setSearchingSimilar(false);
     }
-  }, [path, scoringMode, activeItemId, personFilter, excludeSameDate, loadWorkspace]);
-
-  // Re-run search automatically when toggling A/B scoring, person filter, or excludeSameDate
-  const handleToggleScoringMode = (mode: ScoringMode) => {
-    setScoringMode(mode);
-    if (searchResult) runSearch(searchResult.queryRegion.regionId, { mode });
   };
 
-  const handleTogglePersonFilter = (pf: 'all' | 'me') => {
-    setPersonFilter(pf);
-    if (searchResult) runSearch(searchResult.queryRegion.regionId, { person: pf });
+  // Zero-popup confirmation/exclusion! "不是" NEVER prompts for a name; "同一件" auto-creates smoothly.
+  const handleQuickDecision = async (candidateRegionId: string, decision: 'confirmed' | 'rejected') => {
+    if (!activeCutout) return;
+    try {
+      let itemId = activeItemId || activeCutout.itemId || '';
+      if (!itemId) {
+        const autoName = `${categoryLabel(activeCutout.category)}${activeCutout.localDate ? ` · ${activeCutout.localDate.slice(5)}` : ''}`;
+        const created = await invokeItemFootprint<LabItemDetail>(path, 'createItem', {
+          name: autoName,
+          initialRegionId: activeCutout.regionId,
+        });
+        itemId = created.itemId;
+        setActiveItemId(itemId);
+      }
+      await invokeItemFootprint(path, 'setDecision', {
+        itemId,
+        regionId: candidateRegionId,
+        decision,
+      });
+      setLastUndo({
+        itemId,
+        regionId: candidateRegionId,
+        label: decision === 'confirmed' ? '已合并为同一件' : '已排除该候选',
+      });
+      await runSimilarForCutout(activeCutout, itemId);
+      void loadOverview(true);
+      void loadWardrobe(wardrobePersonFilter, wardrobeCatFilter, 0);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '保存判断失败');
+    }
   };
 
-  const handleToggleExcludeSameDate = (next: boolean) => {
-    setExcludeSameDate(next);
-    if (searchResult) runSearch(searchResult.queryRegion.regionId, { noSameDate: next });
+  const handleUndoLast = async () => {
+    if (!lastUndo || !activeCutout) return;
+    try {
+      await invokeItemFootprint(path, 'undoDecision', {
+        itemId: lastUndo.itemId,
+        regionId: lastUndo.regionId,
+      });
+      setLastUndo(null);
+      setNotice('已撤销刚才的操作');
+      await runSimilarForCutout(activeCutout, lastUndo.itemId);
+      void loadOverview(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '撤销失败');
+    }
   };
 
-  // Grouping search results on frontend via pure tested module
-  const groupedSearch = useMemo(() => {
-    if (!searchResult) return null;
-    const candidates: CandidateRegion[] = searchResult.candidates.map(c => ({
+  const openOriginalPhoto = (photoId: string, sourceKind: 'album' | 'picker', title: string) => {
+    if (sourceKind === 'album' && onOpenOriginalPhoto) {
+      onClose();
+      onOpenOriginalPhoto(photoId);
+      return;
+    }
+    setPreviewPhoto({ photoId, sourceKind, title });
+  };
+
+  const handleClearAll = async () => {
+    setClearing(true);
+    try {
+      await invokeItemFootprint(path, 'clearAll');
+      setClearConfirmOpen(false);
+      setSettingsOpen(false);
+      setPersonDetail(null);
+      setActiveCutout(null);
+      setItemDetail(null);
+      setCutouts([]);
+      setIgnoredPeople([]);
+      setNotice('已清空所有人物聚类、单品抠图与搭配记录（原相册未受任何影响）');
+      await loadOverview(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '清空失败');
+    } finally {
+      setClearing(false);
+    }
+  };
+
+  // Similar search grouping
+  const similarGroups = useMemo(() => {
+    if (!similarSearch) return null;
+    const cands: CandidateRegion[] = similarSearch.candidates.map(c => ({
       regionId: c.regionId,
       photoId: c.photoId,
       localDate: c.localDate,
@@ -294,320 +541,97 @@ export default function ItemFootprintLab({
       quality: c.quality,
       source: c.source,
     }));
-    return rankAndGroupCandidates(candidates, {
-      queryPhotoId: searchResult.queryPhoto.photoId,
-      scoringMode,
-      personFilter,
-      excludeSameDate: excludeSameDate ? searchResult.queryPhoto.localDate : null,
+    return rankAndGroupCandidates(cands, {
+      queryPhotoId: similarSearch.queryPhoto.photoId,
+      scoringMode: 'visual_color',
+      personFilter: 'all',
     });
-  }, [searchResult, scoringMode, personFilter, excludeSameDate]);
+  }, [similarSearch]);
 
-  // Decision handler (auto-prompts item naming on first confirmation)
-  const applyDecision = async (regionId: string, decision: 'confirmed' | 'rejected' | 'unsure') => {
-    if (!searchResult) return;
-    if (!activeItemId) {
-      setNewItemName('');
-      setPendingNameDialog({
-        queryRegionId: searchResult.queryRegion.regionId,
-        candidateRegionId: regionId,
-        decision,
-      });
-      return;
-    }
-    try {
-      await invokeItemFootprint(path, 'setDecision', { itemId: activeItemId, regionId, decision });
-      setNotice(decision === 'confirmed' ? '已标记为同一件' : decision === 'rejected' ? '已排除，后续不再推荐该区域' : '已标记为暂不确定');
-      await runSearch(searchResult.queryRegion.regionId, { itemId: activeItemId });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '保存判断失败');
-    }
-  };
-
-  const undoDecision = async (itemId: string, regionId: string, refreshSearch = false) => {
-    try {
-      const updated = await invokeItemFootprint<LabItemDetail>(path, 'undoDecision', { itemId, regionId });
-      setNotice('已撤销判断');
-      if (itemDetail && itemDetail.itemId === itemId) setItemDetail(updated);
-      if (refreshSearch && searchResult) {
-        await runSearch(searchResult.queryRegion.regionId, { itemId });
-      } else {
-        await loadWorkspace(true);
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '撤销失败');
-    }
-  };
-
-  const confirmCreateItem = async () => {
-    const trimmed = newItemName.trim();
-    if (!trimmed || !pendingNameDialog) return;
-    try {
-      const created = await invokeItemFootprint<LabItemDetail>(path, 'createItem', {
-        name: trimmed,
-        initialRegionId: pendingNameDialog.queryRegionId,
-      });
-      setActiveItemId(created.itemId);
-      if (pendingNameDialog.candidateRegionId && pendingNameDialog.decision) {
-        await invokeItemFootprint(path, 'setDecision', {
-          itemId: created.itemId,
-          regionId: pendingNameDialog.candidateRegionId,
-          decision: pendingNameDialog.decision,
-        });
-      }
-      setPendingNameDialog(null);
-      setNotice(`已创建物品「${created.name}」，查询框已作为首条已确认记录`);
-      if (searchResult) {
-        await runSearch(searchResult.queryRegion.regionId, { itemId: created.itemId });
-      } else {
-        await loadWorkspace(true);
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '创建物品失败');
-    }
-  };
-
-  const handleSetPersonTag = async (regionId: string, tag: PersonTag) => {
-    try {
-      await invokeItemFootprint(path, 'setRegionPersonTag', { regionId, personTag: tag });
-      if (searchResult) {
-        await runSearch(searchResult.queryRegion.regionId);
-      } else {
-        await loadWorkspace(true);
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '更新人物标签失败');
-    }
-  };
-
-  // Batch album import
-  const selectableAlbumImages = useMemo(
-    () => albumPhotos.filter(p => p.source === 'local' && p.mediaType !== 'video'),
-    [albumPhotos],
-  );
-
-  const alreadyImportedIds = useMemo(
-    () => new Set((workspace?.photos ?? []).map(p => p.photoId)),
-    [workspace?.photos],
-  );
-
-  const importSelectedAlbumPhotos = async () => {
-    if (selectedAlbumIds.size === 0) return;
-    setImporting(true);
-    setError('');
-    try {
-      const res = await invokeItemFootprint<{ added: number; duplicate: number; unavailable: number }>(
-        path,
-        'addAlbumPhotos',
-        { photoIds: Array.from(selectedAlbumIds), enqueue: true },
-      );
-      setAlbumPickerOpen(false);
-      setSelectedAlbumIds(new Set());
-      setNotice(`已加入 ${res.added} 张照片${res.duplicate > 0 ? `（跳过重复 ${res.duplicate} 张）` : ''}`);
-      await loadWorkspace(true);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '导入相册照片失败');
-    } finally {
-      setImporting(false);
-    }
-  };
-
-  // Start M0 continuous manual crop workflow
-  const startBatchCropper = () => {
-    const photos = workspace?.photos ?? [];
-    const queue = photos.filter(p => p.accessState === 'ok' && p.regions.filter(r => r.source === 'manual').length === 0);
-    const list = queue.length > 0 ? queue : photos.filter(p => p.accessState === 'ok');
-    if (list.length === 0) {
-      setNotice('请先添加可读的本机照片');
-      return;
-    }
-    setCropperState({
-      photo: list[0],
-      batchIds: list.map(p => p.photoId),
-      batchIndex: 0,
-    });
-  };
-
-  // Item detail computed stats, offline clusters, and compare pair
-  const detailComputed = useMemo(() => {
+  // Item detail timeline & footprint stats
+  const itemComputed = useMemo(() => {
     if (!itemDetail) return null;
-    const records: ConfirmedRecord[] = itemDetail.records.map(r => ({
-      regionId: r.regionId,
-      photoId: r.photoId,
-      localDate: r.localDate,
-      takenAt: r.takenAt,
-      timeSource: r.timeSource,
-      lat: r.lat,
-      lon: r.lon,
-      accessState: r.accessState,
-      decision: r.decision,
-      updatedAt: r.updatedAt,
-    }));
-    const stats = computeItemStats(records);
-    const confirmedOk = itemDetail.records.filter(r => r.decision === 'confirmed' && r.accessState === 'ok');
-    const seenPhotos = new Set<string>();
-    const uniqueConfirmed = confirmedOk.filter(r => {
-      if (seenPhotos.has(r.photoId)) return false;
-      seenPhotos.add(r.photoId);
-      return true;
-    }).sort((a, b) => (a.takenAt ?? Number.MAX_SAFE_INTEGER) - (b.takenAt ?? Number.MAX_SAFE_INTEGER));
-
-    const clusters = buildOfflineFootprintClusters(
-      uniqueConfirmed
-        .filter(r => r.lat != null && r.lon != null)
-        .map(r => ({
-          photoId: r.photoId,
-          regionId: r.regionId,
-          lat: r.lat!,
-          lon: r.lon!,
-          localDate: r.localDate,
-          takenAt: r.takenAt,
-        })),
-    );
-    const reviewedOther = itemDetail.records.filter(r => r.decision !== 'confirmed');
-    return { stats, uniqueConfirmed, clusters, reviewedOther };
+    const confirmed: ConfirmedRecord[] = itemDetail.records
+      .filter(r => r.decision === 'confirmed')
+      .map(r => ({
+        regionId: r.regionId,
+        photoId: r.photoId,
+        localDate: r.localDate,
+        takenAt: r.takenAt,
+        timeSource: r.timeSource,
+        lat: r.lat,
+        lon: r.lon,
+        accessState: r.accessState,
+        decision: r.decision,
+        updatedAt: r.updatedAt,
+      }));
+    const stats = computeItemStats(confirmed);
+    const points = itemDetail.records
+      .filter(r => r.decision === 'confirmed' && r.accessState === 'ok' && r.lat != null && r.lon != null)
+      .map(r => ({
+        photoId: r.photoId,
+        regionId: r.regionId,
+        lat: r.lat!,
+        lon: r.lon!,
+        localDate: r.localDate,
+        takenAt: r.takenAt,
+      }));
+    const clusters = buildOfflineFootprintClusters(points, 50);
+    const validConfirmed = itemDetail.records
+      .filter(r => r.decision === 'confirmed' && r.accessState === 'ok')
+      .slice()
+      .sort((a, b) => (a.takenAt ?? Number.MAX_SAFE_INTEGER) - (b.takenAt ?? Number.MAX_SAFE_INTEGER));
+    return { stats, clusters, validConfirmed };
   }, [itemDetail]);
 
-  // Initialize default earliest vs latest compare pair when opening item detail
   useEffect(() => {
-    if (!detailComputed?.stats.defaultComparePair) {
-      setCompareLeftId('');
-      setCompareRightId('');
-      return;
+    if (itemComputed?.stats.defaultComparePair) {
+      setCompareLeftId(itemComputed.stats.defaultComparePair[0].regionId);
+      setCompareRightId(itemComputed.stats.defaultComparePair[1].regionId);
     }
-    setCompareLeftId(detailComputed.stats.defaultComparePair[0].regionId);
-    setCompareRightId(detailComputed.stats.defaultComparePair[1].regionId);
-    setCompareZoom(1);
-  }, [itemDetail?.itemId, detailComputed?.stats.defaultComparePair?.[0].regionId, detailComputed?.stats.defaultComparePair?.[1].regionId]);
+  }, [itemDetail?.itemId, itemComputed?.stats.defaultComparePair?.[0].regionId, itemComputed?.stats.defaultComparePair?.[1].regionId]);
 
-  const openOriginalOrPreview = (photoId: string, sourceKind: 'album' | 'picker', label: string) => {
-    if (sourceKind === 'album' && onOpenOriginalPhoto) {
-      onClose();
-      onOpenOriginalPhoto(photoId);
-      return;
-    }
-    setLocalPhotoPreview({ photoId, title: label });
+  const faceScan = overview?.faceScan;
+  const wardrobeScan = overview?.wardrobeScan;
+  const people = overview?.people ?? [];
+
+  const headerTitle = itemDetail
+    ? itemDetail.name
+    : activeCutout
+      ? (activeCutout.itemName || `${categoryLabel(activeCutout.category)}详情`)
+      : personDetail
+        ? personDisplayName(personDetail.person)
+        : '人物与衣橱';
+
+  const handleBack = () => {
+    if (itemDetail) { setItemDetail(null); return; }
+    if (activeCutout) { setActiveCutout(null); setSimilarSearch(null); setLastUndo(null); return; }
+    if (personDetail) { setPersonDetail(null); setOrganizeMode(false); setSelectedFaceIds(new Set()); return; }
+    onClose();
   };
-
-  // Manual photo supplement into active/selected item
-  const handleManualSupplement = async (photo: LabPhoto) => {
-    const targetItem = manualAddTargetItemId || activeItemId;
-    if (!targetItem) return;
-    setManualAddOpen(false);
-    if (photo.regions.length > 0) {
-      try {
-        await invokeItemFootprint(path, 'setDecision', {
-          itemId: targetItem,
-          regionId: photo.regions[0].regionId,
-          decision: 'confirmed',
-        });
-        setNotice('已手动补充该照片到物品记录');
-        if (itemDetail && itemDetail.itemId === targetItem) await loadItemDetail(targetItem);
-        else await loadWorkspace(true);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : '手动补充失败');
-      }
-      return;
-    }
-    // No region yet: open cropper and auto-confirm after save
-    setCropperState({ photo });
-    setNotice('请先为该照片框选衣物区域，保存后可确认加入物品');
-  };
-
-  // Export sanitized diagnostics report (zero photos, URIs, GPS, vectors, faces)
-  const copySanitizedReport = async () => {
-    if (!workspace?.diagnostics) return;
-    const payload = {
-      exportedAt: new Date().toISOString(),
-      ...workspace.diagnostics,
-      lastBenchmark: benchmark,
-    };
-    const text = JSON.stringify(payload, null, 2);
-    try {
-      await navigator.clipboard.writeText(text);
-      setNotice('已复制脱敏评测汇总到剪贴板（不含原图、URI、坐标与向量）');
-    } catch {
-      const blob = new Blob([text], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `shiguang-item-footprint-diagnostics-${Date.now()}.json`;
-      a.click();
-      URL.revokeObjectURL(url);
-      setNotice('已导出脱敏评测汇总文件');
-    }
-  };
-
-  const handleClearAll = async () => {
-    setClearing(true);
-    setError('');
-    try {
-      await invokeItemFootprint(path, 'clearAll');
-      setClearConfirmOpen(false);
-      setSearchResult(null);
-      setItemDetail(null);
-      setActiveItemId('');
-      setBenchmark(null);
-      setNotice('已清除全部物品足迹索引、特征、缓存与独占授权（原相册与轨迹未受影响）');
-      await loadWorkspace(true);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '清除数据失败');
-    } finally {
-      setClearing(false);
-    }
-  };
-
-  const filteredPhotos = useMemo(() => {
-    const all = workspace?.photos ?? [];
-    if (photoFilter === 'all') return all;
-    if (photoFilter === 'searchable') return all.filter(p => p.accessState === 'ok' && p.regions.length > 0);
-    if (photoFilter === 'needs_input') return all.filter(p => p.accessState === 'ok' && (p.scanState === 'needs_input' || p.regions.length === 0));
-    return all.filter(p => p.accessState !== 'ok' || p.scanState === 'skipped' || p.scanState === 'failed');
-  }, [workspace?.photos, photoFilter]);
-
-  const scan = workspace?.scan;
-  const modelBlocked = workspace && !workspace.embedder.available;
 
   return (
-    <section className="ifp-shell" aria-label="实验室 · 物品足迹">
+    <section className="ifp-shell" aria-label="人物与衣橱">
+      {/* Clean Consumer Topbar */}
       <header className="ifp-topbar">
-        <button
-          type="button"
-          className="ifp-icon-btn"
-          onClick={() => {
-            if (itemDetail) setItemDetail(null);
-            else onClose();
-          }}
-          aria-label="返回"
-        >
+        <button type="button" className="ifp-icon-btn" onClick={handleBack} aria-label="返回">
           <ArrowLeft size={20}/>
         </button>
         <div className="ifp-topbar-title">
-          <h1>{itemDetail ? itemDetail.name : '实验室 · 物品足迹'}</h1>
-          <span>
-            {workspace?.offlineOnlyBuild ? '纯离线构建 · 无联网权限' : '100% 本地端侧推理 · 飞行模式可用'}
-          </span>
+          <h1>{headerTitle}</h1>
+          <span>100% 本机离线处理 · 不上传原图</span>
         </div>
-        <button type="button" className="ifp-icon-btn" onClick={() => loadWorkspace(false)} aria-label="刷新">
-          <RefreshCw size={18}/>
+        <button type="button" className="ifp-icon-btn" onClick={() => setSettingsOpen(true)} aria-label="管理与设置">
+          <Settings size={18}/>
         </button>
       </header>
 
       {!supported && (
         <div className="ifp-alert ifp-alert--error">
-          <ShieldAlert size={18}/>
-          <div>
-            <strong>需要 Android 真机环境</strong>
-            <p>物品足迹使用端侧 LiteRT 模型与本机 SQLite，请在 Android 调试包中打开。</p>
-          </div>
-        </div>
-      )}
-
-      {modelBlocked && (
-        <div className="ifp-alert ifp-alert--error" role="alert">
           <AlertTriangle size={18}/>
           <div>
-            <strong>离线视觉模型不可用（已阻塞推理，禁止联网或降级假数据）</strong>
-            <p>{workspace.embedder.unavailableReason}</p>
+            <strong>需要 Android 真机环境</strong>
+            <p>端侧人脸聚类与服饰抠图运行在 Android 本地 LiteRT 引擎上。</p>
           </div>
         </div>
       )}
@@ -615,274 +639,702 @@ export default function ItemFootprintLab({
       {notice && (
         <div className="ifp-toast" role="status">
           <span>{notice}</span>
-          <button type="button" onClick={() => setNotice('')} aria-label="关闭提示"><X size={14}/></button>
+          <button type="button" onClick={() => setNotice('')} aria-label="关闭"><X size={14}/></button>
+        </div>
+      )}
+      {lastUndo && activeCutout && (
+        <div className="ifp-toast ifp-toast--undo" role="status">
+          <span>{lastUndo.label}</span>
+          <button type="button" className="ifp-undo-link" onClick={handleUndoLast}>
+            <Undo2 size={13}/> 撤销
+          </button>
         </div>
       )}
       {error && (
         <div className="ifp-alert ifp-alert--error" role="alert">
           <AlertTriangle size={16}/>
           <span>{error}</span>
-          <button type="button" onClick={() => setError('')} aria-label="关闭错误"><X size={14}/></button>
+          <button type="button" onClick={() => setError('')} aria-label="关闭"><X size={14}/></button>
         </div>
       )}
 
-      {/* Primary tabs (hidden when inside item detail) */}
-      {!itemDetail && (
-        <nav className="ifp-tabs" aria-label="物品足迹功能页">
-          <button type="button" className={tab === 'photos' ? 'is-active' : ''} onClick={() => setTab('photos')}>
-            <ImageIcon size={15}/> 照片与扫描
-            {scan && scan.totalSelected > 0 && <em>{scan.totalSelected}</em>}
+      {/* Clean 3-Tab Switcher (only shown at root level) */}
+      {!personDetail && !activeCutout && !itemDetail && (
+        <nav className="ifp-tabs ifp-tabs--three" aria-label="功能切换">
+          <button type="button" className={tab === 'people' ? 'is-active' : ''} onClick={() => setTab('people')}>
+            <Users size={16}/> 人物
+            {people.length > 0 && <em>{people.length}</em>}
           </button>
-          <button type="button" className={tab === 'search' ? 'is-active' : ''} onClick={() => setTab('search')}>
-            <Search size={15}/> 相似检索
+          <button type="button" className={tab === 'wardrobe' ? 'is-active' : ''} onClick={() => setTab('wardrobe')}>
+            <Shirt size={16}/> 衣橱
+            {cutouts.length > 0 && <em>{cutouts.length}</em>}
           </button>
-          <button type="button" className={tab === 'items' ? 'is-active' : ''} onClick={() => setTab('items')}>
-            <Sparkles size={15}/> 物品足迹
-            {workspace && workspace.items.length > 0 && <em>{workspace.items.length}</em>}
-          </button>
-          <button type="button" className={tab === 'diagnostics' ? 'is-active' : ''} onClick={() => setTab('diagnostics')}>
-            <Activity size={15}/> 评测调试
+          <button type="button" className={tab === 'tryon' ? 'is-active' : ''} onClick={() => setTab('tryon')}>
+            <Sparkles size={16}/> 试衣间
           </button>
         </nav>
       )}
 
       <main className="ifp-body">
-        {loading && !workspace && <div className="ifp-empty">正在加载本地物品足迹索引…</div>}
+        {loading && !overview && <div className="ifp-empty">正在读取本机人物与衣橱…</div>}
 
-        {/* ==================== TAB 1: PHOTOS & SCAN ==================== */}
-        {!itemDetail && tab === 'photos' && workspace && (
+        {/* ================================================================= */}
+        {/* TAB 1: PEOPLE (AUTO FACE CLUSTERING + MANAGE)                     */}
+        {/* ================================================================= */}
+        {!personDetail && !activeCutout && !itemDetail && tab === 'people' && overview && (
           <div className="ifp-section">
-            <div className="ifp-card">
-              <div className="ifp-card-head">
-                <h2>1. 选择本机照片范围</h2>
-                <span className="ifp-muted">仅处理已选范围，不动原图</span>
-              </div>
-              <div className="ifp-btn-grid">
-                <button
-                  type="button"
-                  className="ifp-btn-primary"
-                  onClick={() => {
-                    setSelectedAlbumIds(new Set());
-                    setAlbumPickerOpen(true);
-                  }}
-                  disabled={selectableAlbumImages.length === 0}
-                >
-                  <FolderPlus size={16}/> 从拾光相册选照片 ({selectableAlbumImages.length})
-                </button>
-                <button
-                  type="button"
-                  className="ifp-btn-secondary"
-                  onClick={() => invokeItemFootprint(path, 'pickSystemPhotos', { persistableDocs: false })}
-                >
-                  <Plus size={16}/> 系统照片选择器
-                </button>
-                <button
-                  type="button"
-                  className="ifp-btn-secondary"
-                  onClick={() => invokeItemFootprint(path, 'pickSystemPhotos', { persistableDocs: true })}
-                >
-                  <Layers size={16}/> 持久文档多选（跨重启）
-                </button>
-              </div>
-
-              {scan && (
-                <div className="ifp-stat-line">
-                  <span>已选 <strong>{scan.totalSelected}</strong></span>
-                  <span>可读 <strong>{scan.readable}</strong></span>
-                  <span>待处理 <strong>{scan.queued}</strong></span>
-                  <span>跳过 <strong>{scan.skipped}</strong></span>
-                </div>
+            {/* Scan Hero Card */}
+            <div className="ifp-card ifp-hero-card">
+              {faceScan && faceScan.running ? (
+                <>
+                  <div className="ifp-card-head">
+                    <h2>正在离线自动聚类人脸…</h2>
+                    <button
+                      type="button"
+                      className="ifp-btn-secondary ifp-btn-sm"
+                      onClick={() => invokeItemFootprint(path, 'pauseFaceScan', { reason: '已暂停扫描' })}
+                    >
+                      <Pause size={14}/> 暂停
+                    </button>
+                  </div>
+                  <p className="ifp-progress-copy">
+                    已扫描 <strong>{faceScan.scannedPhotos.toLocaleString()} / {faceScan.totalPhotos.toLocaleString()}</strong> 张
+                    {' · 已发现 '}<strong>{faceScan.activePeople}</strong> 位人物
+                  </p>
+                  <div className="ifp-progress-bar">
+                    <div
+                      className="ifp-progress-fill"
+                      style={{ width: `${faceScan.totalPhotos > 0 ? Math.min(100, (faceScan.scannedPhotos / faceScan.totalPhotos) * 100) : 0}%` }}
+                    />
+                  </div>
+                  <p className="ifp-muted">下方人物会随扫描实时出现，可边扫边点开命名、忽略或纠错。</p>
+                </>
+              ) : (
+                <>
+                  <div className="ifp-card-head">
+                    <h2>相册人物聚类</h2>
+                    {faceScan && faceScan.totalPhotos > 0 && (
+                      <span className="ifp-muted">
+                        已扫 {faceScan.scannedPhotos.toLocaleString()} / {faceScan.totalPhotos.toLocaleString()} 张
+                      </span>
+                    )}
+                  </div>
+                  {faceScan?.pauseReason && (
+                    <p className="ifp-warn-note"><AlertTriangle size={14}/> {faceScan.pauseReason}</p>
+                  )}
+                  <div className="ifp-scan-cta-row">
+                    {faceScan && faceScan.scannedPhotos < faceScan.totalPhotos && faceScan.totalPhotos > 0 ? (
+                      <button
+                        type="button"
+                        className="ifp-btn-primary"
+                        disabled={importing}
+                        onClick={() => invokeItemFootprint(path, 'startFaceScan').then(() => loadOverview(true)).catch(e => setError(e.message))}
+                      >
+                        <Play size={16}/> 继续扫描剩余 {(faceScan.totalPhotos - faceScan.scannedPhotos).toLocaleString()} 张
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="ifp-btn-primary"
+                        disabled={importing || albumImageCount === 0}
+                        onClick={() => startAlbumFaceScan(0)}
+                      >
+                        <Sparkles size={16}/> {importing ? '正在接入相册…' : `一键扫描全部相册（${albumImageCount.toLocaleString()} 张）`}
+                      </button>
+                    )}
+                  </div>
+                  <div className="ifp-quick-scope-row">
+                    {albumImageCount > 500 && (
+                      <button type="button" className="ifp-pill" disabled={importing} onClick={() => startAlbumFaceScan(500)}>
+                        先扫最近 500 张
+                      </button>
+                    )}
+                    {albumImageCount > 2000 && (
+                      <button type="button" className="ifp-pill" disabled={importing} onClick={() => startAlbumFaceScan(2000)}>
+                        最近 2000 张
+                      </button>
+                    )}
+                    {faceScan && faceScan.totalPhotos < albumImageCount && faceScan.totalPhotos > 0 && (
+                      <button type="button" className="ifp-pill" disabled={importing} onClick={() => startAlbumFaceScan(0)}>
+                        扩充至全部 {albumImageCount.toLocaleString()} 张
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="ifp-pill"
+                      onClick={() => invokeItemFootprint(path, 'pickSystemPhotos', { persistableDocs: false })}
+                    >
+                      <Plus size={12}/> 从系统选图
+                    </button>
+                  </div>
+                </>
               )}
             </div>
 
-            {/* Scan progress & controls */}
-            {scan && scan.totalSelected > 0 && (
-              <div className="ifp-card">
-                <div className="ifp-card-head">
-                  <h2>2. 本地分析与建索引</h2>
-                  <div className="ifp-segmented">
-                    <button
-                      type="button"
-                      className={autoPose ? 'is-active' : ''}
-                      onClick={() => setAutoPose(true)}
-                      disabled={scan.running}
-                    >
-                      M1 自动躯干框
-                    </button>
-                    <button
-                      type="button"
-                      className={!autoPose ? 'is-active' : ''}
-                      onClick={() => setAutoPose(false)}
-                      disabled={scan.running}
-                    >
-                      M0 仅手工框选
-                    </button>
-                  </div>
-                </div>
-
-                <p className="ifp-progress-copy">
-                  已分析 <strong>{scan.analyzed} / {scan.totalSelected}</strong>
-                  {' · 可检索 '}<strong>{scan.searchable}</strong>
-                  {' · 待补框 '}<strong>{scan.needsInput}</strong>
-                  {' · 跳过 '}<strong>{scan.skipped}</strong>
-                  {scan.failed > 0 ? ` · 失败 ${scan.failed}` : ''}
-                </p>
-
-                <div className="ifp-progress-bar">
-                  <div
-                    className="ifp-progress-fill"
-                    style={{ width: `${scan.totalSelected > 0 ? Math.min(100, (scan.analyzed / scan.totalSelected) * 100) : 0}%` }}
-                  />
-                </div>
-
-                {scan.pauseReason && (
-                  <p className="ifp-warn-note"><AlertTriangle size={14}/> {scan.pauseReason}</p>
-                )}
-
-                <div className="ifp-actions-wrap">
-                  {!scan.running ? (
-                    <button
-                      type="button"
-                      className="ifp-btn-primary"
-                      disabled={Boolean(modelBlocked)}
-                      onClick={() => invokeItemFootprint(path, 'startScan', { autoPose, includeNeedsInput: false })
-                        .then(() => setNotice(autoPose ? '已开始本地自动躯干分析与特征提取（未变照片自动跳过）' : '已检查手工框特征'))
-                        .catch(e => setError(e.message))}
-                    >
-                      <Play size={15}/> {scan.paused ? '继续扫描' : '开始 / 增量扫描'}
-                    </button>
-                  ) : (
-                    <>
-                      <button
-                        type="button"
-                        className="ifp-btn-secondary"
-                        onClick={() => invokeItemFootprint(path, 'pauseScan', { reason: '已手动暂停扫描' })}
-                      >
-                        <Pause size={15}/> 暂停
-                      </button>
-                      <button
-                        type="button"
-                        className="ifp-btn-secondary"
-                        onClick={() => invokeItemFootprint(path, 'cancelScan')}
-                      >
-                        <Square size={15}/> 取消（保留已完成）
-                      </button>
-                    </>
-                  )}
-                  <button type="button" className="ifp-btn-accent" onClick={startBatchCropper}>
-                    <Crop size={15}/> 连续手框（M0/补框）
-                  </button>
+            {/* Active People Avatar Grid */}
+            {people.length === 0 ? (
+              <div className="ifp-empty">
+                <Users size={34}/>
+                <strong>还没有聚出的人物</strong>
+                <p>点击上方「一键扫描全部相册」，会自动把相册里的人脸离线聚成人物分组，接着挑选你感兴趣的人即可抠出衣橱与试穿。</p>
+              </div>
+            ) : (
+              <div className="ifp-people-grid">
+                {people.map(person => (
                   <button
+                    key={person.clusterId}
                     type="button"
-                    className="ifp-btn-ghost"
-                    onClick={() => invokeItemFootprint<{ ok: number; revoked: number; unavailable: number }>(path, 'revalidate')
-                      .then(r => { setNotice(`授权复查完成：可读 ${r.ok} · 授权失效 ${r.revoked} · 本地不可用 ${r.unavailable}`); loadWorkspace(true); })
-                      .catch(e => setError(e.message))}
+                    className={`ifp-person-card ${person.isMe ? 'is-me' : ''}`}
+                    onClick={() => {
+                      setOrganizeMode(false);
+                      setSelectedFaceIds(new Set());
+                      void loadPersonDetail(person.clusterId, 0);
+                    }}
                   >
-                    复查授权
+                    <div className="ifp-avatar-ring">
+                      {person.coverFaceId ? (
+                        <img src={labFaceUrl(path, person.coverFaceId)} alt={personDisplayName(person)} loading="lazy"/>
+                      ) : (
+                        <User size={28}/>
+                      )}
+                      {person.isMe && <span className="ifp-me-badge">我</span>}
+                    </div>
+                    <strong className="ifp-person-name">{personDisplayName(person)}</strong>
+                    <span className="ifp-person-meta">
+                      {person.photoCount} 张{person.wardrobeCount > 0 ? ` · ${person.wardrobeCount} 件衣` : ''}
+                    </span>
                   </button>
-                  {(scan.needsInput > 0 || scan.skipped > 0 || scan.failed > 0) && (
-                    <button type="button" className="ifp-btn-ghost" onClick={() => setReasonsOpen(v => !v)}>
-                      {reasonsOpen ? '收起原因' : '查看原因'}
-                    </button>
-                  )}
-                </div>
-
-                {reasonsOpen && (
-                  <ul className="ifp-reason-list">
-                    {workspace.photos
-                      .filter(p => p.scanReason || p.accessState !== 'ok' || p.scanState === 'needs_input')
-                      .slice(0, 30)
-                      .map(p => (
-                        <li key={p.photoId}>
-                          <span>{p.displayName ?? p.photoId} ({p.localDate ?? '未知日期'})</span>
-                          <em>{p.scanReason ?? (p.accessState !== 'ok' ? p.accessState : '待手工补框')}</em>
-                        </li>
-                      ))}
-                  </ul>
-                )}
+                ))}
               </div>
             )}
 
-            {/* Photo grid */}
-            <div className="ifp-filter-row">
-              {([
-                ['all', `全部 (${workspace.photos.length})`],
-                ['searchable', `可检索 (${scan?.searchable ?? 0})`],
-                ['needs_input', `待补框 (${scan?.needsInput ?? 0})`],
-                ['skipped', `跳过/异常 (${(scan?.skipped ?? 0) + (scan?.failed ?? 0)})`],
-              ] as const).map(([key, label]) => (
+            {/* Collapsible Ignored People */}
+            {overview.ignoredPeopleCount > 0 && (
+              <div className="ifp-card ifp-ignored-box">
                 <button
-                  key={key}
                   type="button"
-                  className={`ifp-pill ${photoFilter === key ? 'is-selected' : ''}`}
-                  onClick={() => setPhotoFilter(key)}
+                  className="ifp-collapse-head"
+                  onClick={() => setShowIgnored(v => !v)}
                 >
-                  {label}
+                  <span><EyeOff size={15}/> 已忽略的人物（{overview.ignoredPeopleCount}）</span>
+                  {showIgnored ? <ChevronDown size={16}/> : <ChevronRight size={16}/>}
+                </button>
+                {showIgnored && (
+                  <div className="ifp-ignored-list">
+                    {ignoredPeople.map(p => (
+                      <div key={p.clusterId} className="ifp-ignored-row">
+                        <div className="ifp-ignored-info">
+                          {p.coverFaceId && <img src={labFaceUrl(path, p.coverFaceId)} alt=""/>}
+                          <div>
+                            <strong>{personDisplayName(p)}</strong>
+                            <span>{p.photoCount} 张照片</span>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          className="ifp-btn-secondary ifp-btn-sm"
+                          onClick={() => handleIgnorePerson(p.clusterId, false)}
+                        >
+                          恢复显示
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ================================================================= */}
+        {/* PERSON DETAIL PAGE (MANAGE, MERGE, REASSIGN, EXTRACT WARDROBE)    */}
+        {/* ================================================================= */}
+        {personDetail && !activeCutout && !itemDetail && (
+          <div className="ifp-section">
+            <div className="ifp-card ifp-person-hero">
+              <div className="ifp-person-hero-top">
+                <div className="ifp-avatar-ring ifp-avatar-ring--lg">
+                  {personDetail.person.coverFaceId ? (
+                    <img src={labFaceUrl(path, personDetail.person.coverFaceId)} alt=""/>
+                  ) : (
+                    <User size={32}/>
+                  )}
+                  {personDetail.person.isMe && <span className="ifp-me-badge">我</span>}
+                </div>
+                <div className="ifp-person-hero-info">
+                  {editingPersonName ? (
+                    <div className="ifp-inline-rename">
+                      <input
+                        type="text"
+                        className="ifp-text-input"
+                        placeholder="输入人物称呼，如：我 / 妈妈"
+                        value={personNameInput}
+                        onChange={e => setPersonNameInput(e.target.value)}
+                        autoFocus
+                        maxLength={24}
+                      />
+                      <button type="button" className="ifp-btn-primary ifp-btn-sm" onClick={handleSavePersonName}>保存</button>
+                      <button type="button" className="ifp-btn-ghost ifp-btn-sm" onClick={() => setEditingPersonName(false)}>取消</button>
+                    </div>
+                  ) : (
+                    <div className="ifp-name-row">
+                      <h2>{personDisplayName(personDetail.person)}</h2>
+                      <button type="button" className="ifp-chip-btn" onClick={() => setEditingPersonName(true)}>
+                        <Edit3 size={13}/> 命名
+                      </button>
+                    </div>
+                  )}
+                  <p className="ifp-muted">
+                    共 {personDetail.person.photoCount} 张照片
+                    {personDetail.wardrobeProgress.cutoutCount > 0 && ` · 已抠出 ${personDetail.wardrobeProgress.cutoutCount} 件透明单品`}
+                  </p>
+                  <div className="ifp-person-actions">
+                    <button
+                      type="button"
+                      className={`ifp-chip-btn ${personDetail.person.isMe ? 'is-active' : ''}`}
+                      onClick={handleTogglePersonMe}
+                    >
+                      <UserCheck size={13}/> {personDetail.person.isMe ? '已设为我' : '设为我'}
+                    </button>
+                    {people.length > 1 && (
+                      <button type="button" className="ifp-chip-btn" onClick={() => setMoveTargetModal('merge')}>
+                        <Merge size={13}/> 合并到已有的人物
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="ifp-chip-btn"
+                      onClick={() => handleIgnorePerson(personDetail.person.clusterId, true)}
+                    >
+                      <EyeOff size={13}/> 忽略不显示
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Wardrobe Extraction Action Card */}
+              <div className="ifp-wardrobe-cta-box">
+                {wardrobeScan?.running && wardrobeScan.clusterId === personDetail.person.clusterId ? (
+                  <>
+                    <div className="ifp-card-head">
+                      <strong>正在抠出 TA 的衣服（透明单品 PNG）…</strong>
+                      <button
+                        type="button"
+                        className="ifp-btn-secondary ifp-btn-sm"
+                        onClick={() => invokeItemFootprint(path, 'stopWardrobeExtract')}
+                      >
+                        <Pause size={13}/> 暂停
+                      </button>
+                    </div>
+                    <p className="ifp-muted">
+                      已处理 {personDetail.wardrobeProgress.extractedPhotos} / {personDetail.wardrobeProgress.totalPhotos} 张
+                      {' · 已抠出 '}<strong>{personDetail.wardrobeProgress.cutoutCount}</strong> 件单品
+                    </p>
+                    <div className="ifp-progress-bar">
+                      <div
+                        className="ifp-progress-fill"
+                        style={{
+                          width: `${personDetail.wardrobeProgress.totalPhotos > 0
+                            ? Math.min(100, (personDetail.wardrobeProgress.extractedPhotos / personDetail.wardrobeProgress.totalPhotos) * 100)
+                            : 0}%`,
+                        }}
+                      />
+                    </div>
+                  </>
+                ) : (
+                  <div className="ifp-wardrobe-cta-row">
+                    <button
+                      type="button"
+                      className="ifp-btn-primary"
+                      onClick={() => handleStartWardrobeExtract(personDetail.person.clusterId)}
+                    >
+                      <Shirt size={16}/>
+                      {personDetail.wardrobeProgress.extractedPhotos > 0 && personDetail.wardrobeProgress.extractedPhotos < personDetail.wardrobeProgress.totalPhotos
+                        ? `继续抠出 TA 的衣服（剩余 ${personDetail.wardrobeProgress.totalPhotos - personDetail.wardrobeProgress.extractedPhotos} 张）`
+                        : personDetail.wardrobeProgress.cutoutCount > 0
+                          ? '增量提取新增照片衣服'
+                          : '一键抠出 TA 的衣服'}
+                    </button>
+                    {personDetail.wardrobeProgress.cutoutCount > 0 && (
+                      <button
+                        type="button"
+                        className="ifp-btn-secondary"
+                        onClick={() => {
+                          setWardrobePersonFilter(personDetail.person.clusterId);
+                          setPersonDetail(null);
+                          setTab('wardrobe');
+                        }}
+                      >
+                        去衣橱查看 ({personDetail.wardrobeProgress.cutoutCount})
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Person Photos Toolbar (Organize / Fix Misclassified) */}
+            <div className="ifp-section-bar">
+              <strong>TA 的照片</strong>
+              <button
+                type="button"
+                className={`ifp-chip-btn ${organizeMode ? 'is-active' : ''}`}
+                onClick={() => {
+                  setOrganizeMode(v => !v);
+                  setSelectedFaceIds(new Set());
+                }}
+              >
+                {organizeMode ? '完成整理' : '整理 / 纠正分错的照片'}
+              </button>
+            </div>
+
+            {organizeMode && (
+              <div className="ifp-organize-banner">
+                <span>已选 <strong>{selectedFaceIds.size}</strong> 张分错的照片</span>
+                <div className="ifp-organize-btns">
+                  <button
+                    type="button"
+                    className="ifp-btn-primary ifp-btn-sm"
+                    disabled={selectedFaceIds.size === 0 || people.length <= 1}
+                    onClick={() => setMoveTargetModal('faces')}
+                  >
+                    <FolderInput size={14}/> 移到已有的人物
+                  </button>
+                  <button
+                    type="button"
+                    className="ifp-btn-danger ifp-btn-sm"
+                    disabled={selectedFaceIds.size === 0}
+                    onClick={handleExcludeSelectedFaces}
+                  >
+                    <XCircle size={14}/> 不是 TA（移出）
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="ifp-person-photo-grid">
+              {personDetail.photos.map(pf => {
+                const selected = selectedFaceIds.has(pf.faceId);
+                const mappedFace = mapNormalizedBoxToCoverBox(pf.faceBox, pf.width, pf.height, 1);
+                return (
+                  <button
+                    key={pf.faceId}
+                    type="button"
+                    className={`ifp-person-photo-tile ${selected ? 'is-picked' : ''}`}
+                    onClick={() => {
+                      if (organizeMode) {
+                        setSelectedFaceIds(prev => {
+                          const next = new Set(prev);
+                          if (next.has(pf.faceId)) next.delete(pf.faceId);
+                          else next.add(pf.faceId);
+                          return next;
+                        });
+                      } else {
+                        openOriginalPhoto(pf.photoId, pf.sourceKind, pf.localDate || '原图');
+                      }
+                    }}
+                  >
+                    <img src={labThumbUrl(path, pf.photoId)} alt="" loading="lazy"/>
+                    {mappedFace && !organizeMode && (
+                      <span
+                        className="ifp-face-box-overlay"
+                        style={{
+                          left: `${mappedFace.left * 100}%`,
+                          top: `${mappedFace.top * 100}%`,
+                          width: `${(mappedFace.right - mappedFace.left) * 100}%`,
+                          height: `${(mappedFace.bottom - mappedFace.top) * 100}%`,
+                        }}
+                      />
+                    )}
+                    {pf.localDate && <span className="ifp-tile-date">{pf.localDate}</span>}
+                    {organizeMode && (
+                      <span className={`ifp-select-circle ${selected ? 'is-checked' : ''}`}>
+                        {selected && <Check size={13}/>}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {personDetail.hasMore && (
+              <div className="ifp-load-more">
+                <button
+                  type="button"
+                  className="ifp-btn-secondary"
+                  disabled={loadingPerson}
+                  onClick={() => loadPersonDetail(personDetail.person.clusterId, personDetail.photos.length)}
+                >
+                  {loadingPerson ? '加载中…' : '加载更多照片'}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ================================================================= */}
+        {/* TAB 2: WARDROBE (TRANSPARENT CUTOUTS + ITEMS & FOOTPRINTS)        */}
+        {/* ================================================================= */}
+        {!personDetail && !activeCutout && !itemDetail && tab === 'wardrobe' && overview && (
+          <div className="ifp-section">
+            {/* Person filter avatars */}
+            {people.length > 0 && (
+              <div className="ifp-person-pills">
+                <button
+                  type="button"
+                  className={`ifp-person-pill ${wardrobePersonFilter === 'all' ? 'is-selected' : ''}`}
+                  onClick={() => setWardrobePersonFilter('all')}
+                >
+                  <span>全部人物</span>
+                </button>
+                {people.slice(0, 15).map(p => (
+                  <button
+                    key={p.clusterId}
+                    type="button"
+                    className={`ifp-person-pill ${wardrobePersonFilter === p.clusterId ? 'is-selected' : ''}`}
+                    onClick={() => setWardrobePersonFilter(p.clusterId)}
+                  >
+                    {p.coverFaceId && <img src={labFaceUrl(path, p.coverFaceId)} alt=""/>}
+                    <span>{personDisplayName(p)}</span>
+                    {p.wardrobeCount > 0 && <em>{p.wardrobeCount}</em>}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* Category filter */}
+            <div className="ifp-pill-row">
+              {([['all', '全部单品'], ['upper', '上装'], ['lower', '下装'], ['accessory', '配饰']] as const).map(([k, lbl]) => (
+                <button
+                  key={k}
+                  type="button"
+                  className={`ifp-pill ${wardrobeCatFilter === k ? 'is-selected' : ''}`}
+                  onClick={() => setWardrobeCatFilter(k)}
+                >
+                  {lbl}
                 </button>
               ))}
             </div>
 
-            {filteredPhotos.length === 0 ? (
+            {/* Active Wardrobe Extraction Progress */}
+            {wardrobeScan?.running && (
+              <div className="ifp-card">
+                <div className="ifp-card-head">
+                  <strong>正在抠出透明单品…</strong>
+                  <button type="button" className="ifp-btn-secondary ifp-btn-sm" onClick={() => invokeItemFootprint(path, 'stopWardrobeExtract')}>
+                    <Pause size={13}/> 暂停
+                  </button>
+                </div>
+                <p className="ifp-muted">
+                  已处理 {wardrobeScan.extractedPhotos} / {wardrobeScan.totalPhotos} 张 · 已抠出 {wardrobeScan.cutoutCount} 件
+                </p>
+                <div className="ifp-progress-bar">
+                  <div
+                    className="ifp-progress-fill"
+                    style={{ width: `${wardrobeScan.totalPhotos > 0 ? Math.min(100, (wardrobeScan.extractedPhotos / wardrobeScan.totalPhotos) * 100) : 0}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* Saved Wardrobe Items Shelf (with timeline & footprints) */}
+            {overview.items.length > 0 && (
+              <div className="ifp-card">
+                <div className="ifp-card-head">
+                  <h2>已归类单品 · 穿搭足迹 ({overview.items.length})</h2>
+                </div>
+                <div className="ifp-item-shelf">
+                  {overview.items.map(it => (
+                    <button
+                      key={it.itemId}
+                      type="button"
+                      className="ifp-item-shelf-card"
+                      onClick={() => loadItemDetail(it.itemId)}
+                    >
+                      <div className="ifp-checker-bg">
+                        {it.coverRegionId && (
+                          <img
+                            src={it.coverHasCutout ? labCutoutUrl(path, it.coverRegionId) : labCropUrl(path, it.coverRegionId)}
+                            alt={it.name}
+                            loading="lazy"
+                          />
+                        )}
+                      </div>
+                      <strong>{it.name}</strong>
+                      <span>{it.stats.appearanceDays} 天 · {it.stats.confirmedPhotoCount} 张</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Extracted Transparent Cutouts Grid */}
+            {loadingWardrobe && cutouts.length === 0 ? (
+              <div className="ifp-empty">正在读取透明单品…</div>
+            ) : cutouts.length === 0 ? (
               <div className="ifp-empty">
-                <p>还没有照片。可从拾光相册选 30 张做 M0 实验，或选 100～300 张做 M1 自用闭环。</p>
+                <Shirt size={34}/>
+                <strong>衣橱还是空的</strong>
+                <p>先在「人物」页点开你感兴趣的人（例如「我」），点击「一键抠出 TA 的衣服」，系统会把该人物穿过的衣服抠成透明底单品。</p>
+                {people.length > 0 && (
+                  <button
+                    type="button"
+                    className="ifp-btn-primary"
+                    onClick={() => {
+                      const target = (wardrobePersonFilter !== 'all'
+                        ? people.find(p => p.clusterId === wardrobePersonFilter)
+                        : people.find(p => p.isMe)) ?? people[0];
+                      if (target) void handleStartWardrobeExtract(target.clusterId);
+                    }}
+                  >
+                    <Sparkles size={15}/> 立即抠出「{personDisplayName(
+                      (wardrobePersonFilter !== 'all' ? people.find(p => p.clusterId === wardrobePersonFilter) : people.find(p => p.isMe)) ?? people[0],
+                    )}」的衣服
+                  </button>
+                )}
               </div>
             ) : (
-              <div className="ifp-photo-grid">
-                {filteredPhotos.map(photo => {
-                  const firstReg = photo.regions[0];
-                  const bad = photo.accessState !== 'ok';
-                  return (
-                    <div key={photo.photoId} className={`ifp-photo-tile ${bad ? 'is-invalid' : ''}`}>
+              <>
+                <div className="ifp-cutout-grid">
+                  {cutouts.map(cut => (
+                    <div key={cut.regionId} className="ifp-cutout-card">
                       <button
                         type="button"
-                        className="ifp-photo-thumb-btn"
-                        disabled={bad}
-                        onClick={() => setCropperState({ photo })}
+                        className="ifp-cutout-stage ifp-checker-bg"
+                        onClick={() => runSimilarForCutout(cut)}
                       >
-                        {bad ? (
-                          <div className="ifp-unavailable-box">
-                            <AlertTriangle size={20}/>
-                            <span>{photo.accessState === 'revoked' ? '授权失效' : '本地不可用'}</span>
-                          </div>
-                        ) : (
-                          <>
-                            <img src={labThumbUrl(path, photo.photoId)} alt="" loading="lazy"/>
-                            {photo.regions.map(r => (
-                              <span
-                                key={r.regionId}
-                                className={`ifp-thumb-box ${r.source === 'manual' ? 'is-manual' : ''} ${r.quality === 'low_confidence' ? 'is-low' : ''}`}
-                                style={{
-                                  left: `${r.box.left * 100}%`,
-                                  top: `${r.box.top * 100}%`,
-                                  width: `${(r.box.right - r.box.left) * 100}%`,
-                                  height: `${(r.box.bottom - r.box.top) * 100}%`,
-                                }}
-                              />
-                            ))}
-                          </>
-                        )}
-                        <span className="ifp-tile-date">{photo.localDate ?? '未知日期'}</span>
-                        <span className={`ifp-tile-badge is-${photo.regions.length > 0 ? 'ready' : photo.scanState}`}>
-                          {photo.regions.length > 0 ? `${photo.regions.length} 框` : photo.scanState === 'needs_input' ? '待补框' : photo.scanState === 'queued' ? '待扫描' : '跳过'}
-                        </span>
+                        <img src={labCutoutUrl(path, cut.regionId)} alt="" loading="lazy"/>
+                        <span className="ifp-cat-tag">{categoryLabel(cut.category)}</span>
+                        {cut.localDate && <span className="ifp-tile-date">{cut.localDate}</span>}
                       </button>
-                      {!bad && (
-                        <div className="ifp-tile-actions">
-                          <button type="button" onClick={() => setCropperState({ photo })}>
-                            <Crop size={12}/> {firstReg ? '调框' : '补框'}
+                      <div className="ifp-cutout-foot">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTryOnInitialGarment(cut);
+                            setTab('tryon');
+                          }}
+                        >
+                          <Sparkles size={12}/> 试穿
+                        </button>
+                        <button type="button" className="is-accent" onClick={() => runSimilarForCutout(cut)}>
+                          <Search size={12}/> 找同款
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                {cutoutsHasMore && (
+                  <div className="ifp-load-more">
+                    <button
+                      type="button"
+                      className="ifp-btn-secondary"
+                      disabled={loadingWardrobe}
+                      onClick={() => loadWardrobe(wardrobePersonFilter, wardrobeCatFilter, cutouts.length)}
+                    >
+                      加载更多单品
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        )}
+
+        {/* ================================================================= */}
+        {/* CUTOUT DETAIL & SIMILAR FINDER (ZERO BLOCKING POPUPS!)            */}
+        {/* ================================================================= */}
+        {activeCutout && !itemDetail && (
+          <div className="ifp-section">
+            <div className="ifp-card ifp-cutout-detail-hero">
+              <div className="ifp-cutout-hero-preview ifp-checker-bg">
+                <img src={labCutoutUrl(path, activeCutout.regionId)} alt="单品抠图"/>
+              </div>
+              <div className="ifp-cutout-hero-meta">
+                <span className="ifp-cat-pill">{categoryLabel(activeCutout.category)}</span>
+                <strong>{activeCutout.itemName || '已抠出透明单品'}</strong>
+                <p className="ifp-muted">
+                  {activeCutout.localDate || '未知日期'}
+                  {activeCutout.personName ? ` · ${activeCutout.personName}` : ''}
+                </p>
+                <div className="ifp-hero-btn-col">
+                  <button
+                    type="button"
+                    className="ifp-btn-primary ifp-btn-sm"
+                    onClick={() => {
+                      setTryOnInitialGarment(activeCutout);
+                      setActiveCutout(null);
+                      setTab('tryon');
+                    }}
+                  >
+                    <Sparkles size={14}/> 去试衣间试穿
+                  </button>
+                  <button
+                    type="button"
+                    className="ifp-btn-secondary ifp-btn-sm"
+                    onClick={() => openOriginalPhoto(activeCutout.photoId, activeCutout.sourceKind, activeCutout.localDate || '原图')}
+                  >
+                    <Eye size={14}/> 查看原图
+                  </button>
+                  {(activeItemId || activeCutout.itemId) && (
+                    <button
+                      type="button"
+                      className="ifp-btn-secondary ifp-btn-sm"
+                      onClick={() => loadItemDetail(activeItemId || activeCutout.itemId!)}
+                    >
+                      <MapPin size={14}/> 查看时间线与足迹
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="ifp-section-bar">
+              <strong>相册里的相似同款（点「同一件」合并记录，点「不是」直接排除）</strong>
+            </div>
+
+            {searchingSimilar ? (
+              <div className="ifp-empty">正在离线比对衣橱单品…</div>
+            ) : !similarGroups || similarGroups.flatPhotos.length === 0 ? (
+              <div className="ifp-empty">暂时没有找到更多相似单品，多提取一些照片后再来找同款吧。</div>
+            ) : (
+              <div className="ifp-cand-grid">
+                {similarGroups.flatPhotos.slice(0, 30).map(hit => {
+                  const reg = hit.bestRegion;
+                  const dto = similarSearch?.candidates.find(c => c.regionId === reg.regionId);
+                  const hasCut = Boolean((dto as { hasCutout?: boolean } | undefined)?.hasCutout);
+                  return (
+                    <div key={reg.regionId} className={`ifp-cand-card ${reg.decision === 'confirmed' ? 'is-confirmed' : ''}`}>
+                      <button
+                        type="button"
+                        className={`ifp-cand-media ${hasCut ? 'ifp-checker-bg' : ''}`}
+                        onClick={() => openOriginalPhoto(hit.photoId, 'album', hit.localDate || '原图')}
+                      >
+                        <img
+                          src={hasCut ? labCutoutUrl(path, reg.regionId) : labCropUrl(path, reg.regionId)}
+                          alt=""
+                          loading="lazy"
+                        />
+                        {hit.localDate && <span className="ifp-tile-date">{hit.localDate}</span>}
+                      </button>
+                      <div className="ifp-cand-body">
+                        <div className="ifp-decision-row ifp-decision-row--two">
+                          <button
+                            type="button"
+                            className={`ifp-dec-btn ${reg.decision === 'confirmed' ? 'is-confirmed' : ''}`}
+                            onClick={() => handleQuickDecision(reg.regionId, 'confirmed')}
+                          >
+                            <CheckCircle2 size={14}/> 同一件
                           </button>
-                          {firstReg && (
-                            <button
-                              type="button"
-                              className="is-accent"
-                              onClick={() => runSearch(firstReg.regionId)}
-                            >
-                              <Search size={12}/> 找足迹
-                            </button>
-                          )}
+                          <button
+                            type="button"
+                            className="ifp-dec-btn"
+                            onClick={() => handleQuickDecision(reg.regionId, 'rejected')}
+                          >
+                            <XCircle size={14}/> 不是
+                          </button>
                         </div>
-                      )}
+                      </div>
                     </div>
                   );
                 })}
@@ -891,1172 +1343,312 @@ export default function ItemFootprintLab({
           </div>
         )}
 
-        {/* ==================== TAB 2: SEARCH & CONFIRM ==================== */}
-        {!itemDetail && tab === 'search' && (
+        {/* ================================================================= */}
+        {/* CONFIRMED ITEM DETAIL (TIMELINE / FOOTPRINT / COMPARE)            */}
+        {/* ================================================================= */}
+        {itemDetail && itemComputed && (
           <div className="ifp-section">
-            {!searchResult ? (
-              <div className="ifp-empty">
-                <Search size={28}/>
-                <p>请先在「照片与扫描」中框选一件衣服，或在拾光照片详情中长按衣物，点击「寻找它的足迹」。</p>
-              </div>
-            ) : (
-              <>
-                <div className="ifp-card ifp-search-head">
-                  <div className="ifp-query-summary">
-                    <img
-                      src={labCropUrl(path, searchResult.queryRegion.regionId, searchResult.queryRegion.revision)}
-                      alt="查询衣物"
-                      className="ifp-query-crop"
+            <div className="ifp-card">
+              <div className="ifp-card-head">
+                {renamingItem ? (
+                  <div className="ifp-inline-rename">
+                    <input
+                      type="text"
+                      className="ifp-text-input"
+                      value={renameItemInput}
+                      onChange={e => setRenameItemInput(e.target.value)}
+                      autoFocus
                     />
-                    <div className="ifp-query-meta">
-                      <div className="ifp-query-row">
-                        <strong>当前查询衣物</strong>
-                        <span className="ifp-muted">
-                          {searchResult.queryPhoto.localDate ?? '未知日期'}
-                          {' · '}
-                          耗时 {searchResult.queryMs} ms ({searchResult.vectorCount} 向量 / {searchResult.referenceCount} 参考)
-                        </span>
-                      </div>
-                      <p className="ifp-coverage-note">
-                        覆盖范围：当前已可检索 {searchResult.coverage.searchablePhotos} / {searchResult.coverage.totalPhotos} 张
-                        {searchResult.coverage.scanRunning ? '（扫描仍在进行，可点击刷新获取新结果）' : ''}
-                      </p>
-                      <div className="ifp-item-bind-row">
-                        <select
-                          value={activeItemId}
-                          onChange={e => {
-                            const id = e.target.value;
-                            setActiveItemId(id);
-                            runSearch(searchResult.queryRegion.regionId, { itemId: id });
-                          }}
-                        >
-                          <option value="">暂未归入物品（确认时将提示命名）</option>
-                          {(workspace?.items ?? []).map(it => (
-                            <option key={it.itemId} value={it.itemId}>
-                              关联物品：{it.name} ({it.stats.confirmedPhotoCount} 张)
-                            </option>
-                          ))}
-                        </select>
-                        {!activeItemId && (
-                          <button
-                            type="button"
-                            className="ifp-mini-btn"
-                            onClick={() => {
-                              setNewItemName('');
-                              setPendingNameDialog({ queryRegionId: searchResult.queryRegion.regionId });
-                            }}
-                          >
-                            命名保存
-                          </button>
-                        )}
-                        {activeItemId && (
-                          <button
-                            type="button"
-                            className="ifp-mini-btn"
-                            onClick={() => loadItemDetail(activeItemId)}
-                          >
-                            查看物品详情
-                          </button>
-                        )}
-                      </div>
-                    </div>
+                    <button
+                      type="button"
+                      className="ifp-btn-primary ifp-btn-sm"
+                      onClick={async () => {
+                        const updated = await invokeItemFootprint<LabItemDetail>(path, 'renameItem', {
+                          itemId: itemDetail.itemId,
+                          name: renameItemInput.trim(),
+                        });
+                        setItemDetail(updated);
+                        setRenamingItem(false);
+                        void loadOverview(true);
+                      }}
+                    >
+                      保存
+                    </button>
                   </div>
-
-                  {/* A/B scoring & display controls */}
-                  <div className="ifp-controls-stack">
-                    <div className="ifp-control-line">
-                      <span><Sliders size={13}/> 排序对照：</span>
-                      <div className="ifp-segmented">
-                        <button
-                          type="button"
-                          className={scoringMode === 'visual' ? 'is-active' : ''}
-                          onClick={() => handleToggleScoringMode('visual')}
-                        >
-                          方案 A · 纯视觉
-                        </button>
-                        <button
-                          type="button"
-                          className={scoringMode === 'visual_color' ? 'is-active' : ''}
-                          onClick={() => handleToggleScoringMode('visual_color')}
-                        >
-                          方案 B · 视觉 85% + 颜色 15%
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="ifp-filter-row">
-                      <button
-                        type="button"
-                        className={`ifp-pill ${groupByDay ? 'is-selected' : ''}`}
-                        onClick={() => setGroupByDay(true)}
-                      >
-                        按日期折叠
-                      </button>
-                      <button
-                        type="button"
-                        className={`ifp-pill ${!groupByDay ? 'is-selected' : ''}`}
-                        onClick={() => setGroupByDay(false)}
-                      >
-                        全部照片 ({groupedSearch?.flatPhotos.length ?? 0})
-                      </button>
-                      <button
-                        type="button"
-                        className={`ifp-pill ${thumbView === 'crop' ? 'is-selected' : ''}`}
-                        onClick={() => { setThumbView(v => (v === 'crop' ? 'full' : 'crop')); setCardViewOverride({}); }}
-                      >
-                        <Eye size={12}/> {thumbView === 'crop' ? '全局：衣物局部' : '全局：原图+框'}
-                      </button>
-                      <button
-                        type="button"
-                        className={`ifp-pill ${excludeSameDate ? 'is-selected' : ''}`}
-                        onClick={() => handleToggleExcludeSameDate(!excludeSameDate)}
-                      >
-                        跨日筛选（排除当日）
-                      </button>
-                      <button
-                        type="button"
-                        className={`ifp-pill ${personFilter === 'me' ? 'is-selected' : ''}`}
-                        onClick={() => handleTogglePersonFilter(personFilter === 'me' ? 'all' : 'me')}
-                      >
-                        {personFilter === 'me' ? '只看「我」' : '人物：全部'}
-                      </button>
-                      <button
-                        type="button"
-                        className="ifp-pill"
-                        onClick={() => {
-                          if (!activeItemId) {
-                            setPendingNameDialog({ queryRegionId: searchResult.queryRegion.regionId });
-                            return;
-                          }
-                          setManualAddTargetItemId(activeItemId);
-                          setManualAddOpen(true);
-                        }}
-                      >
-                        <Plus size={12}/> 手动补照片
-                      </button>
-                      <button
-                        type="button"
-                        className="ifp-pill"
-                        onClick={() => runSearch(searchResult.queryRegion.regionId)}
-                      >
-                        <RefreshCw size={12}/> 刷新
-                      </button>
-                    </div>
-                  </div>
-                  <p className="ifp-disclaimer">
-                    提示：相似参考分仅用于排序，不代表同款概率。默认不勾选，仅人工点击「同一件」后才会记入物品足迹；未建立人物归属时仅表示“这件衣服出现过”。
-                  </p>
-                </div>
-
-                {searching && <div className="ifp-empty">正在离线计算余弦与颜色相似度…</div>}
-
-                {!searching && groupedSearch && groupedSearch.flatPhotos.length === 0 && (
-                  <div className="ifp-empty">
-                    <p>当前检索条件下没有可展示的候选照片。可尝试取消「只看我」/「排除当日」，或回到「照片与扫描」补充框选更多照片。</p>
+                ) : (
+                  <div className="ifp-name-row">
+                    <h2>{itemDetail.name}</h2>
+                    <button type="button" className="ifp-chip-btn" onClick={() => setRenamingItem(true)}>
+                      <Edit3 size={13}/> 改名
+                    </button>
                   </div>
                 )}
-
-                {!searching && groupedSearch && groupedSearch.flatPhotos.length > 0 && (
-                  <div className="ifp-results-list">
-                    {groupByDay ? (
-                      groupedSearch.dayGroups.map(group => {
-                        const expanded = Boolean(expandedDays[group.dateKey]);
-                        const shownList = expanded ? group.photos : [group.topPhoto];
-                        return (
-                          <div key={group.dateKey} className="ifp-day-block">
-                            <div className="ifp-day-header">
-                              <strong>
-                                {group.dateKey}
-                                {group.topPhoto.timeSource === 'wall_unknown_tz' ? '（时区未知）' : ''}
-                              </strong>
-                              {group.totalPhotos > 1 && (
-                                <button
-                                  type="button"
-                                  className="ifp-day-expand"
-                                  onClick={() => setExpandedDays(prev => ({ ...prev, [group.dateKey]: !expanded }))}
-                                >
-                                  {expanded ? '折叠当日' : `展开当日 ${group.totalPhotos} 张`}
-                                  {expanded ? <ChevronDown size={14}/> : <ChevronRight size={14}/>}
-                                </button>
-                              )}
-                            </div>
-                            <div className="ifp-candidate-grid">
-                              {shownList.map(hit => {
-                                const allRegs = [hit.bestRegion, ...hit.alternateRegions];
-                                const activeId = selectedAltRegion[hit.photoId];
-                                const reg = allRegs.find(r => r.regionId === activeId) ?? hit.bestRegion;
-                                const mode = cardViewOverride[hit.photoId] ?? thumbView;
-                                return (
-                                  <article
-                                    key={hit.photoId}
-                                    className={`ifp-cand-card ${reg.decision ? `is-${reg.decision}` : ''}`}
-                                  >
-                                    <div className="ifp-cand-media">
-                                      <img
-                                        src={mode === 'crop'
-                                          ? labCropUrl(path, reg.regionId)
-                                          : labPhotoUrl(path, hit.photoId)}
-                                        alt=""
-                                        loading="lazy"
-                                      />
-                                      {mode === 'full' && (
-                                        <span
-                                          className="ifp-hit-highlight"
-                                          style={{
-                                            left: `${reg.box.left * 100}%`,
-                                            top: `${reg.box.top * 100}%`,
-                                            width: `${(reg.box.right - reg.box.left) * 100}%`,
-                                            height: `${(reg.box.bottom - reg.box.top) * 100}%`,
-                                          }}
-                                        />
-                                      )}
-                                      <div className="ifp-cand-overlay-btns">
-                                        <button
-                                          type="button"
-                                          onClick={() => setCardViewOverride(prev => ({
-                                            ...prev,
-                                            [hit.photoId]: mode === 'crop' ? 'full' : 'crop',
-                                          }))}
-                                        >
-                                          {mode === 'crop' ? '看原图' : '看局部'}
-                                        </button>
-                                        <button
-                                          type="button"
-                                          onClick={() => setLoupeCandidate({
-                                            regionId: reg.regionId,
-                                            photoId: hit.photoId,
-                                            dateLabel: group.dateKey,
-                                            zoom: 2,
-                                          })}
-                                        >
-                                          <ZoomIn size={12}/> 细节放大
-                                        </button>
-                                      </div>
-                                      {allRegs.length > 1 && (
-                                        <button
-                                          type="button"
-                                          className="ifp-alt-box-btn"
-                                          onClick={() => {
-                                            const curIdx = allRegs.findIndex(r => r.regionId === reg.regionId);
-                                            const next = allRegs[(curIdx + 1) % allRegs.length];
-                                            setSelectedAltRegion(prev => ({ ...prev, [hit.photoId]: next.regionId }));
-                                          }}
-                                        >
-                                          多人换框 ({allRegs.findIndex(r => r.regionId === reg.regionId) + 1}/{allRegs.length})
-                                        </button>
-                                      )}
-                                    </div>
-
-                                    <div className="ifp-cand-info">
-                                      <div className="ifp-score-row">
-                                        <strong>参考分 {reg.score.toFixed(3)}</strong>
-                                        <span>视觉 {reg.visualScore.toFixed(2)} · 色 {reg.colorScore.toFixed(2)}</span>
-                                      </div>
-                                      <div className="ifp-tag-row">
-                                        {reg.quality === 'low_confidence' && (
-                                          <span className="ifp-tag-warn">半身低置信</span>
-                                        )}
-                                        {(['me', 'other', 'unknown'] as const).map(pt => (
-                                          <button
-                                            key={pt}
-                                            type="button"
-                                            className={`ifp-mini-tag ${reg.personTag === pt ? 'is-selected' : ''}`}
-                                            onClick={() => handleSetPersonTag(reg.regionId, pt)}
-                                          >
-                                            {pt === 'me' ? '我' : pt === 'other' ? '其他' : '未知'}
-                                          </button>
-                                        ))}
-                                      </div>
-                                      <div className="ifp-decision-row">
-                                        <button
-                                          type="button"
-                                          className={`ifp-dec-btn is-confirm ${reg.decision === 'confirmed' ? 'is-picked' : ''}`}
-                                          onClick={() => applyDecision(reg.regionId, 'confirmed')}
-                                        >
-                                          <CheckCircle2 size={14}/> 同一件
-                                        </button>
-                                        <button
-                                          type="button"
-                                          className="ifp-dec-btn is-reject"
-                                          onClick={() => applyDecision(reg.regionId, 'rejected')}
-                                        >
-                                          <XCircle size={14}/> 不是
-                                        </button>
-                                        <button
-                                          type="button"
-                                          className={`ifp-dec-btn is-unsure ${reg.decision === 'unsure' ? 'is-picked' : ''}`}
-                                          onClick={() => applyDecision(reg.regionId, 'unsure')}
-                                        >
-                                          <HelpCircle size={14}/> 不确定
-                                        </button>
-                                        {reg.decision && activeItemId && (
-                                          <button
-                                            type="button"
-                                            className="ifp-dec-btn"
-                                            onClick={() => undoDecision(activeItemId, reg.regionId, true)}
-                                            title="撤销判断"
-                                          >
-                                            <Undo2 size={14}/>
-                                          </button>
-                                        )}
-                                      </div>
-                                    </div>
-                                  </article>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        );
-                      })
-                    ) : (
-                      <div className="ifp-candidate-grid">
-                        {groupedSearch.flatPhotos.map(hit => {
-                          const reg = hit.bestRegion;
-                          const mode = cardViewOverride[hit.photoId] ?? thumbView;
-                          return (
-                            <article key={hit.photoId} className={`ifp-cand-card ${reg.decision ? `is-${reg.decision}` : ''}`}>
-                              <div className="ifp-cand-media">
-                                <img
-                                  src={mode === 'crop' ? labCropUrl(path, reg.regionId) : labPhotoUrl(path, hit.photoId)}
-                                  alt=""
-                                  loading="lazy"
-                                />
-                                {mode === 'full' && (
-                                  <span
-                                    className="ifp-hit-highlight"
-                                    style={{
-                                      left: `${reg.box.left * 100}%`,
-                                      top: `${reg.box.top * 100}%`,
-                                      width: `${(reg.box.right - reg.box.left) * 100}%`,
-                                      height: `${(reg.box.bottom - reg.box.top) * 100}%`,
-                                    }}
-                                  />
-                                )}
-                                <div className="ifp-cand-overlay-btns">
-                                  <button type="button" onClick={() => setCardViewOverride(prev => ({ ...prev, [hit.photoId]: mode === 'crop' ? 'full' : 'crop' }))}>
-                                    {mode === 'crop' ? '看原图' : '看局部'}
-                                  </button>
-                                  <button type="button" onClick={() => setLoupeCandidate({ regionId: reg.regionId, photoId: hit.photoId, dateLabel: hit.localDate ?? '未知日期', zoom: 2 })}>
-                                    <ZoomIn size={12}/> 细节
-                                  </button>
-                                </div>
-                              </div>
-                              <div className="ifp-cand-info">
-                                <div className="ifp-score-row">
-                                  <strong>{hit.localDate ?? '未知日期'} · {reg.score.toFixed(3)}</strong>
-                                  <span>视 {reg.visualScore.toFixed(2)} / 色 {reg.colorScore.toFixed(2)}</span>
-                                </div>
-                                <div className="ifp-decision-row">
-                                  <button type="button" className={`ifp-dec-btn is-confirm ${reg.decision === 'confirmed' ? 'is-picked' : ''}`} onClick={() => applyDecision(reg.regionId, 'confirmed')}>
-                                    <CheckCircle2 size={14}/> 同一件
-                                  </button>
-                                  <button type="button" className="ifp-dec-btn is-reject" onClick={() => applyDecision(reg.regionId, 'rejected')}>
-                                    <XCircle size={14}/> 不是
-                                  </button>
-                                  <button type="button" className={`ifp-dec-btn is-unsure ${reg.decision === 'unsure' ? 'is-picked' : ''}`} onClick={() => applyDecision(reg.regionId, 'unsure')}>
-                                    <HelpCircle size={14}/> 待定
-                                  </button>
-                                </div>
-                              </div>
-                            </article>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </>
-            )}
-          </div>
-        )}
-
-        {/* ==================== TAB 3: SAVED ITEMS LIST ==================== */}
-        {!itemDetail && tab === 'items' && workspace && (
-          <div className="ifp-section">
-            {workspace.items.length === 0 ? (
-              <div className="ifp-empty">
-                <Sparkles size={28}/>
-                <p>还没有保存的物品。框选一件衣服并搜索确认后，这里会生成它的时间线、离线足迹与跨日对比。</p>
               </div>
-            ) : (
-              <div className="ifp-item-list">
-                {workspace.items.map(it => (
-                  <button
-                    key={it.itemId}
-                    type="button"
-                    className="ifp-item-row"
-                    onClick={() => loadItemDetail(it.itemId)}
-                  >
-                    <div className="ifp-item-cover">
-                      {it.coverRegionId ? (
-                        <img src={labCropUrl(path, it.coverRegionId)} alt={it.name}/>
-                      ) : (
-                        <ImageIcon size={24}/>
-                      )}
+              <p className="ifp-muted">
+                出现 {itemComputed.stats.appearanceDays} 天 · 共 {itemComputed.stats.confirmedPhotoCount} 张
+                {itemComputed.stats.earliestDate && itemComputed.stats.latestDate
+                  ? ` · ${itemComputed.stats.earliestDate} ～ ${itemComputed.stats.latestDate}`
+                  : ''}
+              </p>
+              <div className="ifp-pill-row">
+                <button type="button" className={`ifp-pill ${detailTab === 'timeline' ? 'is-selected' : ''}`} onClick={() => setDetailTab('timeline')}>
+                  <Clock size={13}/> 穿搭时间线
+                </button>
+                <button type="button" className={`ifp-pill ${detailTab === 'footprint' ? 'is-selected' : ''}`} onClick={() => setDetailTab('footprint')}>
+                  <MapPin size={13}/> 出现足迹 ({itemComputed.clusters.length})
+                </button>
+                <button type="button" className={`ifp-pill ${detailTab === 'compare' ? 'is-selected' : ''}`} onClick={() => setDetailTab('compare')}>
+                  最早 / 最近对比
+                </button>
+              </div>
+            </div>
+
+            {detailTab === 'timeline' && (
+              <div className="ifp-timeline">
+                {itemComputed.validConfirmed.map(rec => (
+                  <div key={rec.regionId} className="ifp-timeline-row">
+                    <button
+                      type="button"
+                      className="ifp-timeline-thumb"
+                      onClick={() => openOriginalPhoto(rec.photoId, rec.sourceKind, rec.localDate || '原图')}
+                    >
+                      <img src={labThumbUrl(path, rec.photoId)} alt="" loading="lazy"/>
+                    </button>
+                    <div className="ifp-timeline-info">
+                      <strong>{rec.localDate || '未知日期'}</strong>
+                      <span>{rec.lat != null && rec.lon != null ? '含拍摄位置' : '无位置信息'}</span>
                     </div>
-                    <div className="ifp-item-info">
-                      <strong>{it.name}</strong>
-                      <p>
-                        入镜 {it.stats.confirmedPhotoCount} 张
-                        {' · 出现 '}
-                        {it.stats.appearanceDays} 天
-                        {' · 有定位 '}
-                        {it.stats.locatedPhotoCount} 张
-                      </p>
-                      {it.stats.earliestDate && (
-                        <small>
-                          {it.stats.earliestDate}
-                          {it.stats.latestDate && it.stats.latestDate !== it.stats.earliestDate
-                            ? ` → ${it.stats.latestDate}` : ''}
-                        </small>
-                      )}
-                    </div>
-                    <ChevronRight size={18}/>
-                  </button>
+                  </div>
                 ))}
               </div>
             )}
-          </div>
-        )}
 
-        {/* ==================== ITEM DETAIL VIEW (TIMELINE / FOOTPRINT / COMPARE) ==================== */}
-        {itemDetail && detailComputed && (
-          <div className="ifp-section">
-            <div className="ifp-card ifp-detail-hero">
-              <div className="ifp-detail-top">
-                <div className="ifp-detail-cover">
-                  {itemDetail.coverRegionId ? (
-                    <img src={labCropUrl(path, itemDetail.coverRegionId)} alt={itemDetail.name}/>
-                  ) : (
-                    <ImageIcon size={28}/>
-                  )}
-                </div>
-                <div className="ifp-detail-summary">
-                  {renaming ? (
-                    <div className="ifp-rename-row">
-                      <input value={renameText} onChange={e => setRenameText(e.target.value)} maxLength={40}/>
-                      <button
-                        type="button"
-                        className="ifp-mini-btn"
-                        onClick={async () => {
-                          if (!renameText.trim()) return;
-                          const updated = await invokeItemFootprint<LabItemDetail>(path, 'renameItem', {
-                            itemId: itemDetail.itemId, name: renameText.trim(),
-                          });
-                          setItemDetail(updated);
-                          setRenaming(false);
-                          loadWorkspace(true);
-                        }}
-                      >
-                        保存
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="ifp-detail-name-row">
-                      <h2>{itemDetail.name}</h2>
-                      <button type="button" className="ifp-link-btn" onClick={() => setRenaming(true)}>重命名</button>
-                    </div>
-                  )}
-                  <div className="ifp-kpi-grid">
-                    <div><strong>{detailComputed.stats.confirmedPhotoCount}</strong><span>入镜照片数</span></div>
-                    <div><strong>{detailComputed.stats.appearanceDays}</strong><span>出现天数</span></div>
-                    <div><strong>{detailComputed.stats.locatedPhotoCount}</strong><span>有定位照片</span></div>
-                  </div>
-                  {detailComputed.stats.unknownDatePhotoCount > 0 && (
-                    <small className="ifp-muted">
-                      另有 {detailComputed.stats.unknownDatePhotoCount} 张日期未知（不计入跨度）
-                    </small>
-                  )}
-                </div>
-              </div>
-
-              <div className="ifp-actions-wrap">
-                {itemDetail.coverRegionId && (
-                  <button
-                    type="button"
-                    className="ifp-btn-primary"
-                    onClick={() => runSearch(itemDetail.coverRegionId!, { itemId: itemDetail.itemId })}
-                  >
-                    <Search size={15}/> 用多张已确认参考继续找
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="ifp-btn-secondary"
-                  onClick={() => {
-                    setManualAddTargetItemId(itemDetail.itemId);
-                    setManualAddOpen(true);
-                  }}
-                >
-                  <Plus size={15}/> 手动补照片
-                </button>
-                <button
-                  type="button"
-                  className="ifp-btn-danger-ghost"
-                  onClick={async () => {
-                    if (!window.confirm(`确定删除物品「${itemDetail.name}」吗？仅清理关联记录，不会删除原照片。`)) return;
-                    await invokeItemFootprint(path, 'deleteItem', { itemId: itemDetail.itemId });
-                    setItemDetail(null);
-                    setActiveItemId('');
-                    setNotice('已删除物品关联（原照片未受任何影响）');
-                    loadWorkspace(true);
-                  }}
-                >
-                  <Trash2 size={14}/> 删除物品
-                </button>
-              </div>
-            </div>
-
-            <nav className="ifp-subtabs">
-              <button type="button" className={detailTab === 'timeline' ? 'is-active' : ''} onClick={() => setDetailTab('timeline')}>
-                <Clock size={14}/> 时间线
-              </button>
-              <button type="button" className={detailTab === 'footprint' ? 'is-active' : ''} onClick={() => setDetailTab('footprint')}>
-                <MapPin size={14}/> 足迹
-              </button>
-              <button type="button" className={detailTab === 'compare' ? 'is-active' : ''} onClick={() => setDetailTab('compare')}>
-                <Layers size={14}/> 对比
-              </button>
-              <button type="button" className={detailTab === 'reviewed' ? 'is-active' : ''} onClick={() => setDetailTab('reviewed')}>
-                <Undo2 size={14}/> 已排除/待定 ({detailComputed.reviewedOther.length})
-              </button>
-            </nav>
-
-            {/* Subtab: Timeline */}
-            {detailTab === 'timeline' && (
-              <div className="ifp-timeline">
-                {detailComputed.uniqueConfirmed.length === 0 ? (
-                  <div className="ifp-empty">暂无仍可访问的已确认记录</div>
-                ) : (
-                  detailComputed.uniqueConfirmed.map(rec => (
-                    <div key={rec.regionId} className="ifp-timeline-row">
-                      <button
-                        type="button"
-                        className="ifp-timeline-thumb"
-                        onClick={() => openOriginalOrPreview(rec.photoId, rec.sourceKind, rec.localDate ?? '未知日期')}
-                      >
-                        <img src={labThumbUrl(path, rec.photoId)} alt="" loading="lazy"/>
-                      </button>
-                      <div className="ifp-timeline-meta">
-                        <strong>
-                          {rec.localDate ?? '未知日期'}
-                          {rec.timeSource === 'wall_unknown_tz' && <em className="ifp-tz-badge">时区未知</em>}
-                        </strong>
-                        <p>
-                          {rec.lat != null && rec.lon != null
-                            ? `定位：${rec.lat.toFixed(4)}°, ${rec.lon.toFixed(4)}° (${rec.crs ?? 'WGS84'})`
-                            : '无可用位置'}
-                        </p>
-                        <div className="ifp-timeline-actions">
-                          <button type="button" onClick={() => openOriginalOrPreview(rec.photoId, rec.sourceKind, rec.localDate ?? '未知日期')}>
-                            回原照片
-                          </button>
-                          {itemDetail.coverRegionId !== rec.regionId && (
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                const upd = await invokeItemFootprint<LabItemDetail>(path, 'setItemCover', {
-                                  itemId: itemDetail.itemId, regionId: rec.regionId,
-                                });
-                                setItemDetail(upd);
-                                setNotice('已更换物品封面');
-                              }}
-                            >
-                              设为封面
-                            </button>
-                          )}
-                          <button type="button" onClick={() => undoDecision(itemDetail.itemId, rec.regionId)}>
-                            撤销确认
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
-            )}
-
-            {/* Subtab: Offline Footprint Scatter + Cluster Expansion */}
             {detailTab === 'footprint' && (
               <div className="ifp-card">
-                {detailComputed.clusters.length === 0 ? (
-                  <div className="ifp-empty">
-                    <MapPin size={28}/>
-                    <strong>这组照片没有可用位置</strong>
-                    <p>仍可正常检索、查看时间线与跨日对比；离线模式下不猜测城市也不发起逆地理编码请求。</p>
-                  </div>
+                {itemComputed.clusters.length === 0 ? (
+                  <p className="ifp-muted ifp-center-copy">已确认的照片暂无位置信息。</p>
                 ) : (
                   <>
-                    <div className="ifp-card-head">
-                      <div>
-                        <h3>照片位置示意（离线本地散点投影）</h3>
-                        <small className="ifp-muted">
-                          同位置多张自动聚合，默认不连线（不将拍照点连线视为 GPS 行走里程）
-                        </small>
-                      </div>
-                      <button
-                        type="button"
-                        className="ifp-mini-btn"
-                        onClick={() => {
-                          const next = (playbackIdx + 1) % detailComputed.clusters.length;
-                          setPlaybackIdx(next);
-                          setActiveClusterId(detailComputed.clusters[next].clusterId);
-                        }}
-                      >
-                        <Play size={13}/> 逐点查看 ({playbackIdx >= 0 ? `${playbackIdx + 1}/${detailComputed.clusters.length}` : detailComputed.clusters.length})
-                      </button>
-                    </div>
-
-                    <div className="ifp-scatter-stage" role="img" aria-label="照片位置示意散点图">
-                      <svg viewBox="0 0 100 72" className="ifp-scatter-svg">
-                        <defs>
-                          <pattern id="ifpGrid" width="10" height="10" patternUnits="userSpaceOnUse">
-                            <path d="M 10 0 L 0 0 0 10" fill="none" stroke="rgba(120,113,108,0.16)" strokeWidth="0.35"/>
-                          </pattern>
-                        </defs>
-                        <rect x="0" y="0" width="100" height="72" fill="url(#ifpGrid)" rx="4"/>
-                        {detailComputed.clusters.map((cluster, idx) => {
-                          const cx = cluster.x * 100;
-                          const cy = cluster.y * 72;
-                          const selected = activeClusterId === cluster.clusterId;
-                          return (
-                            <g
-                              key={cluster.clusterId}
-                              className={`ifp-scatter-pin ${selected ? 'is-selected' : ''}`}
-                              onClick={() => {
-                                setActiveClusterId(cluster.clusterId);
-                                setPlaybackIdx(idx);
-                              }}
-                            >
-                              <circle cx={cx} cy={cy} r={selected ? 4.4 : 3.4} className="ifp-pin-dot"/>
-                              <text x={cx} y={cy + 1.2} textAnchor="middle" className="ifp-pin-text">
-                                {cluster.points.length > 1 ? cluster.points.length : idx + 1}
-                              </text>
-                            </g>
-                          );
-                        })}
+                    <div className="ifp-offline-map">
+                      <svg viewBox="0 0 100 66" className="ifp-map-svg">
+                        {itemComputed.clusters.length >= 2 && (
+                          <polyline
+                            fill="none"
+                            stroke="#d97706"
+                            strokeWidth="0.9"
+                            strokeDasharray="2 1.5"
+                            points={itemComputed.clusters.map(c => `${c.x * 100},${c.y * 66}`).join(' ')}
+                          />
+                        )}
+                        {itemComputed.clusters.map((c, idx) => (
+                          <g key={c.clusterId} onClick={() => setActiveClusterId(c.clusterId)}>
+                            <circle
+                              cx={c.x * 100}
+                              cy={c.y * 66}
+                              r={activeClusterId === c.clusterId ? 4.4 : 3.2}
+                              fill={activeClusterId === c.clusterId ? '#c2410c' : '#2563eb'}
+                              stroke="#fff"
+                              strokeWidth="0.8"
+                            />
+                            <text x={c.x * 100} y={c.y * 66 + 1.1} textAnchor="middle" fill="#fff" fontSize="2.7">
+                              {idx + 1}
+                            </text>
+                          </g>
+                        ))}
                       </svg>
                     </div>
-
-                    {/* Cluster list & expandable photo group */}
-                    <div className="ifp-cluster-list">
-                      {detailComputed.clusters.map((cluster, idx) => {
-                        const open = activeClusterId === cluster.clusterId;
-                        return (
-                          <div key={cluster.clusterId} className={`ifp-cluster-item ${open ? 'is-open' : ''}`}>
-                            <button
-                              type="button"
-                              className="ifp-cluster-head"
-                              onClick={() => setActiveClusterId(open ? null : cluster.clusterId)}
-                            >
-                              <span className="ifp-cluster-num">点 {idx + 1}</span>
-                              <div className="ifp-cluster-desc">
-                                <strong>{cluster.earliestDate ?? '未知日期'}{cluster.latestDate && cluster.latestDate !== cluster.earliestDate ? ` ～ ${cluster.latestDate}` : ''}</strong>
-                                <small>{cluster.lat.toFixed(4)}°, {cluster.lon.toFixed(4)}° · 共 {cluster.points.length} 张</small>
-                              </div>
-                              {open ? <ChevronDown size={16}/> : <ChevronRight size={16}/>}
-                            </button>
-                            {open && (
-                              <div className="ifp-cluster-photos">
-                                {cluster.points.map(pt => {
-                                  const fullRec = detailComputed.uniqueConfirmed.find(r => r.photoId === pt.photoId);
-                                  return (
-                                    <button
-                                      key={pt.photoId}
-                                      type="button"
-                                      className="ifp-cluster-thumb"
-                                      onClick={() => openOriginalOrPreview(pt.photoId, fullRec?.sourceKind ?? 'album', pt.localDate ?? '未知日期')}
-                                    >
-                                      <img src={labThumbUrl(path, pt.photoId)} alt=""/>
-                                      <span>{pt.localDate ?? '未知日期'}</span>
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
+                    <p className="ifp-muted">共在 {itemComputed.clusters.length} 处地点出现过</p>
                   </>
                 )}
               </div>
             )}
 
-            {/* Subtab: Cross-Day Side-by-Side Compare */}
             {detailTab === 'compare' && (
               <div className="ifp-card">
-                {!detailComputed.stats.canCompare ? (
-                  <div className="ifp-empty">
-                    <Layers size={28}/>
-                    <strong>{detailComputed.stats.compareHint ?? '再找到另一天的照片就能对比'}</strong>
-                    <p>当前仅在 {detailComputed.stats.appearanceDays} 个已知日期中确认过这件物品。</p>
-                  </div>
+                {!itemComputed.stats.canCompare ? (
+                  <p className="ifp-muted ifp-center-copy">再确认另一天的穿搭照片即可并排对比。</p>
                 ) : (
-                  <>
-                    <div className="ifp-compare-controls">
-                      <div className="ifp-segmented">
-                        <button type="button" className={compareView === 'full' ? 'is-active' : ''} onClick={() => setCompareView('full')}>
-                          保留原始画幅
-                        </button>
-                        <button type="button" className={compareView === 'crop' ? 'is-active' : ''} onClick={() => setCompareView('crop')}>
-                          局部对比
-                        </button>
-                      </div>
-                      <label className="ifp-zoom-slider">
-                        <span>对齐缩放 {Math.round(compareZoom * 100)}%</span>
-                        <input
-                          type="range"
-                          min={1}
-                          max={3}
-                          step={0.1}
-                          value={compareZoom}
-                          onChange={e => setCompareZoom(Number(e.target.value))}
-                        />
-                      </label>
-                    </div>
-
-                    <div className="ifp-compare-grid">
-                      {[
-                        { side: '较早日期', value: compareLeftId, setter: setCompareLeftId },
-                        { side: '较晚日期', value: compareRightId, setter: setCompareRightId },
-                      ].map(slot => {
-                        const rec = detailComputed.uniqueConfirmed.find(r => r.regionId === slot.value)
-                          ?? detailComputed.uniqueConfirmed[0];
-                        return (
-                          <div key={slot.side} className="ifp-compare-pane">
-                            <div className="ifp-compare-select">
-                              <span>{slot.side}</span>
-                              <select value={rec?.regionId ?? ''} onChange={e => slot.setter(e.target.value)}>
-                                {detailComputed.uniqueConfirmed.map(c => (
-                                  <option key={c.regionId} value={c.regionId}>
-                                    {c.localDate ?? '未知日期'}
-                                  </option>
-                                ))}
-                              </select>
-                            </div>
-                            {rec && (
-                              <div className="ifp-compare-viewport">
-                                <img
-                                  src={compareView === 'crop'
-                                    ? labCropUrl(path, rec.regionId)
-                                    : labPhotoUrl(path, rec.photoId)}
-                                  alt={rec.localDate ?? ''}
-                                  style={{ transform: `scale(${compareZoom})` }}
-                                />
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </>
-                )}
-              </div>
-            )}
-
-            {/* Subtab: Rejected / Unsure (Undoable) */}
-            {detailTab === 'reviewed' && (
-              <div className="ifp-timeline">
-                {detailComputed.reviewedOther.length === 0 ? (
-                  <div className="ifp-empty">暂无已排除或暂不确定的记录</div>
-                ) : (
-                  detailComputed.reviewedOther.map(rec => (
-                    <div key={rec.regionId} className="ifp-timeline-row">
-                      <img src={labCropUrl(path, rec.regionId)} alt="" className="ifp-reviewed-crop"/>
-                      <div className="ifp-timeline-meta">
-                        <strong>
-                          {rec.decision === 'rejected' ? '已排除（不是这件）' : '暂不确定'}
-                          {' · '}
-                          {rec.localDate ?? '未知日期'}
-                        </strong>
-                        <div className="ifp-timeline-actions">
-                          <button type="button" onClick={() => undoDecision(itemDetail.itemId, rec.regionId)}>
-                            <Undo2 size={12}/> 撤销判断
-                          </button>
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              const upd = await invokeItemFootprint<LabItemDetail>(path, 'setDecision', {
-                                itemId: itemDetail.itemId, regionId: rec.regionId, decision: 'confirmed',
-                              });
-                              setItemDetail(upd);
-                              setNotice('已改为同一件');
-                            }}
-                          >
-                            改为同一件
-                          </button>
+                  <div className="ifp-compare-pair">
+                    {[compareLeftId, compareRightId].map((rid, idx) => {
+                      const rec = itemComputed.validConfirmed.find(r => r.regionId === rid);
+                      return (
+                        <div key={idx} className="ifp-compare-col">
+                          <span className="ifp-muted">{idx === 0 ? '最早出现' : '最近出现'} · {rec?.localDate || ''}</span>
+                          {rec && <img src={labPhotoUrl(path, rec.photoId)} alt="" className="ifp-compare-img"/>}
                         </div>
-                      </div>
-                    </div>
-                  ))
+                      );
+                    })}
+                  </div>
                 )}
               </div>
             )}
           </div>
         )}
 
-        {/* ==================== TAB 4: DIAGNOSTICS & BENCHMARK ==================== */}
-        {!itemDetail && tab === 'diagnostics' && workspace && (
-          <div className="ifp-section">
-            <div className="ifp-card">
-              <h2><Cpu size={16}/> 端侧模型与运行环境</h2>
-              <dl className="ifp-kv-list">
-                <div><dt>构建模式</dt><dd>{workspace.offlineOnlyBuild ? '离线调试变体（无 INTERNET 权限）' : '标准构建（引擎全离线）'}</dd></div>
-                <div><dt>设备与系统</dt><dd>{workspace.diagnostics.deviceModel} · {workspace.diagnostics.androidVersion}</dd></div>
-                <div><dt>推理运行时</dt><dd>{workspace.embedder.runtime} ({workspace.embedder.license})</dd></div>
-                <div><dt>特征模型</dt><dd>{workspace.embedder.modelVersion} · 输入 {workspace.embedder.inputWidth}×{workspace.embedder.inputHeight} · 输出 {workspace.embedder.outputDim} 维</dd></div>
-                <div><dt>特征 SHA-256</dt><dd className="ifp-mono">{workspace.embedder.sha256.slice(0, 24)}…</dd></div>
-                <div><dt>管线版本</dt><dd className="ifp-mono">{workspace.embedder.pipelineVersion}</dd></div>
-                <div><dt>姿态模型</dt><dd>{workspace.pose.version} ({workspace.pose.available ? `可用 · 最多 ${workspace.pose.maxPeople} 人` : workspace.pose.unavailableReason})</dd></div>
-              </dl>
-            </div>
-
-            <div className="ifp-card">
-              <h2><Activity size={16}/> 实测耗时、内存与设备状态</h2>
-              <dl className="ifp-kv-list">
-                <div><dt>本轮推理次数</dt><dd>特征 {workspace.diagnostics.counters.sessionInferenceCount} 次 · 姿态 {workspace.diagnostics.counters.sessionPoseInferenceCount} 次（增量重扫应为 0）</dd></div>
-                <div><dt>内存向量数</dt><dd>{workspace.diagnostics.counters.indexedVectors} 个</dd></div>
-                <div><dt>平均阶段耗时</dt><dd>解码 {workspace.diagnostics.timing.avgDecodeMs} ms · 姿态 {workspace.diagnostics.timing.avgPoseMs} ms · 特征 {workspace.diagnostics.timing.avgEmbedMs} ms</dd></div>
-                <div><dt>查询 P95 / 冷载</dt><dd>P95 {workspace.diagnostics.timing.queryP95Ms} ms · 索引加载 {workspace.diagnostics.timing.indexColdLoadMs} ms</dd></div>
-                <div><dt>峰值 PSS / 存储</dt><dd>{workspace.diagnostics.memory.peakPssMiB} MiB · DB {formatBytes(workspace.diagnostics.memory.dbBytes)} · 缓存 {formatBytes(workspace.diagnostics.memory.cacheBytes)}</dd></div>
-                <div><dt>电量 / 温控</dt><dd>{workspace.diagnostics.deviceHealth.batteryPercent}% {workspace.diagnostics.deviceHealth.charging ? '(充电中)' : '(未充电)'} · 热状态 {workspace.diagnostics.deviceHealth.thermalStatus}</dd></div>
-              </dl>
-
-              {Object.keys(workspace.diagnostics.failureReasons).length > 0 && (
-                <div className="ifp-sub-block">
-                  <h3>失败 / 跳过原因分布</h3>
-                  <ul className="ifp-reason-list">
-                    {Object.entries(workspace.diagnostics.failureReasons).map(([reason, count]) => (
-                      <li key={reason}><span>{reason}</span><em>{count} 次</em></li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
-              <div className="ifp-actions-wrap">
-                <button
-                  type="button"
-                  className="ifp-btn-primary"
-                  disabled={benchmarking}
-                  onClick={async () => {
-                    setBenchmarking(true);
-                    try {
-                      const res = await invokeItemFootprint<BenchmarkResult>(path, 'runBenchmark', { vectorCount: 3000, runs: 30 });
-                      setBenchmark(res);
-                      setNotice(`T09 测速完成：3000 向量 30 次查询 P95 = ${res.p95Ms} ms`);
-                      loadWorkspace(true);
-                    } catch (err) {
-                      setError(err instanceof Error ? err.message : '测速失败');
-                    } finally {
-                      setBenchmarking(false);
-                    }
-                  }}
-                >
-                  <Activity size={15}/> {benchmarking ? '测速中…' : '运行 3000 向量检索测速 (T09)'}
-                </button>
-                <button type="button" className="ifp-btn-secondary" onClick={copySanitizedReport}>
-                  <Copy size={15}/> 导出脱敏评测汇总
-                </button>
-              </div>
-
-              {benchmark && (
-                <div className="ifp-bench-box">
-                  <strong>
-                    T09 模拟速度基准 ({benchmark.vectorCount} 向量 × {benchmark.dim} 维 · {benchmark.vectorMemoryMiB} MiB)
-                  </strong>
-                  <p>
-                    Min {benchmark.minMs} ms · Median {benchmark.medianMs} ms · <strong>P95 {benchmark.p95Ms} ms</strong> · Max {benchmark.maxMs} ms
-                    {' · '}
-                    {benchmark.passP95Under1000ms ? '✅ 满足 P95 ≤ 1s' : '⚠️ 超过 1s'}
-                  </p>
-                  <small>{benchmark.syntheticOnlyNote}</small>
-                </div>
-              )}
-            </div>
-
-            <div className="ifp-card ifp-danger-card">
-              <h2><Trash2 size={16}/> 清除物品足迹数据 (T10)</h2>
-              <p className="ifp-muted">
-                停止全部扫描任务，释放本模块独占授权，清空独立 SQLite 数据库、特征向量、局部缓存与物品记录。绝对不触碰拾光原始照片库与轨迹，重启后不会自动重建。
-              </p>
-              <button type="button" className="ifp-btn-danger" onClick={() => setClearConfirmOpen(true)}>
-                <Trash2 size={15}/> 清除物品足迹数据
-              </button>
-            </div>
-          </div>
+        {/* ================================================================= */}
+        {/* TAB 3: VIRTUAL TRY-ON & OOTD STUDIO                               */}
+        {/* ================================================================= */}
+        {!personDetail && !activeCutout && !itemDetail && tab === 'tryon' && overview && (
+          <ItemFootprintTryOn
+            path={path}
+            people={people}
+            cutouts={cutouts}
+            outfits={overview.outfits}
+            initialGarment={tryOnInitialGarment}
+            onOutfitsChanged={() => void loadOverview(true)}
+            onNotice={setNotice}
+            onError={setError}
+          />
         )}
       </main>
 
       {/* ==================== MODALS ==================== */}
 
-      {/* 1. Album Photo Multi-Select Modal */}
-      {albumPickerOpen && (
-        <div className="ifp-modal-backdrop" role="dialog" aria-label="从拾光相册选择照片">
-          <div className="ifp-modal ifp-modal--tall">
+      {/* 1. Target Person Picker Modal (for Move Misclassified Faces OR Merge People) */}
+      {moveTargetModal && personDetail && (
+        <div className="ifp-modal-backdrop" role="dialog" aria-label="选择目标人物" onClick={() => setMoveTargetModal(null)}>
+          <div className="ifp-modal ifp-modal--tall" onClick={e => e.stopPropagation()}>
             <header className="ifp-modal-head">
-              <strong>从拾光相册选照片（已选 {selectedAlbumIds.size} 张）</strong>
-              <button type="button" className="ifp-icon-btn" onClick={() => setAlbumPickerOpen(false)}><X size={18}/></button>
+              <strong>
+                {moveTargetModal === 'merge'
+                  ? `把「${personDisplayName(personDetail.person)}」合并到哪位已有的人物？`
+                  : `把选中的 ${selectedFaceIds.size} 张照片移到哪位已有的人物？`}
+              </strong>
+              <button type="button" className="ifp-icon-btn" onClick={() => setMoveTargetModal(null)}><X size={18}/></button>
             </header>
-            <div className="ifp-quick-select-bar">
-              {[30, 100, 300].map(n => (
-                <button
-                  key={n}
-                  type="button"
-                  className="ifp-pill"
-                  onClick={() => {
-                    const next = new Set<string>();
-                    for (const p of selectableAlbumImages) {
-                      if (next.size >= n) break;
-                      next.add(p.id);
-                    }
-                    setSelectedAlbumIds(next);
-                  }}
-                >
-                  快选最近 {Math.min(n, selectableAlbumImages.length)} 张
-                </button>
-              ))}
-              <button type="button" className="ifp-pill" onClick={() => setSelectedAlbumIds(new Set())}>清空勾选</button>
-            </div>
-            <div className="ifp-album-pick-grid">
-              {selectableAlbumImages.slice(0, 600).map(p => {
-                const picked = selectedAlbumIds.has(p.id);
-                const exists = alreadyImportedIds.has(p.id);
-                return (
+            <div className="ifp-target-person-list">
+              {people
+                .filter(p => p.clusterId !== personDetail.person.clusterId)
+                .map(p => (
                   <button
-                    key={p.id}
+                    key={p.clusterId}
                     type="button"
-                    className={`ifp-album-pick-tile ${picked ? 'is-picked' : ''}`}
-                    onClick={() => {
-                      setSelectedAlbumIds(prev => {
-                        const next = new Set(prev);
-                        if (next.has(p.id)) next.delete(p.id);
-                        else next.add(p.id);
-                        return next;
-                      });
-                    }}
+                    className="ifp-target-person-row"
+                    onClick={() => handleMoveOrMergeTarget(p.clusterId)}
                   >
-                    <img src={p.thumbnail} alt="" loading="lazy"/>
-                    {picked && <span className="ifp-pick-check"><Check size={14}/></span>}
-                    {exists && <span className="ifp-pick-exists">已在范围</span>}
+                    <div className="ifp-avatar-ring ifp-avatar-ring--sm">
+                      {p.coverFaceId ? <img src={labFaceUrl(path, p.coverFaceId)} alt=""/> : <User size={18}/>}
+                    </div>
+                    <div className="ifp-target-person-meta">
+                      <strong>{personDisplayName(p)} {p.isMe ? '(我)' : ''}</strong>
+                      <span>{p.photoCount} 张照片</span>
+                    </div>
+                    <ChevronRight size={16}/>
                   </button>
-                );
-              })}
+                ))}
             </div>
-            <footer className="ifp-modal-foot">
-              <button type="button" className="ifp-btn-secondary" onClick={() => setAlbumPickerOpen(false)}>取消</button>
+          </div>
+        </div>
+      )}
+
+      {/* 2. Clean Settings & Management Sheet (tucks away all admin / reset actions) */}
+      {settingsOpen && (
+        <div className="ifp-modal-backdrop" role="dialog" aria-label="管理与设置" onClick={() => setSettingsOpen(false)}>
+          <div className="ifp-modal" onClick={e => e.stopPropagation()}>
+            <header className="ifp-modal-head">
+              <strong>人物与衣橱设置</strong>
+              <button type="button" className="ifp-icon-btn" onClick={() => setSettingsOpen(false)}><X size={18}/></button>
+            </header>
+            <div className="ifp-modal-body ifp-settings-sheet">
+              <div className="ifp-settings-kv">
+                <span>离线人脸模型</span>
+                <strong>{overview?.models.face.available ? '✅ 已就绪 (BlazeFace + MobileFaceNet)' : '⚠️ 不可用'}</strong>
+              </div>
+              <div className="ifp-settings-kv">
+                <span>离线服饰抠图模型</span>
+                <strong>{overview?.models.segmenter.available ? '✅ 已就绪 (MediaPipe 6 类分割)' : '⚠️ 不可用'}</strong>
+              </div>
+              <div className="ifp-settings-kv">
+                <span>已扫相册进度</span>
+                <strong>{faceScan ? `${faceScan.scannedPhotos} / ${faceScan.totalPhotos} 张` : '未开始'}</strong>
+              </div>
+
               <button
                 type="button"
-                className="ifp-btn-primary"
-                disabled={importing || selectedAlbumIds.size === 0}
-                onClick={importSelectedAlbumPhotos}
+                className="ifp-btn-secondary"
+                onClick={async () => {
+                  setSettingsOpen(false);
+                  setNotice('正在重新聚类未锁定的人脸（保留你已命名和手动调整的人物）…');
+                  await invokeItemFootprint(path, 'reclusterPeople');
+                  await loadOverview(true);
+                  setNotice('人脸重新聚类完成');
+                }}
               >
-                {importing ? '正在加入…' : `加入已选 ${selectedAlbumIds.size} 张`}
+                <RefreshCw size={15}/> 重新自动聚类人脸
               </button>
-            </footer>
-          </div>
-        </div>
-      )}
 
-      {/* 2. Cropper Overlay */}
-      {cropperState && (
-        <ItemFootprintCropper
-          path={path}
-          photo={cropperState.photo}
-          initialRegionId={cropperState.initialRegionId}
-          initialTouch={cropperState.initialTouch}
-          batchIndex={cropperState.batchIndex}
-          batchTotal={cropperState.batchIds?.length}
-          onClose={() => {
-            setCropperState(null);
-            loadWorkspace(true);
-          }}
-          onRegionDeleted={() => loadWorkspace(true)}
-          onSkipBatch={() => {
-            if (!cropperState.batchIds || cropperState.batchIndex === undefined) return;
-            const nextIdx = cropperState.batchIndex + 1;
-            if (nextIdx >= cropperState.batchIds.length) {
-              setCropperState(null);
-              setNotice('本批连续手框已结束');
-              loadWorkspace(true);
-              return;
-            }
-            const nextPhoto = workspace?.photos.find(p => p.photoId === cropperState.batchIds![nextIdx]);
-            if (nextPhoto) {
-              setCropperState({ ...cropperState, photo: nextPhoto, batchIndex: nextIdx });
-            } else {
-              setCropperState(null);
-            }
-          }}
-          onSaved={async (region, action) => {
-            if (action === 'search') {
-              setCropperState(null);
-              await runSearch(region.regionId);
-              return;
-            }
-            if (action === 'next' && cropperState.batchIds && cropperState.batchIndex !== undefined) {
-              const nextIdx = cropperState.batchIndex + 1;
-              await loadWorkspace(true);
-              if (nextIdx >= cropperState.batchIds.length) {
-                setCropperState(null);
-                setNotice('本批手框已全部完成并建立索引！可点击任一照片开始检索。');
-                return;
-              }
-              const nextId = cropperState.batchIds[nextIdx];
-              const ws = await invokeItemFootprint<WorkspaceState>(path, 'workspace');
-              setWorkspace(ws);
-              const nextPhoto = ws.photos.find(p => p.photoId === nextId);
-              if (nextPhoto) {
-                setCropperState({ ...cropperState, photo: nextPhoto, batchIndex: nextIdx });
-              } else {
-                setCropperState(null);
-              }
-              return;
-            }
-            setCropperState(null);
-            setNotice('已保存框选并完成本地离线特征提取');
-            await loadWorkspace(true);
-          }}
-        />
-      )}
-
-      {/* 3. First-time Save & Name Item Dialog */}
-      {pendingNameDialog && (
-        <div className="ifp-modal-backdrop" role="dialog" aria-label="首次保存物品命名">
-          <div className="ifp-modal">
-            <header className="ifp-modal-head">
-              <strong>为这件物品命名</strong>
-              <button type="button" className="ifp-icon-btn" onClick={() => setPendingNameDialog(null)}><X size={18}/></button>
-            </header>
-            <div className="ifp-modal-body">
-              <p className="ifp-muted">首次保存后，当前查询框会作为首条已确认记录，后续确认和排除均支持撤销。</p>
-              <input
-                type="text"
-                className="ifp-text-input"
-                placeholder="例如：蓝色冲锋衣"
-                value={newItemName}
-                onChange={e => setNewItemName(e.target.value)}
-                autoFocus
-                maxLength={40}
-              />
-            </div>
-            <footer className="ifp-modal-foot">
-              <button type="button" className="ifp-btn-secondary" onClick={() => setPendingNameDialog(null)}>取消</button>
               <button
                 type="button"
-                className="ifp-btn-primary"
-                disabled={!newItemName.trim()}
-                onClick={confirmCreateItem}
+                className="ifp-btn-danger"
+                onClick={() => { setSettingsOpen(false); setClearConfirmOpen(true); }}
               >
-                保存并记录
+                <Trash2 size={15}/> 清空人物、衣橱与搭配数据
               </button>
-            </footer>
-          </div>
-        </div>
-      )}
-
-      {/* 4. Collar/Zipper/Pocket Detail Loupe Modal */}
-      {loupeCandidate && searchResult && (
-        <div className="ifp-modal-backdrop" role="dialog" aria-label="细节局部放大对比">
-          <div className="ifp-modal ifp-modal--wide">
-            <header className="ifp-modal-head">
-              <strong>细节放大对比（查看领口、拉链、口袋等细节）</strong>
-              <button type="button" className="ifp-icon-btn" onClick={() => setLoupeCandidate(null)}><X size={18}/></button>
-            </header>
-            <div className="ifp-loupe-grid">
-              <div className="ifp-loupe-pane">
-                <span>查询参考图</span>
-                <div className="ifp-loupe-viewport">
-                  <img
-                    src={labCropUrl(path, searchResult.queryRegion.regionId, searchResult.queryRegion.revision)}
-                    alt="查询图"
-                    style={{ transform: `scale(${loupeCandidate.zoom})` }}
-                  />
-                </div>
-              </div>
-              <div className="ifp-loupe-pane">
-                <span>候选 ({loupeCandidate.dateLabel})</span>
-                <div className="ifp-loupe-viewport">
-                  <img
-                    src={labCropUrl(path, loupeCandidate.regionId)}
-                    alt="候选图"
-                    style={{ transform: `scale(${loupeCandidate.zoom})` }}
-                  />
-                </div>
-              </div>
-            </div>
-            <div className="ifp-loupe-slider">
-              <span>放大倍率 {loupeCandidate.zoom.toFixed(1)}×</span>
-              <input
-                type="range"
-                min={1}
-                max={3.5}
-                step={0.1}
-                value={loupeCandidate.zoom}
-                onChange={e => setLoupeCandidate(prev => prev ? { ...prev, zoom: Number(e.target.value) } : null)}
-              />
             </div>
           </div>
         </div>
       )}
 
-      {/* 5. Manual Photo Supplement Modal */}
-      {manualAddOpen && workspace && (
-        <div className="ifp-modal-backdrop" role="dialog" aria-label="手动补照片">
-          <div className="ifp-modal ifp-modal--tall">
-            <header className="ifp-modal-head">
-              <strong>手动补照片（从已选范围补充）</strong>
-              <button type="button" className="ifp-icon-btn" onClick={() => setManualAddOpen(false)}><X size={18}/></button>
-            </header>
-            <div className="ifp-album-pick-grid">
-              {workspace.photos.filter(p => p.accessState === 'ok').map(p => (
-                <button
-                  key={p.photoId}
-                  type="button"
-                  className="ifp-album-pick-tile"
-                  onClick={() => handleManualSupplement(p)}
-                >
-                  <img src={labThumbUrl(path, p.photoId)} alt="" loading="lazy"/>
-                  <span className="ifp-pick-exists">{p.localDate ?? '未知日期'}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* 6. Local Photo Lightbox for Picker-only Photos */}
-      {localPhotoPreview && (
-        <div className="ifp-modal-backdrop" role="dialog" aria-label="原图预览" onClick={() => setLocalPhotoPreview(null)}>
-          <div className="ifp-modal ifp-modal--wide" onClick={e => e.stopPropagation()}>
-            <header className="ifp-modal-head">
-              <strong>{localPhotoPreview.title}</strong>
-              <button type="button" className="ifp-icon-btn" onClick={() => setLocalPhotoPreview(null)}><X size={18}/></button>
-            </header>
-            <img src={labPhotoUrl(path, localPhotoPreview.photoId)} alt="" className="ifp-full-preview-img"/>
-          </div>
-        </div>
-      )}
-
-      {/* 7. Clear Experimental Data Confirmation Modal */}
+      {/* 3. Clear Confirmation Modal */}
       {clearConfirmOpen && (
-        <div className="ifp-modal-backdrop" role="dialog" aria-label="确认清除物品足迹数据">
-          <div className="ifp-modal">
+        <div className="ifp-modal-backdrop" role="dialog" aria-label="确认清空" onClick={() => setClearConfirmOpen(false)}>
+          <div className="ifp-modal" onClick={e => e.stopPropagation()}>
             <header className="ifp-modal-head">
-              <strong>确认清除物品足迹数据？</strong>
+              <strong>确认清空人物与衣橱数据？</strong>
               <button type="button" className="ifp-icon-btn" onClick={() => setClearConfirmOpen(false)}><X size={18}/></button>
             </header>
             <div className="ifp-modal-body">
-              <p>将停止扫描任务、释放本模块独占照片授权，并彻底删除所有物品足迹特征、裁剪缓存、物品与确认记录。拾光原始照片、相册与轨迹记录保持原样，重启后不会自动重建。</p>
+              <p>将停止扫描并删除所有人物聚类、单品抠图缓存和试衣搭配记录。拾光原相册、地图与轨迹完全不受影响。</p>
             </div>
             <footer className="ifp-modal-foot">
               <button type="button" className="ifp-btn-secondary" disabled={clearing} onClick={() => setClearConfirmOpen(false)}>取消</button>
               <button type="button" className="ifp-btn-danger" disabled={clearing} onClick={handleClearAll}>
-                {clearing ? '正在清除…' : '确认清除'}
+                {clearing ? '正在清空…' : '确认清空'}
               </button>
             </footer>
           </div>
         </div>
+      )}
+
+      {/* 4. Local Photo Lightbox (for system picker photos) */}
+      {previewPhoto && (
+        <div className="ifp-modal-backdrop" role="dialog" aria-label="原图预览" onClick={() => setPreviewPhoto(null)}>
+          <div className="ifp-modal ifp-modal--wide" onClick={e => e.stopPropagation()}>
+            <header className="ifp-modal-head">
+              <strong>{previewPhoto.title}</strong>
+              <button type="button" className="ifp-icon-btn" onClick={() => setPreviewPhoto(null)}><X size={18}/></button>
+            </header>
+            <img src={labPhotoUrl(path, previewPhoto.photoId)} alt="" className="ifp-full-preview-img"/>
+          </div>
+        </div>
+      )}
+
+      {/* 5. Optional Manual Cropper (when triggered from PhotoViewer long-press) */}
+      {cropperState && (
+        <ItemFootprintCropper
+          path={path}
+          photo={cropperState.photo}
+          initialTouch={cropperState.initialTouch}
+          onClose={() => setCropperState(null)}
+          onSaved={async (region) => {
+            setCropperState(null);
+            setTab('wardrobe');
+            await runSimilarForCutout({
+              regionId: region.regionId,
+              photoId: region.photoId,
+              sourceKind: 'album',
+              category: region.category,
+              localDate: cropperState.photo.localDate,
+              takenAt: cropperState.photo.takenAt,
+              personClusterId: null,
+              personName: '',
+              faceId: null,
+              itemId: null,
+              itemName: null,
+              box: region.box,
+            });
+          }}
+        />
       )}
     </section>
   );

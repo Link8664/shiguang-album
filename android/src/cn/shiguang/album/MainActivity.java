@@ -1630,6 +1630,75 @@ public final class MainActivity extends Activity {
                                     payload.optInt("runs", 30));
                         } else if ("clearAll".equals(action)) {
                             result = engine.clearAllData();
+                        } else if ("overview".equals(action)) {
+                            result = engine.people().overviewJson();
+                        } else if ("importAlbumScope".equals(action)) {
+                            result = engine.people().importAlbumScope(
+                                    active != null ? active.library : null,
+                                    payload.optInt("limit", 0),
+                                    payload.optBoolean("autoStart", true));
+                        } else if ("startFaceScan".equals(action)) {
+                            result = engine.people().startFaceScan();
+                        } else if ("pauseFaceScan".equals(action)) {
+                            result = engine.people().pauseFaceScan(payload.optString("reason", "已暂停扫描"));
+                        } else if ("cancelFaceScan".equals(action)) {
+                            result = engine.people().cancelFaceScan();
+                        } else if ("listPeople".equals(action)) {
+                            result = engine.people().listPeopleJson(payload.optBoolean("includeIgnored", true));
+                        } else if ("getPersonDetail".equals(action)) {
+                            result = engine.people().getPersonDetailJson(
+                                    payload.getString("clusterId"),
+                                    payload.optInt("offset", 0),
+                                    payload.optInt("limit", 60));
+                        } else if ("updatePerson".equals(action)) {
+                            result = engine.people().updatePersonJson(
+                                    payload.getString("clusterId"),
+                                    payload.has("name") && !payload.isNull("name") ? payload.getString("name") : null,
+                                    payload.has("isMe") && !payload.isNull("isMe") ? payload.getBoolean("isMe") : null,
+                                    payload.has("isIgnored") && !payload.isNull("isIgnored") ? payload.getBoolean("isIgnored") : null,
+                                    payload.has("isPinned") && !payload.isNull("isPinned") ? payload.getBoolean("isPinned") : null,
+                                    payload.has("coverFaceId") && !payload.isNull("coverFaceId") ? payload.getString("coverFaceId") : null);
+                        } else if ("mergePeople".equals(action)) {
+                            result = engine.people().mergePeopleJson(
+                                    payload.getString("sourceClusterId"),
+                                    payload.getString("targetClusterId"));
+                        } else if ("reassignFaces".equals(action)) {
+                            JSONArray arr = payload.getJSONArray("faceIds");
+                            java.util.List<String> ids = new java.util.ArrayList<String>(arr.length());
+                            for (int i = 0; i < arr.length(); i++) ids.add(arr.getString(i));
+                            result = engine.people().reassignFacesJson(ids, payload.getString("targetClusterId"));
+                        } else if ("excludeFaces".equals(action)) {
+                            JSONArray arr = payload.getJSONArray("faceIds");
+                            java.util.List<String> ids = new java.util.ArrayList<String>(arr.length());
+                            for (int i = 0; i < arr.length(); i++) ids.add(arr.getString(i));
+                            result = engine.people().excludeFacesJson(ids);
+                        } else if ("reclusterPeople".equals(action)) {
+                            result = engine.people().reclusterPeopleJson();
+                        } else if ("startWardrobeExtract".equals(action)) {
+                            result = engine.people().startWardrobeExtract(payload.getString("clusterId"));
+                        } else if ("stopWardrobeExtract".equals(action)) {
+                            result = engine.people().stopWardrobeExtract();
+                        } else if ("listWardrobe".equals(action)) {
+                            result = engine.people().listWardrobeJson(
+                                    payload.optString("clusterId", "all"),
+                                    payload.optString("category", "all"),
+                                    payload.optInt("offset", 0),
+                                    payload.optInt("limit", 80));
+                        } else if ("detectTryOnAnchors".equals(action)) {
+                            result = engine.people().detectTryOnAnchorsJson(
+                                    payload.getString("photoId"),
+                                    payload.optString("clusterId", ""));
+                        } else if ("saveTryOnOutfit".equals(action)) {
+                            result = engine.people().saveTryOnOutfitJson(
+                                    payload.optString("name", "我的穿搭"),
+                                    payload.optString("basePhotoId", ""),
+                                    payload.optString("mode", "tryon"),
+                                    payload.optString("layersJson", "[]"),
+                                    payload.getString("pngBase64"));
+                        } else if ("listTryOnOutfits".equals(action)) {
+                            result = engine.people().listTryOnOutfitsJson();
+                        } else if ("deleteTryOnOutfit".equals(action)) {
+                            result = engine.people().deleteTryOnOutfitJson(payload.getString("outfitId"));
                         } else {
                             reply(requestId, false, "未知操作：" + action);
                             return;
@@ -2108,6 +2177,30 @@ public final class MainActivity extends Activity {
             if (regionId.isEmpty() || regionId.length() > 128) return failure(400);
             byte[] jpeg = engine.regionCropBytes(regionId);
             return jpeg == null ? failure(404) : response("image/jpeg", jpeg, null);
+        }
+        if (route.startsWith("item-footprint/face/")) {
+            String faceId = route.substring("item-footprint/face/".length());
+            int q = faceId.indexOf('?');
+            if (q >= 0) faceId = faceId.substring(0, q);
+            if (faceId.isEmpty() || faceId.length() > 128) return failure(400);
+            byte[] jpeg = engine.people().faceAvatarBytes(faceId);
+            return jpeg == null ? failure(404) : response("image/jpeg", jpeg, null);
+        }
+        if (route.startsWith("item-footprint/cutout/")) {
+            String regionId = route.substring("item-footprint/cutout/".length());
+            int q = regionId.indexOf('?');
+            if (q >= 0) regionId = regionId.substring(0, q);
+            if (regionId.isEmpty() || regionId.length() > 128) return failure(400);
+            byte[] png = engine.people().cutoutPngBytes(regionId);
+            return png == null ? failure(404) : response("image/png", png, null);
+        }
+        if (route.startsWith("item-footprint/outfit/")) {
+            String outfitId = route.substring("item-footprint/outfit/".length());
+            int q = outfitId.indexOf('?');
+            if (q >= 0) outfitId = outfitId.substring(0, q);
+            if (outfitId.isEmpty() || outfitId.length() > 128) return failure(400);
+            byte[] png = engine.people().outfitPngBytes(outfitId);
+            return png == null ? failure(404) : response("image/png", png, null);
         }
         return failure(404);
     }

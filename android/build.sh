@@ -11,8 +11,8 @@ OUTPUT_DIR="$ANDROID_DIR/build"
 BUILD_MODE="${1:-release}"
 OFFLINE_ONLY=0
 WEB_BUILD_MODE="$BUILD_MODE"
-APK_BASENAME="Shiguang-1.0.67-poc"
-AAPT2_OPTIONS=(--min-sdk-version 29 --target-sdk-version 36 --version-code 69 --version-name 1.0.67-poc)
+APK_BASENAME="Shiguang-1.0.67-poc2"
+AAPT2_OPTIONS=(--min-sdk-version 29 --target-sdk-version 36 --version-code 70 --version-name 1.0.67-poc2)
 JAVAC_OPTIONS=(--release 8 -encoding UTF-8)
 case "$BUILD_MODE" in
   release) D8_MODE=--release ;;
@@ -80,6 +80,12 @@ MOBILENET_MODEL="$ANDROID_DIR/sdk/models/mobilenet_v3_small.tflite"
 MOBILENET_SHA="bbbb4c51a55a53905af1daec995ca1aae355046f8839bb8c9f5ce9271394bc40"
 POSE_TASK="$ANDROID_DIR/sdk/models/pose_landmarker_lite.task"
 POSE_TASK_SHA="59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a"
+BLAZEFACE_MODEL="$ANDROID_DIR/sdk/models/blaze_face_full_range.tflite"
+BLAZEFACE_SHA="3698b18f063835bc609069ef052228fbe86d9c9a6dc8dcb7c7c2d69aed2b181b"
+MOBILEFACENET_MODEL="$ANDROID_DIR/sdk/models/mobilefacenet.tflite"
+MOBILEFACENET_SHA="be4bc7cfc53f7bc336d0f28b1ab92535f618c913a422b683210750f6b5354854"
+CLOTHES_SEG_MODEL="$ANDROID_DIR/sdk/models/selfie_multiclass_256x256.tflite"
+CLOTHES_SEG_SHA="c6748b1253a99067ef71f7e26ca71096cd449baefa8f101900ea23016507e0e0"
 SIGNING_DIR="$ANDROID_DIR/.signing"
 KEYSTORE="$SIGNING_DIR/test-release.p12"
 PASSWORD_FILE="$SIGNING_DIR/test-release.password"
@@ -133,6 +139,18 @@ if [[ ! -f "$MOBILENET_MODEL" ]] || [[ "$(shasum -a 256 "$MOBILENET_MODEL" | cut
 fi
 if [[ ! -f "$POSE_TASK" ]] || [[ "$(shasum -a 256 "$POSE_TASK" | cut -d ' ' -f 1)" != "$POSE_TASK_SHA" ]]; then
   echo "错误：Pose Landmarker Lite 模型缺失或 SHA-256 不匹配。请运行 scripts/setup-android-env.sh。" >&2
+  exit 1
+fi
+if [[ ! -f "$BLAZEFACE_MODEL" ]] || [[ "$(shasum -a 256 "$BLAZEFACE_MODEL" | cut -d ' ' -f 1)" != "$BLAZEFACE_SHA" ]]; then
+  echo "错误：BlazeFace Full-Range 模型缺失或 SHA-256 不匹配。请运行 scripts/setup-android-env.sh。" >&2
+  exit 1
+fi
+if [[ ! -f "$MOBILEFACENET_MODEL" ]] || [[ "$(shasum -a 256 "$MOBILEFACENET_MODEL" | cut -d ' ' -f 1)" != "$MOBILEFACENET_SHA" ]]; then
+  echo "错误：MobileFaceNet 人脸模型缺失或 SHA-256 不匹配。请运行 scripts/setup-android-env.sh。" >&2
+  exit 1
+fi
+if [[ ! -f "$CLOTHES_SEG_MODEL" ]] || [[ "$(shasum -a 256 "$CLOTHES_SEG_MODEL" | cut -d ' ' -f 1)" != "$CLOTHES_SEG_SHA" ]]; then
+  echo "错误：Selfie Multiclass 服饰分割模型缺失或 SHA-256 不匹配。请运行 scripts/setup-android-env.sh。" >&2
   exit 1
 fi
 for command_name in npm javac keytool zip unzip; do
@@ -249,6 +267,9 @@ done < <(find "$CLASSES_DIR" -type f -name '*.class' -print0)
   mkdir -p assets/models
   cp "$MOBILENET_MODEL" assets/models/mobilenet_v3_small.tflite
   unzip -q -o "$POSE_TASK" pose_detector.tflite pose_landmarks_detector.tflite -d assets/models
+  cp "$BLAZEFACE_MODEL" assets/models/blaze_face_full_range.tflite
+  cp "$MOBILEFACENET_MODEL" assets/models/mobilefacenet.tflite
+  cp "$CLOTHES_SEG_MODEL" assets/models/selfie_multiclass_256x256.tflite
   POSE_DET_SHA="$(shasum -a 256 assets/models/pose_detector.tflite | cut -d ' ' -f 1)"
   POSE_LM_SHA="$(shasum -a 256 assets/models/pose_landmarks_detector.tflite | cut -d ' ' -f 1)"
   cat > assets/models/manifest.json <<EOF
@@ -274,6 +295,24 @@ done < <(find "$CLASSES_DIR" -type f -name '*.class' -print0)
     "detectorSha256": "$POSE_DET_SHA",
     "landmarkerAsset": "models/pose_landmarks_detector.tflite",
     "landmarkerSha256": "$POSE_LM_SHA"
+  },
+  "face": {
+    "detectorAsset": "models/blaze_face_full_range.tflite",
+    "detectorVersion": "mediapipe-blaze_face_full_range-float16",
+    "detectorSha256": "$BLAZEFACE_SHA",
+    "detectorLicense": "Apache-2.0",
+    "embedderAsset": "models/mobilefacenet.tflite",
+    "embedderVersion": "mobilefacenet-112x112-192d",
+    "embedderSha256": "$MOBILEFACENET_SHA",
+    "embedderLicense": "BSD-3-Clause"
+  },
+  "segmenter": {
+    "asset": "models/selfie_multiclass_256x256.tflite",
+    "version": "mediapipe-selfie_multiclass_256x256-float32",
+    "sha256": "$CLOTHES_SEG_SHA",
+    "license": "Apache-2.0",
+    "inputSize": 256,
+    "classes": ["background", "hair", "body-skin", "face-skin", "clothes", "others"]
   }
 }
 EOF
@@ -347,6 +386,9 @@ required_entries=(classes.dex lib/arm64-v8a/libAMapSDK_MAP_v11_3_100.so
   assets/models/mobilenet_v3_small.tflite
   assets/models/pose_detector.tflite
   assets/models/pose_landmarks_detector.tflite
+  assets/models/blaze_face_full_range.tflite
+  assets/models/mobilefacenet.tflite
+  assets/models/selfie_multiclass_256x256.tflite
   assets/app-icons/classic.webp assets/app-icons/book-sun.webp
   assets/app-icons/book-plaque.webp assets/app-icons/book-map.webp
   assets/brouter/LICENSE assets/brouter/profiles2/lookups.dat

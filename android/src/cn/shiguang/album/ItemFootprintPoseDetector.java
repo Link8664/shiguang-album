@@ -35,7 +35,7 @@ final class ItemFootprintPoseDetector {
     static final int MAX_PEOPLE = 3;
     private static final int DET_SIZE = 224;
     private static final int LM_SIZE = 256;
-    private static final float DET_SCORE_THRESHOLD = 0.50f;
+    private static final float DET_SCORE_THRESHOLD = 0.62f;
     private static final float DET_NMS_IOU = 0.30f;
 
     private final Context context;
@@ -56,13 +56,31 @@ final class ItemFootprintPoseDetector {
     private String taskVersion = "mediapipe-pose_landmarker_lite-float16";
     private String taskSha256 = "";
 
+    static final class PersonPose {
+        final ItemFootprintMath.Box faceBox;
+        final ItemFootprintMath.Landmark[] landmarks;
+        final ItemFootprintMath.TorsoCandidate torso;
+        final float presence;
+
+        PersonPose(ItemFootprintMath.Box faceBox, ItemFootprintMath.Landmark[] landmarks,
+                ItemFootprintMath.TorsoCandidate torso, float presence) {
+            this.faceBox = faceBox;
+            this.landmarks = landmarks;
+            this.torso = torso;
+            this.presence = presence;
+        }
+    }
+
     static final class PoseDetectionResult {
         final List<ItemFootprintMath.TorsoCandidate> torsos;
+        final List<PersonPose> poses;
         final int detectedPeopleCount;
         final long inferenceMs;
 
-        PoseDetectionResult(List<ItemFootprintMath.TorsoCandidate> torsos, int detectedPeopleCount, long inferenceMs) {
+        PoseDetectionResult(List<ItemFootprintMath.TorsoCandidate> torsos, List<PersonPose> poses,
+                int detectedPeopleCount, long inferenceMs) {
             this.torsos = torsos;
+            this.poses = poses;
             this.detectedPeopleCount = detectedPeopleCount;
             this.inferenceMs = inferenceMs;
         }
@@ -218,20 +236,53 @@ final class ItemFootprintPoseDetector {
 
             List<RawPoseDetection> detections = nmsTopK(candidates, DET_NMS_IOU, MAX_PEOPLE);
             List<ItemFootprintMath.TorsoCandidate> torsos = new ArrayList<ItemFootprintMath.TorsoCandidate>();
+            List<PersonPose> poses = new ArrayList<PersonPose>();
 
             // Stage 2: Pose Landmarker for each detected person (max 3).
             for (RawPoseDetection det : detections) {
-                ItemFootprintMath.TorsoCandidate torso = runLandmarkerForDetectionLocked(uprightBitmap, imgW, imgH, det);
-                if (torso != null) torsos.add(torso);
+                PersonPose pose = runLandmarkerForDetectionLocked(uprightBitmap, imgW, imgH, det);
+                if (pose != null) {
+                    poses.add(pose);
+                    if (pose.torso != null) torsos.add(pose.torso);
+                }
             }
 
             List<ItemFootprintMath.TorsoCandidate> checked = ItemFootprintMath.markOverlappingTorsos(torsos);
             long elapsedMs = Math.max(1L, (SystemClock.elapsedRealtimeNanos() - startNs) / 1_000_000L);
-            return new PoseDetectionResult(checked, detections.size(), elapsedMs);
+            return new PoseDetectionResult(checked, poses, detections.size(), elapsedMs);
         }
     }
 
-    private ItemFootprintMath.TorsoCandidate runLandmarkerForDetectionLocked(
+    /** Finds the detected pose whose nose/face box best matches a target person's face box. */
+    static PersonPose matchPoseForFace(PoseDetectionResult res, ItemFootprintMath.Box faceBox) {
+        if (res == null || res.poses == null || res.poses.isEmpty()) return null;
+        if (faceBox == null) return res.poses.get(0);
+        float fcx = (faceBox.left + faceBox.right) * 0.5f;
+        float fcy = (faceBox.top + faceBox.bottom) * 0.5f;
+        float maxDist = Math.max(0.18f, Math.max(faceBox.width(), faceBox.height()) * 2.2f);
+        PersonPose best = null;
+        float bestDist = maxDist;
+        for (PersonPose p : res.poses) {
+            float px;
+            float py;
+            if (p.landmarks != null && p.landmarks.length > 0 && p.landmarks[0] != null
+                    && p.landmarks[0].visibility >= 0.45f) {
+                px = p.landmarks[0].x;
+                py = p.landmarks[0].y;
+            } else {
+                px = (p.faceBox.left + p.faceBox.right) * 0.5f;
+                py = (p.faceBox.top + p.faceBox.bottom) * 0.5f;
+            }
+            float d = (float) Math.hypot(px - fcx, py - fcy);
+            if (d < bestDist) {
+                bestDist = d;
+                best = p;
+            }
+        }
+        return best;
+    }
+
+    private PersonPose runLandmarkerForDetectionLocked(
             Bitmap uprightBitmap, int imgW, int imgH, RawPoseDetection det) {
         float cX = det.kp0x * imgW;
         float cY = det.kp0y * imgH;
@@ -293,7 +344,7 @@ final class ItemFootprintPoseDetector {
         landmarker.runForMultipleInputsOutputs(new Object[]{lmInput}, outputs);
 
         float presence = ItemFootprintMath.clamp01(presenceOut[0][0]);
-        if (presence < 0.45f) return null;
+        if (presence < 0.60f) return null;
 
         ItemFootprintMath.Landmark[] mapped = new ItemFootprintMath.Landmark[33];
         float[] pt = new float[2];
@@ -308,7 +359,8 @@ final class ItemFootprintPoseDetector {
             float pres = ItemFootprintMath.sigmoid(landmarksOut[0][base + 4]);
             mapped[k] = new ItemFootprintMath.Landmark(nx, ny, vis, pres);
         }
-        return ItemFootprintMath.torsoFromLandmarks(mapped, presence);
+        ItemFootprintMath.TorsoCandidate torso = ItemFootprintMath.torsoFromLandmarks(mapped, presence);
+        return new PersonPose(det.box, mapped, torso, presence);
     }
 
     private static List<RawPoseDetection> nmsTopK(List<RawPoseDetection> list, float iouThreshold, int maxK) {

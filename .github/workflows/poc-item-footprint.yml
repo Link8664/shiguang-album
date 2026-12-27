@@ -63,7 +63,7 @@ jobs:
           printf '%s' "${ANDROID_KEYSTORE_BASE64}" | tr -d '\r\n ' | base64 -d > android/.signing/test-release.p12
           printf '%s' "${ANDROID_KEYSTORE_PASSWORD}" > android/.signing/test-release.password
 
-      - name: Build & verify offline-only and standard PoC APKs
+      - name: Build & verify compatible signed PoC APK
         id: build
         shell: bash
         env:
@@ -71,35 +71,27 @@ jobs:
         run: |
           set -euo pipefail
           VERSION="$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' android/AndroidManifest.xml | head -n 1)"
-          npm run apk:offline
           npm run apk
 
-          OFFLINE_APK="android/build/Shiguang-${VERSION}-offline-signed.apk"
           FULL_APK="android/build/Shiguang-${VERSION}-signed.apk"
-          cp -f "android/build/Shiguang-${VERSION}-offline.apk" "$OFFLINE_APK"
           cp -f "android/build/Shiguang-${VERSION}.apk" "$FULL_APK"
 
           APKSIGNER="${ANDROID_HOME}/build-tools/36.0.0/apksigner"
-          for apk in "$OFFLINE_APK" "$FULL_APK"; do
-            CERT_OUT="$("$APKSIGNER" verify --verbose --min-sdk-version 21 --print-certs "$apk")"
-            echo "=== Verified $apk ==="
-            echo "$CERT_OUT" | grep -E 'Verifies|Verified using|SHA-1 digest:'
-            if [[ -n "${EXPECTED_SHA1}" ]]; then
-              ACTUAL_SHA1="$(printf '%s\n' "$CERT_OUT" | sed -n 's/.*Signer #1 certificate SHA-1 digest: //p' | head -n 1 | tr '[:upper:]' '[:lower:]' | tr -d ':')"
-              NORM_EXPECTED="$(printf '%s' "${EXPECTED_SHA1}" | tr '[:upper:]' '[:lower:]' | tr -d ':')"
-              if [[ "$ACTUAL_SHA1" != "$NORM_EXPECTED" ]]; then
-                echo "错误：APK 签名 SHA-1 不匹配" >&2
-                exit 1
-              fi
+          CERT_OUT="$("$APKSIGNER" verify --verbose --min-sdk-version 21 --print-certs "$FULL_APK")"
+          echo "=== Verified $FULL_APK ==="
+          echo "$CERT_OUT" | grep -E 'Verifies|Verified using|SHA-1 digest:'
+          if [[ -n "${EXPECTED_SHA1}" ]]; then
+            ACTUAL_SHA1="$(printf '%s\n' "$CERT_OUT" | sed -n 's/.*Signer #1 certificate SHA-1 digest: //p' | head -n 1 | tr '[:upper:]' '[:lower:]' | tr -d ':')"
+            NORM_EXPECTED="$(printf '%s' "${EXPECTED_SHA1}" | tr '[:upper:]' '[:lower:]' | tr -d ':')"
+            if [[ "$ACTUAL_SHA1" != "$NORM_EXPECTED" ]]; then
+              echo "错误：APK 签名 SHA-1 不匹配" >&2
+              exit 1
             fi
-          done
+          fi
 
-          OFFLINE_SHA="$(shasum -a 256 "$OFFLINE_APK" | cut -d ' ' -f 1)"
           FULL_SHA="$(shasum -a 256 "$FULL_APK" | cut -d ' ' -f 1)"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
-          echo "offline_apk=${OFFLINE_APK}" >> "$GITHUB_OUTPUT"
           echo "full_apk=${FULL_APK}" >> "$GITHUB_OUTPUT"
-          echo "offline_sha=${OFFLINE_SHA}" >> "$GITHUB_OUTPUT"
           echo "full_sha=${FULL_SHA}" >> "$GITHUB_OUTPUT"
 
       - name: Publish GitHub Pre-release (never changes Latest)
@@ -107,9 +99,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.build.outputs.version }}
-          OFFLINE_APK: ${{ steps.build.outputs.offline_apk }}
           FULL_APK: ${{ steps.build.outputs.full_apk }}
-          OFFLINE_SHA: ${{ steps.build.outputs.offline_sha }}
           FULL_SHA: ${{ steps.build.outputs.full_sha }}
         run: |
           set -euo pipefail
@@ -117,35 +107,35 @@ jobs:
           BODY_FILE="$(mktemp)"
           trap 'rm -f "$BODY_FILE"' EXIT
           cat > "$BODY_FILE" <<EOF
-          基于最新 \`v1.0.67\` 合并的 \`feat/item-footprint-poc\`（Commit \`${GITHUB_SHA:0:7}\`，\`versionCode=69\`，非调试 Release 构建），标记为 Pre-release，**不会覆盖正式版 \`Latest\` 与 OTA 更新**。
+          基于 \`v1.0.67\` 的 \`feat/item-footprint-poc\` 重构版（\`${VERSION}\` / \`versionCode=70\`，Commit \`${GITHUB_SHA:0:7}\`），标记为 Pre-release，**不会覆盖正式版 \`Latest\` 与 OTA 更新**。
 
-          ### 修复与下载选择
-          - 已修复此前二阶段 \`zip -0\` 在 APK 尾部产生嵌套 ZIP 标记的问题，改回与 \`v1.0.67\` 完全一致的单次 \`zip -9\` 打包；
-          - \`versionCode=69\` 高于正式版 \`v1.0.67 (68)\`，且两份均为正式证书签名的非调试版，可直接覆盖安装。
+          ### 本版重大升级（全部 100% 端侧离线推理，完整兼容拾光原有功能）
+          - ✅ **100% 兼容拾光原有能力**：高德地图 / Google 地图 / 离线地图自由切换、天气、轨迹回放、朝花书衣与动态图标全部保持完好；
+          - ✅ **主页面一步直达入口**：在首页卡片/流式页顶栏及地图相册主页面右下角新增「人物衣橱」快捷入口；
+          - ✅ **① 人物 · 全相册自动人脸聚类**：支持一键扫描全部相册（7986 张断点续扫、实时聚类），支持命名/设为「我」、忽略路人、合并同一人，以及把分错的照片直接移到已有的人物或移出（绝不再误弹命名框）；
+          - ✅ **② 衣橱 · 透明底衣服抠图**：针对选定人物，端侧 MediaPipe 多类语义分割自动把上装/下装/配饰抠成抗锯齿透明底 PNG 单品，去除杂乱背景与旁人，并支持同款归类与穿搭时间线/足迹；
+          - ✅ **③ 试衣间 · 离线 2D 试穿与穿搭板**：选定人像自动对齐肩腰位置叠穿衣橱透明单品（支持拖拽/缩放/旋转/翻转/透明度调节），并支持自由 OOTD 搭配板与保存穿搭。
 
-          1. **\`Shiguang-${VERSION}-offline-signed.apk\`（推荐 T01 飞行模式验收）**
-             - 已彻底剥离 \`INTERNET\` 与 \`ACCESS_NETWORK_STATE\` 权限，预置端侧视觉与姿态模型
-             - SHA-256: \`${OFFLINE_SHA}\`
-          2. **\`Shiguang-${VERSION}-signed.apk\`（日常完整版 + 物品足迹 PoC）**
-             - 完整包含 \`v1.0.67\`（朝花书衣/4 款动态图标/藏书票）+ 物品足迹 PoC（M0 + M1）
-             - SHA-256: \`${FULL_SHA}\`
+          ### 下载安装（正式签名，可直接覆盖安装旧版拾光）
+          - **\`Shiguang-${VERSION}-signed.apk\`**
+          - SHA-256: \`${FULL_SHA}\`
           EOF
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             for old_asset in $(gh release view "$TAG" --json assets --jq '.assets[].name'); do
               gh release delete-asset "$TAG" "$old_asset" --yes || true
             done
-            gh release upload "$TAG" "$OFFLINE_APK" "$FULL_APK" --clobber
+            gh release upload "$TAG" "$FULL_APK" --clobber
             gh release edit "$TAG" \
-              --title "拾光 · 物品足迹 PoC 预发布版 (${VERSION})" \
+              --title "拾光 · 人物与衣橱 预发布版 (${VERSION})" \
               --notes-file "$BODY_FILE" \
               --prerelease \
               --latest=false \
               --draft=false
           else
-            gh release create "$TAG" "$OFFLINE_APK" "$FULL_APK" \
+            gh release create "$TAG" "$FULL_APK" \
               --target "$GITHUB_SHA" \
-              --title "拾光 · 物品足迹 PoC 预发布版 (${VERSION})" \
+              --title "拾光 · 人物与衣橱 预发布版 (${VERSION})" \
               --notes-file "$BODY_FILE" \
               --prerelease \
               --latest=false

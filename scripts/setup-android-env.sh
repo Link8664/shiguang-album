@@ -89,6 +89,24 @@ if [[ ! -f "$POSE_TASK" ]] || [[ "$(shasum -a 256 "$POSE_TASK" | cut -d ' ' -f 1
   curl -fSL "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/latest/pose_landmarker_lite.task" -o "$POSE_TASK"
 fi
 
+BLAZEFACE_MODEL="$ROOT_DIR/android/sdk/models/blaze_face_full_range.tflite"
+BLAZEFACE_SHA="3698b18f063835bc609069ef052228fbe86d9c9a6dc8dcb7c7c2d69aed2b181b"
+if [[ ! -f "$BLAZEFACE_MODEL" ]] || [[ "$(shasum -a 256 "$BLAZEFACE_MODEL" | cut -d ' ' -f 1)" != "$BLAZEFACE_SHA" ]]; then
+  curl -fSL "https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_full_range/float16/1/blaze_face_full_range.tflite" -o "$BLAZEFACE_MODEL"
+fi
+
+MOBILEFACENET_MODEL="$ROOT_DIR/android/sdk/models/mobilefacenet.tflite"
+MOBILEFACENET_SHA="be4bc7cfc53f7bc336d0f28b1ab92535f618c913a422b683210750f6b5354854"
+if [[ ! -f "$MOBILEFACENET_MODEL" ]] || [[ "$(shasum -a 256 "$MOBILEFACENET_MODEL" | cut -d ' ' -f 1)" != "$MOBILEFACENET_SHA" ]]; then
+  curl -fSL "https://raw.githubusercontent.com/MCarlomagno/FaceRecognitionAuth/master/assets/mobilefacenet.tflite" -o "$MOBILEFACENET_MODEL"
+fi
+
+CLOTHES_SEG_MODEL="$ROOT_DIR/android/sdk/models/selfie_multiclass_256x256.tflite"
+CLOTHES_SEG_SHA="c6748b1253a99067ef71f7e26ca71096cd449baefa8f101900ea23016507e0e0"
+if [[ ! -f "$CLOTHES_SEG_MODEL" ]] || [[ "$(shasum -a 256 "$CLOTHES_SEG_MODEL" | cut -d ' ' -f 1)" != "$CLOTHES_SEG_SHA" ]]; then
+  curl -fSL "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/latest/selfie_multiclass_256x256.tflite" -o "$CLOTHES_SEG_MODEL"
+fi
+
 LOCK_SHA="$(shasum -a 256 "$ROOT_DIR/package-lock.json" | cut -d ' ' -f 1)"
 if [[ ! -d "$ROOT_DIR/node_modules" ]] || [[ "$(cat "$ROOT_DIR/node_modules/.lock.sha256" 2>/dev/null || true)" != "$LOCK_SHA" ]]; then
   npm ci --no-audit --no-fund

@@ -298,9 +298,135 @@ export function labCropUrl(path: string, regionId: string, revision?: number): s
   return revision !== undefined ? `${base}?v=${revision}` : base;
 }
 
+export function labFaceUrl(path: string, faceId: string): string {
+  return `${path}item-footprint/face/${encodeURIComponent(faceId)}`;
+}
+
+export function labCutoutUrl(path: string, regionId: string): string {
+  return `${path}item-footprint/cutout/${encodeURIComponent(regionId)}`;
+}
+
+export function labOutfitUrl(path: string, outfitId: string): string {
+  return `${path}item-footprint/outfit/${encodeURIComponent(outfitId)}`;
+}
+
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
+
+export type PersonCluster = {
+  clusterId: string;
+  name: string;
+  isMe: boolean;
+  isIgnored: boolean;
+  isPinned: boolean;
+  coverFaceId: string | null;
+  faceCount: number;
+  photoCount: number;
+  wardrobeCount: number;
+};
+
+export type FaceScanStatus = {
+  totalPhotos: number;
+  scannedPhotos: number;
+  photosWithFaces: number;
+  totalFaces: number;
+  activePeople: number;
+  ignoredPeople: number;
+  running: boolean;
+  paused: boolean;
+  pauseReason: string | null;
+};
+
+export type WardrobeScanStatus = {
+  running: boolean;
+  paused: boolean;
+  clusterId: string | null;
+  totalPhotos: number;
+  extractedPhotos: number;
+  cutoutCount: number;
+  pauseReason: string | null;
+};
+
+export type PersonPhotoFace = {
+  faceId: string;
+  photoId: string;
+  sourceKind: 'album' | 'picker';
+  localDate: string | null;
+  takenAt: number | null;
+  width: number;
+  height: number;
+  confidence: number;
+  assignedBy: string;
+  faceBox: NormalizedBox;
+};
+
+export type PersonDetailResponse = {
+  person: PersonCluster;
+  photos: PersonPhotoFace[];
+  offset: number;
+  hasMore: boolean;
+  wardrobeProgress: {
+    totalPhotos: number;
+    extractedPhotos: number;
+    cutoutCount: number;
+  };
+  wardrobeScan: WardrobeScanStatus;
+};
+
+export type WardrobeCutout = {
+  regionId: string;
+  photoId: string;
+  sourceKind: 'album' | 'picker';
+  category: 'upper' | 'lower' | 'accessory' | string;
+  localDate: string | null;
+  takenAt: number | null;
+  personClusterId: string | null;
+  personName: string;
+  faceId: string | null;
+  itemId: string | null;
+  itemName: string | null;
+  box: NormalizedBox;
+};
+
+export type SavedOutfit = {
+  outfitId: string;
+  name: string;
+  basePhotoId: string | null;
+  mode: 'tryon' | 'board' | string;
+  layersJson: string;
+  createdAt: number;
+};
+
+export type PeopleOverview = {
+  offlineOnlyBuild: boolean;
+  models: {
+    face: { available: boolean; unavailableReason: string | null; detectorVersion: string; embedderVersion: string; embeddingDim: number };
+    segmenter: { available: boolean; unavailableReason: string | null; version: string; inputSize: number };
+    embedder: ModelMeta;
+    pose: PoseMeta;
+  };
+  faceScan: FaceScanStatus;
+  wardrobeScan: WardrobeScanStatus;
+  people: PersonCluster[];
+  ignoredPeopleCount: number;
+  outfits: SavedOutfit[];
+  items: (LabItemSummary & { coverHasCutout?: boolean; category?: string })[];
+};
+
+export type TryOnAnchorsResponse = {
+  photoId: string;
+  width: number;
+  height: number;
+  anchors: {
+    faceBox?: NormalizedBox;
+    leftShoulder?: { x: number; y: number };
+    rightShoulder?: { x: number; y: number };
+    leftHip?: { x: number; y: number };
+    rightHip?: { x: number; y: number };
+  };
+};
+
