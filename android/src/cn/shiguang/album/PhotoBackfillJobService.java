@@ -40,11 +40,108 @@ public final class PhotoBackfillJobService extends JobService {
     private static final String PREFS = "photo-backfill-progress";
     private static final Object LOCK = new Object();
     private static final long WORK_WINDOW_MS = 180_000L;
+    private static final java.util.concurrent.atomic.AtomicBoolean DIRECT_WEATHER_SCANNING =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+    private static final ExecutorService DIRECT_WEATHER_EXECUTOR = Executors.newSingleThreadExecutor(runnable -> {
+        Thread thread = new Thread(runnable, "photo-weather-backfill-scan");
+        thread.setDaemon(true);
+        return thread;
+    });
     private static AreaPlan queuedAreas;
     private static RoutePlan queuedRoutes;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newFixedThreadPool(2);
     private final Map<Integer, JobParameters> active = new ConcurrentHashMap<>();
+
+    static boolean scheduleImmediate(Context context, boolean forceWeatherRescan) {
+        if (!PhotoWidgetProvider.hasRequiredPermissions(context)) return false;
+        Context app = context.getApplicationContext();
+        PhotoWeatherStore weather = PhotoWeatherStore.get(app);
+        if (weather.enabled()) {
+            weather.retryAllFailed();
+            if (forceWeatherRescan) {
+                startDirectWeatherScan(app);
+            }
+        }
+        return schedule(app);
+    }
+
+    static void resetWeatherStage(Context context) {
+        synchronized (LOCK) {
+            preferences(context).edit()
+                    .putString("weather", "disabled")
+                    .remove("preparedLibrary")
+                    .apply();
+        }
+    }
+
+    private static void startDirectWeatherScan(Context app) {
+        if (!DIRECT_WEATHER_SCANNING.compareAndSet(false, true)) return;
+        DIRECT_WEATHER_EXECUTOR.execute(() -> {
+            PhotoLocationCache cache = null;
+            DeviceLibrary library = null;
+            try {
+                PhotoWeatherStore weather = PhotoWeatherStore.get(app);
+                if (!weather.enabled() || !PhotoWidgetProvider.hasRequiredPermissions(app)) return;
+                synchronized (LOCK) {
+                    write(app, "weather", "preparing", 0, 0, 0);
+                }
+                cache = new PhotoLocationCache(app);
+                library = new DeviceLibrary(app, cache);
+                PhotoTimeZones zones = new PhotoTimeZones(app);
+                LinkedHashMap<String, PhotoWeatherStore.Request> targets = new LinkedHashMap<>();
+                LinkedHashMap<String, Integer> counts = new LinkedHashMap<>();
+                int[] photoTotal = new int[1];
+                library.backfillPositions(
+                        () -> weather.enabled() && PhotoWidgetProvider.hasRequiredPermissions(app),
+                        new DeviceLibrary.BackfillVisitor() {
+                            @Override public void photo(double lat, double lng, long time, boolean captured, String uri, String token) {
+                                if (!captured || time <= 0) return;
+                                ZoneId zone = zones.at(lat, lng);
+                                if (zone == null) return;
+                                LocalDate date = Instant.ofEpochMilli(time).atZone(zone).toLocalDate();
+                                if (date.getYear() < 1940 || date.isAfter(LocalDate.now(zone))) return;
+                                PhotoWeatherStore.Request req = new PhotoWeatherStore.Request(
+                                        (int) Math.round(lat * 10), (int) Math.round(lng * 10),
+                                        zone.getId(), date.toString(), uri, time, token);
+                                PhotoWeatherStore.Request existing = targets.get(req.key());
+                                boolean newIsImage = token != null && (token.startsWith("g:") || token.startsWith("m:"));
+                                boolean existingIsVideo = existing != null && existing.changeToken != null
+                                        && (existing.changeToken.startsWith("vg:") || existing.changeToken.startsWith("vm:"));
+                                if (existing == null || (existingIsVideo && newIsImage)) {
+                                    targets.put(req.key(), req);
+                                }
+                                counts.merge(req.key(), 1, Integer::sum);
+                                photoTotal[0]++;
+                            }
+
+                            @Override public void progress(int done, int total) { }
+                        });
+                if (!weather.enabled() || !PhotoWidgetProvider.hasRequiredPermissions(app)) return;
+                weather.trackBackfill(counts);
+                weather.setBackfillPaused(false);
+                ArrayList<PhotoWeatherStore.Request> batch = new ArrayList<>(64);
+                for (PhotoWeatherStore.Request req : targets.values()) {
+                    if (!weather.enabled()) return;
+                    batch.add(req);
+                    if (batch.size() == 64) {
+                        weather.request(batch, false, false);
+                        batch.clear();
+                    }
+                }
+                if (!batch.isEmpty()) weather.request(batch, false, false);
+                synchronized (LOCK) {
+                    write(app, "weather", "running", 0, photoTotal[0], 0);
+                }
+                weather.resume();
+            } catch (Exception ignored) {
+            } finally {
+                if (library != null) library.retire();
+                if (cache != null) cache.shutdown();
+                DIRECT_WEATHER_SCANNING.set(false);
+            }
+        });
+    }
 
     static boolean schedule(Context context) {
         if (!PhotoWidgetProvider.hasRequiredPermissions(context)) return false;
@@ -131,7 +228,7 @@ public final class PhotoBackfillJobService extends JobService {
         extras.putLong("batch", batch);
         if (isAddress(job)) extras.putLong("addressEpoch", preferences(context).getLong("addressEpoch", 0));
         JobInfo.Builder request = new JobInfo.Builder(job, new ComponentName(context, PhotoBackfillJobService.class))
-                .setExtras(extras).setRequiresBatteryNotLow(true)
+                .setExtras(extras)
                 .setBackoffCriteria(30_000L, JobInfo.BACKOFF_POLICY_LINEAR);
         if (isAddress(job)) request.setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY);
         return scheduler.schedule(request.build()) == JobScheduler.RESULT_SUCCESS;
@@ -387,7 +484,13 @@ public final class PhotoBackfillJobService extends JobService {
                     if (date.getYear() < 1940 || date.isAfter(LocalDate.now(zone))) return;
                     PhotoWeatherStore.Request target = new PhotoWeatherStore.Request((int) Math.round(lat * 10),
                             (int) Math.round(lng * 10), zone.getId(), date.toString(), uri, time, token);
-                    scan.weather.putIfAbsent(target.key(), target);
+                    PhotoWeatherStore.Request existing = scan.weather.get(target.key());
+                    boolean newIsImage = token != null && (token.startsWith("g:") || token.startsWith("m:"));
+                    boolean existingIsVideo = existing != null && existing.changeToken != null
+                            && (existing.changeToken.startsWith("vg:") || existing.changeToken.startsWith("vm:"));
+                    if (existing == null || (existingIsVideo && newIsImage)) {
+                        scan.weather.put(target.key(), target);
+                    }
                     scan.weatherCounts.merge(target.key(), 1, Integer::sum);
                     scan.weatherPhotos++;
                 }

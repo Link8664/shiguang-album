@@ -451,7 +451,7 @@ body { background:#f5f6f1 }
 .cache-backfill-row small, .cache-backfill-scan { font-size:11px; color:var(--app-muted); font-variant-numeric:tabular-nums; }
 .cache-backfill-count strong { color:var(--app-accent); font-weight:650; }
 .cache-backfill-row progress { width:100%; height:6px; accent-color:var(--app-accent); }
-.cache-backfill-row button { justify-self:start; padding:4px 0; color:var(--app-link); background:none; font-size:12px; }
+.cache-backfill-row button, .cache-backfill-row a { justify-self:start; padding:4px 0; color:var(--app-link); background:none; font-size:12px; text-decoration:none; font-weight:600; }
 .weather-diagnostics { padding:0 11px; }
 .weather-diagnostics summary { padding:8px 0; color:var(--app-link); font-size:13px; cursor:pointer; }
 .weather-diagnostics p { margin:4px 0 8px; color:var(--app-muted); font-size:12px; }

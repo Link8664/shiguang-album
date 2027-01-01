@@ -141,6 +141,7 @@ export default function PhotoViewer({
   const immersive = Boolean(fullscreen && !showingDay);
 
   useEffect(() => {
+    setFailedVideo('');
     setVideoCurrent(0);
     setVideoDuration(photo.durationMs ? photo.durationMs / 1000 : 0);
     setVideoPlaying(true);
@@ -468,12 +469,22 @@ export default function PhotoViewer({
                 className={`photo-viewer__image photo-viewer__video photo-viewer__transfer-art${shredding?.photoId === photo.id ? ' is-shredding' : ''}`}
                 src={photo.videoSrc}
                 poster={imageSource}
+                autoPlay
                 playsInline
                 loop
                 preload="auto"
                 muted={videoMuted}
                 onPlay={() => setVideoPlaying(true)}
                 onPause={() => setVideoPlaying(false)}
+                onCanPlay={event => {
+                  if (!showingDay && videoPlaying && event.currentTarget.paused) {
+                    event.currentTarget.play().catch(() => {
+                      event.currentTarget.muted = true;
+                      setVideoMuted(true);
+                      event.currentTarget.play().catch(() => setVideoPlaying(false));
+                    });
+                  }
+                }}
                 onLoadedMetadata={event => {
                   const dur = event.currentTarget.duration;
                   if (Number.isFinite(dur) && dur > 0) setVideoDuration(dur);
@@ -534,14 +545,28 @@ export default function PhotoViewer({
                 </button>
               </div>
             </div>
-          ) : <img
-          key={photo.id}
-          className={`photo-viewer__image photo-viewer__transfer-art${shredding?.photoId === photo.id ? ' is-shredding' : ''}`}
-          src={imageSource}
-          alt={photo.title}
-          draggable="false"
-          onError={() => imageSource !== photo.thumbnail && setFailedSource(photo.src)}
-        />}
+          ) : <>
+            <img
+              key={photo.id}
+              className={`photo-viewer__image photo-viewer__transfer-art${shredding?.photoId === photo.id ? ' is-shredding' : ''}`}
+              src={imageSource}
+              alt={photo.title}
+              draggable="false"
+              onError={() => imageSource !== photo.thumbnail && setFailedSource(photo.src)}
+            />
+            {photo.mediaType === 'video' && path && (
+              <a
+                className="photo-viewer__video-external"
+                href={path + 'open-video/' + encodeURIComponent(photo.id)}
+                onPointerDown={event => event.stopPropagation()}
+                onPointerUp={event => event.stopPropagation()}
+                onClick={event => event.stopPropagation()}
+              >
+                <Play size={18} fill="currentColor" strokeWidth={0} />
+                <span>用系统播放器播放</span>
+              </a>
+            )}
+          </>}
         {shredding && (
           <PaperShredderOverlay
             key={shredding.id}

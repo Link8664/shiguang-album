@@ -7,6 +7,9 @@ import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteOpenHelper;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.ColorMatrix;
+import android.graphics.ColorMatrixColorFilter;
+import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Rect;
 import android.media.FaceDetector;
@@ -26,12 +29,24 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 final class PhotoFaceDetector {
     private static final String DB_NAME = "photo-face-cache.db";
-    private static final int DB_VERSION = 1;
+    /**
+     * Bumped to v2 when detector upgraded from 128px cropped thumbnails to 640px full-frame
+     * multi-pass (upright + upper-center crop + +/-18 deg tilt + backlit contrast boost) scanning.
+     * Upgrading resets stale v1 auto-detections while preserving all user manual overrides.
+     */
+    private static final int DB_VERSION = 2;
     private static final String TABLE = "photo_faces";
-    private static final int MAX_SCAN_EDGE = 320;
-    private static final int MAX_FACES = 4;
-    private static final float MIN_CONFIDENCE = 0.42f;
-    private static final float MIN_EYE_RATIO = 0.03f;
+
+    private static final int PASS1_MAX_EDGE = 640;
+    private static final int PASS2_CROP_EDGE = 480;
+    private static final int PASS3_TILT_EDGE = 480;
+    private static final int PASS4_BRIGHT_EDGE = 480;
+    private static final int MAX_FACES = 6;
+    private static final float CONFIDENCE_UPRIGHT = 0.30f;
+    private static final float CONFIDENCE_CROP = 0.34f;
+    private static final float CONFIDENCE_TILT = 0.36f;
+    private static final float CONFIDENCE_BRIGHT = 0.35f;
+    private static final float MIN_EYE_RATIO = 0.022f;
 
     static final int UNSET = -1;
     static final int NO = 0;
@@ -279,43 +294,135 @@ final class PhotoFaceDetector {
     }
 
     /**
-     * Runs Android's built-in FaceDetector on a scaled even-width RGB_565 copy of the upright bitmap.
+     * Multi-pass high-recall detection on full-aspect upright bitmaps (short-circuits on first match):
+     * 1. Full frame upright (up to 640px)
+     * 2. Upper-center 68% zoom crop (catches distant/full-body portraits)
+     * 3. +/-18 degree head-tilt scans (catches tilted selfies & candid shots)
+     * 4. Brightened / contrast-boosted upright scan (catches backlit & low-light portraits)
      */
     static boolean detectFaceInBitmap(Bitmap source) {
         if (source == null || source.isRecycled()) return false;
         int srcW = source.getWidth();
         int srcH = source.getHeight();
-        if (srcW < 24 || srcH < 24) return false;
+        if (srcW < 32 || srcH < 32) return false;
 
-        float scale = Math.min(1f, (float) MAX_SCAN_EDGE / Math.max(srcW, srcH));
-        int dstW = Math.max(24, Math.round(srcW * scale) & ~1); // FaceDetector requires even width
-        int dstH = Math.max(24, Math.round(srcH * scale));
-
-        Bitmap rgb565 = null;
         try {
-            rgb565 = Bitmap.createBitmap(dstW, dstH, Bitmap.Config.RGB_565);
-            Canvas canvas = new Canvas(rgb565);
-            Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
-            canvas.drawBitmap(source, new Rect(0, 0, srcW, srcH), new Rect(0, 0, dstW, dstH), paint);
+            // Pass 1: Full frame upright at up to 640px
+            Bitmap full = renderRgb565(source, new Rect(0, 0, srcW, srcH), PASS1_MAX_EDGE, null);
+            if (full != null) {
+                try {
+                    if (findFace(full, CONFIDENCE_UPRIGHT)) return true;
+                } finally {
+                    full.recycle();
+                }
+            }
 
-            FaceDetector detector = new FaceDetector(dstW, dstH, MAX_FACES);
-            FaceDetector.Face[] faces = new FaceDetector.Face[MAX_FACES];
-            int count = detector.findFaces(rgb565, faces);
-            float minEyeDist = Math.min(dstW, dstH) * MIN_EYE_RATIO;
-            for (int i = 0; i < count; i++) {
-                FaceDetector.Face face = faces[i];
-                if (face != null
-                        && face.confidence() >= MIN_CONFIDENCE
-                        && face.eyesDistance() >= minEyeDist) {
-                    return true;
+            // Pass 2: Upper-center crop zoomed to 480px for full-body / travel shots
+            if (Math.max(srcW, srcH) >= 240) {
+                int cropW = Math.round(srcW * 0.72f);
+                int cropH = Math.round(srcH * 0.68f);
+                int left = Math.max(0, (srcW - cropW) / 2);
+                int top = Math.max(0, Math.round(srcH * 0.04f));
+                Rect cropRect = new Rect(left, top, Math.min(srcW, left + cropW), Math.min(srcH, top + cropH));
+                Bitmap cropped = renderRgb565(source, cropRect, PASS2_CROP_EDGE, null);
+                if (cropped != null) {
+                    try {
+                        if (findFace(cropped, CONFIDENCE_CROP)) return true;
+                    } finally {
+                        cropped.recycle();
+                    }
+                }
+            }
+
+            // Pass 3: Slight head roll (+18 deg and -18 deg) for tilted selfies & candid angles
+            for (float angle : new float[]{18f, -18f}) {
+                Bitmap tilted = renderRotatedRgb565(source, PASS3_TILT_EDGE, angle);
+                if (tilted != null) {
+                    try {
+                        if (findFace(tilted, CONFIDENCE_TILT)) return true;
+                    } finally {
+                        tilted.recycle();
+                    }
+                }
+            }
+
+            // Pass 4: Backlit / low-light contrast & lift boost
+            ColorMatrix boost = new ColorMatrix(new float[]{
+                    1.22f, 0f,    0f,    0f, 18f,
+                    0f,    1.22f, 0f,    0f, 18f,
+                    0f,    0f,    1.22f, 0f, 18f,
+                    0f,    0f,    0f,    1f, 0f,
+            });
+            Paint boostPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
+            boostPaint.setColorFilter(new ColorMatrixColorFilter(boost));
+            Bitmap bright = renderRgb565(source, new Rect(0, 0, srcW, srcH), PASS4_BRIGHT_EDGE, boostPaint);
+            if (bright != null) {
+                try {
+                    if (findFace(bright, CONFIDENCE_BRIGHT)) return true;
+                } finally {
+                    bright.recycle();
                 }
             }
             return false;
         } catch (RuntimeException | OutOfMemoryError ignored) {
             return false;
-        } finally {
-            if (rgb565 != null) rgb565.recycle();
         }
+    }
+
+    private static Bitmap renderRgb565(Bitmap source, Rect srcRect, int maxEdge, Paint customPaint) {
+        int rectW = srcRect.width();
+        int rectH = srcRect.height();
+        if (rectW < 24 || rectH < 24) return null;
+        float scale = Math.min(1f, (float) maxEdge / Math.max(rectW, rectH));
+        // If cropping a smaller region, gently upscale up to 1.35x so distant eyes exceed FaceDetector's 20px floor.
+        if (srcRect.width() < source.getWidth() && Math.max(rectW, rectH) < maxEdge) {
+            scale = Math.min(1.35f, (float) maxEdge / Math.max(rectW, rectH));
+        }
+        int dstW = Math.max(24, Math.round(rectW * scale) & ~1);
+        int dstH = Math.max(24, Math.round(rectH * scale));
+        Bitmap rgb565 = Bitmap.createBitmap(dstW, dstH, Bitmap.Config.RGB_565);
+        Canvas canvas = new Canvas(rgb565);
+        Paint paint = customPaint != null ? customPaint : new Paint(Paint.FILTER_BITMAP_FLAG);
+        canvas.drawBitmap(source, srcRect, new Rect(0, 0, dstW, dstH), paint);
+        return rgb565;
+    }
+
+    private static Bitmap renderRotatedRgb565(Bitmap source, int maxEdge, float degrees) {
+        int srcW = source.getWidth();
+        int srcH = source.getHeight();
+        float scale = Math.min(1f, (float) maxEdge / Math.max(srcW, srcH));
+        int dstW = Math.max(24, Math.round(srcW * scale) & ~1);
+        int dstH = Math.max(24, Math.round(srcH * scale));
+        Bitmap rgb565 = Bitmap.createBitmap(dstW, dstH, Bitmap.Config.RGB_565);
+        Canvas canvas = new Canvas(rgb565);
+        canvas.drawColor(0xff404040);
+        Matrix matrix = new Matrix();
+        matrix.postTranslate(-srcW * 0.5f, -srcH * 0.5f);
+        matrix.postScale(scale, scale);
+        matrix.postRotate(degrees);
+        matrix.postTranslate(dstW * 0.5f, dstH * 0.5f);
+        Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
+        canvas.drawBitmap(source, matrix, paint);
+        return rgb565;
+    }
+
+    private static boolean findFace(Bitmap rgb565, float minConfidence) {
+        int w = rgb565.getWidth();
+        int h = rgb565.getHeight();
+        if (w < 24 || h < 24 || (w & 1) != 0) return false;
+        FaceDetector detector = new FaceDetector(w, h, MAX_FACES);
+        FaceDetector.Face[] faces = new FaceDetector.Face[MAX_FACES];
+        int count = detector.findFaces(rgb565, faces);
+        float minEyeDist = Math.max(8f, Math.min(w, h) * MIN_EYE_RATIO);
+        for (int i = 0; i < count; i++) {
+            FaceDetector.Face face = faces[i];
+            if (face != null
+                    && face.confidence() >= minConfidence
+                    && face.eyesDistance() >= minEyeDist) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static final class Database extends SQLiteOpenHelper {
@@ -333,6 +440,13 @@ final class PhotoFaceDetector {
 
         @Override public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
             onCreate(db);
+            if (oldVersion < 2) {
+                // Re-scan old 128px auto-detections at 640px multi-pass while preserving manual overrides.
+                db.delete(TABLE, "manual = ?", new String[]{Integer.toString(UNSET)});
+                ContentValues reset = new ContentValues();
+                reset.put("detected", UNSET);
+                db.update(TABLE, reset, "manual != ?", new String[]{Integer.toString(UNSET)});
+            }
         }
     }
 }

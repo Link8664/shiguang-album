@@ -146,8 +146,11 @@ public final class MainActivity extends Activity {
     private final AppOpsManager.OnOpChangedListener widgetPermissionListener = (op, packageName) -> {
         if (getPackageName().equals(packageName)) {
             PhotoWidgetProvider.refreshAfterPermissionChange(MainActivity.this);
-            PhotoWeatherStore current = weather;
-            if (current != null) current.permissionsChanged();
+            int state = permissionState();
+            if ((state & 4) == 0 || (state & 3) == 0) {
+                PhotoWeatherStore current = weather;
+                if (current != null) current.permissionsChanged();
+            }
         }
     };
     private static final class MapFailure {
@@ -340,6 +343,7 @@ public final class MainActivity extends Activity {
         browser.addJavascriptInterface(posterExport, PosterExportBridge.JS_NAME);
         browser.addJavascriptInterface(new ReplayControls(), "AlbumReplay");
         browser.setWebViewClient(new LocalClient());
+        browser.setWebChromeClient(new android.webkit.WebChromeClient());
         if (Build.VERSION.SDK_INT >= 33) {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                     android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::back);
@@ -730,7 +734,7 @@ public final class MainActivity extends Activity {
                 .setPositiveButton("同意并启用", (dialog, which) -> {
                     weather.setEnabled(true);
                     weather.resume();
-                    boolean queued = PhotoBackfillJobService.schedule(MainActivity.this);
+                    boolean queued = PhotoBackfillJobService.scheduleImmediate(MainActivity.this, true);
                     contextPreference(false, null);
                     if (queued) nativeEvent("album-backfill-queued", "true");
                 }).create();
@@ -1197,7 +1201,7 @@ public final class MainActivity extends Activity {
                 }
                 if (url.equals(LOCAL + current.path + "weather-toggle")) toggleWeather();
                 if (url.equals(LOCAL + current.path + "queue-photo-backfill")) {
-                    boolean queued = PhotoBackfillJobService.schedule(MainActivity.this);
+                    boolean queued = PhotoBackfillJobService.scheduleImmediate(MainActivity.this, true);
                     nativeEvent("album-backfill-queued", queued ? "true" : "false");
                 }
                 if (url.equals(LOCAL + current.path + "queue-route-backfill")) {
@@ -1213,6 +1217,7 @@ public final class MainActivity extends Activity {
                 if (url.equals(LOCAL + current.path + "weather-clear")) {
                     weather.setEnabled(false);
                     weather.clear();
+                    PhotoBackfillJobService.resetWeatherStage(MainActivity.this);
                     contextPreference(false, null);
                     nativeEvent("album-weather-cleared", "true");
                 }
@@ -1310,6 +1315,26 @@ public final class MainActivity extends Activity {
                         nativeEvent("album-export-authorized", authorization.toString());
                     }
                 }
+                String openVideoPrefix = LOCAL + current.path + "open-video/";
+                if (url.startsWith(openVideoPrefix)) {
+                    String id = Uri.decode(url.substring(openVideoPrefix.length())).trim();
+                    ADDRESS_WORKER.execute(() -> {
+                        try {
+                            Uri videoUri = current.library.resolveVideoUri(id);
+                            if (videoUri != null) {
+                                runOnUiThread(() -> {
+                                    if (isFinishing() || isDestroyed()) return;
+                                    try {
+                                        Intent play = new Intent(Intent.ACTION_VIEW)
+                                                .setDataAndType(videoUri, "video/*")
+                                                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                                        startActivity(Intent.createChooser(play, "选择视频播放器"));
+                                    } catch (ActivityNotFoundException | SecurityException ignored) { }
+                                });
+                            }
+                        } catch (Exception ignored) { }
+                    });
+                }
                 if (url.equals(LOCAL + current.path + "settings")) {
                     startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                             Uri.parse("package:" + getPackageName())));
@@ -1322,10 +1347,13 @@ public final class MainActivity extends Activity {
             Uri uri = request.getUrl();
             String url = uri.toString();
             Session active = session;
-            if (active == null || !"GET".equals(request.getMethod())) return failure(403);
+            String method = request.getMethod();
+            boolean isGet = "GET".equals(method);
+            boolean isHead = "HEAD".equals(method);
+            if (active == null || (!isGet && !isHead)) return failure(403);
             try {
                 if (request.isForMainFrame()) {
-                    if (!url.equals(LOCAL + "/")) return failure(403);
+                    if (!isGet || !url.equals(LOCAL + "/")) return failure(403);
                     String html = new String(webAsset("index.html"), StandardCharsets.UTF_8);
                     return response("text/html", bytes(html.replace("__DEVICE_PATH__", active.path)
                             .replace("__DEVICE_PLATFORM__", "android")
@@ -1334,9 +1362,11 @@ public final class MainActivity extends Activity {
                 if (url.startsWith(LOCAL + active.path)) {
                     String route = url.substring((LOCAL + active.path).length());
                     if (cacheResetting) return failure(403);
-                    WebResourceResponse result = media(active, route, request.getRequestHeaders());
+                    if (isHead && !route.startsWith("video/")) return failure(403);
+                    WebResourceResponse result = media(active, route, request.getRequestHeaders(), isHead);
                     return !cacheResetting && active == session && active.permissions == permissionState() ? result : failure(403);
                 }
+                if (!isGet) return failure(403);
                 if (url.equals(LOCAL + "/world-countries.geojson")) {
                     return cachedResponse("application/geo+json", asset("world-countries.geojson"));
                 }
@@ -1593,8 +1623,34 @@ public final class MainActivity extends Activity {
         return photoFaceDetector == null ? null : photoFaceDetector.peek(id);
     }
 
-    boolean shouldMaskBubbleFace(String id, Bitmap bitmap) {
-        return photoFaceDetector != null && photoFaceDetector.shouldMask(id, bitmap);
+    Bitmap decodeFaceScanBitmap(Session active, String id) {
+        if (active == null || !DeviceLibrary.isPhotoId(id)) return null;
+        if ((active.permissions & 3) == 0 || active.permissions != permissionState()) return null;
+        try {
+            byte[] previewBytes = active.library.image(id, true, 640);
+            if (previewBytes != null && previewBytes.length > 0 && active == session
+                    && active.permissions == permissionState()) {
+                return BitmapFactory.decodeByteArray(previewBytes, 0, previewBytes.length);
+            }
+        } catch (Exception ignored) { }
+        return null;
+    }
+
+    boolean shouldMaskBubbleFace(String id, Bitmap fallbackBitmap) {
+        if (photoFaceDetector == null) return false;
+        PhotoFaceDetector.Record existing = photoFaceDetector.peek(id);
+        if (existing != null && existing.hasEffectiveDecision()) {
+            return existing.shouldMask();
+        }
+        Bitmap highRes = decodeFaceScanBitmap(session, id);
+        if (highRes != null) {
+            try {
+                return photoFaceDetector.shouldMask(id, highRes);
+            } finally {
+                highRes.recycle();
+            }
+        }
+        return photoFaceDetector.shouldMask(id, fallbackBitmap);
     }
 
     private android.content.SharedPreferences mapPrefs() {
@@ -1868,7 +1924,7 @@ public final class MainActivity extends Activity {
         return failure(404);
     }
 
-    private WebResourceResponse media(Session active, String route, Map<String, String> requestHeaders) throws Exception {
+    private WebResourceResponse media(Session active, String route, Map<String, String> requestHeaders, boolean headOnly) throws Exception {
         if (route.startsWith("ota-")) return otaMedia(route);
         if (route.startsWith("road-")) return roadMedia(active, route);
         if (route.equals("weather-status")) return json(weather.status().toString());
@@ -1977,22 +2033,14 @@ public final class MainActivity extends Activity {
             }
             PhotoFaceDetector.Record record = photoFaceDetector.peek(tail);
             if (allowScan && (record == null || record.detected == PhotoFaceDetector.UNSET) && !isDemo) {
-                try {
-                    byte[] thumbBytes = active.library.image(tail, false);
-                    if (thumbBytes != null && thumbBytes.length > 0 && active == session
-                            && active.permissions == permissionState()) {
-                        BitmapFactory.Options opts = new BitmapFactory.Options();
-                        opts.inSampleSize = 2;
-                        Bitmap decoded = BitmapFactory.decodeByteArray(thumbBytes, 0, thumbBytes.length, opts);
-                        if (decoded != null) {
-                            try {
-                                record = photoFaceDetector.inspect(tail, decoded);
-                            } finally {
-                                decoded.recycle();
-                            }
-                        }
+                Bitmap decoded = decodeFaceScanBitmap(active, tail);
+                if (decoded != null) {
+                    try {
+                        record = photoFaceDetector.inspect(tail, decoded);
+                    } finally {
+                        decoded.recycle();
                     }
-                } catch (Exception ignored) { }
+                }
             }
             return json(photoFaceDetector.recordToJson(tail, record).toString());
         }
@@ -2261,7 +2309,7 @@ public final class MainActivity extends Activity {
             return response("image/jpeg", active.library.image(parts[1], true, Integer.parseInt(parts[2])), null);
         }
         if (parts.length == 2 && "video".equals(parts[0])) {
-            return streamVideo(active, parts[1], requestHeaders);
+            return streamVideo(active, parts[1], requestHeaders, headOnly);
         }
         if (parts.length == 2 && "index".equals(parts[0])) {
             return json(active.library.indexJson(parts[1]));
@@ -2286,7 +2334,8 @@ public final class MainActivity extends Activity {
         return failure(404);
     }
 
-    private WebResourceResponse streamVideo(Session active, String id, Map<String, String> requestHeaders) throws Exception {
+    private WebResourceResponse streamVideo(Session active, String id, Map<String, String> requestHeaders, boolean headOnly)
+            throws Exception {
         DeviceLibrary.VideoStream video = active.library.openVideo(id);
         long total = video.length;
         String rangeHeader = null;
@@ -2320,7 +2369,7 @@ public final class MainActivity extends Activity {
                         end = total - 1L;
                     }
                     if (start < 0L || start >= total || end < start) {
-                        try { video.afd.close(); } catch (IOException ignored) { }
+                        try { video.pfd.close(); } catch (IOException ignored) { }
                         return failure(416);
                     }
                     partial = true;
@@ -2332,21 +2381,9 @@ public final class MainActivity extends Activity {
             }
         }
 
-        FileInputStream rawStream = video.afd.createInputStream();
-        try {
-            if (start > 0L) {
-                rawStream.getChannel().position(rawStream.getChannel().position() + start);
-            }
-        } catch (IOException seekFailure) {
-            try { rawStream.close(); } catch (IOException ignored) { }
-            try { video.afd.close(); } catch (IOException ignored) { }
-            throw seekFailure;
-        }
-
         long remaining = total > 0L ? (end - start + 1L) : -1L;
-        InputStream stream = new BoundedVideoInputStream(rawStream, video.afd, remaining);
         Map<String, String> headers = new HashMap<>();
-        headers.put("Cache-Control", "no-store");
+        headers.put("Cache-Control", "private, max-age=60");
         headers.put("Referrer-Policy", "same-origin");
         headers.put("X-Content-Type-Options", "nosniff");
         headers.put("Cross-Origin-Resource-Policy", "same-origin");
@@ -2354,6 +2391,42 @@ public final class MainActivity extends Activity {
         if (remaining >= 0L) headers.put("Content-Length", Long.toString(remaining));
         if (partial && total > 0L) {
             headers.put("Content-Range", "bytes " + start + "-" + end + "/" + total);
+        }
+
+        if (headOnly) {
+            try { video.pfd.close(); } catch (IOException ignored) { }
+            InputStream empty = new ByteArrayInputStream(new byte[0]);
+            return partial && total > 0L
+                    ? new WebResourceResponse(video.mimeType, null, 206, "Partial Content", headers, empty)
+                    : new WebResourceResponse(video.mimeType, null, 200, "OK", headers, empty);
+        }
+
+        FileInputStream rawStream = new FileInputStream(video.pfd.getFileDescriptor());
+        if (start > 0L) {
+            boolean sought = false;
+            try {
+                android.system.Os.lseek(video.pfd.getFileDescriptor(), start, android.system.OsConstants.SEEK_SET);
+                sought = true;
+            } catch (android.system.ErrnoException ignored) { }
+            if (!sought) {
+                try {
+                    long toSkip = start;
+                    byte[] scratch = new byte[64 * 1024];
+                    while (toSkip > 0L) {
+                        int n = rawStream.read(scratch, 0, (int) Math.min(scratch.length, toSkip));
+                        if (n < 0) break;
+                        toSkip -= n;
+                    }
+                } catch (IOException seekFailure) {
+                    try { rawStream.close(); } catch (IOException ignored) { }
+                    try { video.pfd.close(); } catch (IOException ignored) { }
+                    throw seekFailure;
+                }
+            }
+        }
+
+        InputStream stream = new BoundedVideoInputStream(rawStream, video.pfd, remaining);
+        if (partial && total > 0L) {
             return new WebResourceResponse(video.mimeType, null, 206, "Partial Content", headers, stream);
         }
         return new WebResourceResponse(video.mimeType, null, 200, "OK", headers, stream);
@@ -2361,13 +2434,13 @@ public final class MainActivity extends Activity {
 
     private static final class BoundedVideoInputStream extends InputStream {
         private final InputStream delegate;
-        private final android.content.res.AssetFileDescriptor afd;
+        private final android.os.ParcelFileDescriptor pfd;
         private long remaining;
         private boolean closed;
 
-        BoundedVideoInputStream(InputStream delegate, android.content.res.AssetFileDescriptor afd, long remaining) {
+        BoundedVideoInputStream(InputStream delegate, android.os.ParcelFileDescriptor pfd, long remaining) {
             this.delegate = delegate;
-            this.afd = afd;
+            this.pfd = pfd;
             this.remaining = remaining;
         }
 
@@ -2392,7 +2465,7 @@ public final class MainActivity extends Activity {
             try {
                 delegate.close();
             } finally {
-                try { afd.close(); } catch (IOException ignored) { }
+                try { pfd.close(); } catch (IOException ignored) { }
             }
         }
     }

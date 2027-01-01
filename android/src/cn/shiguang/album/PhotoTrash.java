@@ -211,8 +211,15 @@ final class PhotoTrash {
                 && restoredStage != STAGE_APP_CONFIRM)) return;
         try {
             long mediaId = ContentUris.parseId(Uri.parse(uri));
-            Uri expectedUri = ContentUris.withAppendedId(MediaStore.Images.Media.getContentUri(volume), mediaId);
-            if (!id.equals(DeviceLibrary.photoId(volume, mediaId)) || !uri.equals(expectedUri.toString())) return;
+            boolean isVideo = DeviceLibrary.isVideoId(id);
+            Uri baseUri = isVideo
+                    ? MediaStore.Video.Media.getContentUri(volume)
+                    : MediaStore.Images.Media.getContentUri(volume);
+            Uri expectedUri = ContentUris.withAppendedId(baseUri, mediaId);
+            String expectedId = isVideo
+                    ? DeviceLibrary.videoId(volume, mediaId)
+                    : DeviceLibrary.photoId(volume, mediaId);
+            if (!id.equals(expectedId) || !uri.equals(expectedUri.toString())) return;
             pending = new DeviceLibrary.TrashTarget(id, expectedUri, volume, version, change);
             stage = restoredStage;
         } catch (RuntimeException invalidState) {
@@ -273,28 +280,36 @@ final class PhotoTrash {
     }
 
     private long queryValidatedSize(DeviceLibrary.TrashTarget target) {
-        String[] projection = new String[] {
-                MediaStore.Images.Media._ID,
-                MediaStore.Images.Media.SIZE,
-                MediaStore.Images.Media.VOLUME_NAME,
-                Build.VERSION.SDK_INT >= 30 ? MediaStore.Images.Media.GENERATION_MODIFIED
-                        : MediaStore.Images.Media.DATE_MODIFIED
-        };
+        if (target == null || target.uri == null || target.id == null) return -1L;
+        boolean isVideo = DeviceLibrary.isVideoId(target.id);
+        String[] projection = Build.VERSION.SDK_INT >= 30
+                ? new String[] {
+                        MediaStore.MediaColumns._ID,
+                        MediaStore.MediaColumns.SIZE,
+                        MediaStore.MediaColumns.VOLUME_NAME,
+                        MediaStore.MediaColumns.IS_TRASHED
+                }
+                : new String[] {
+                        MediaStore.MediaColumns._ID,
+                        MediaStore.MediaColumns.SIZE,
+                        MediaStore.MediaColumns.VOLUME_NAME
+                };
         Cursor cursor = null;
         try {
             cursor = resolver.query(target.uri, projection, null, null, null);
             if (cursor == null || !cursor.moveToFirst()) return -1L;
+            long mediaId = cursor.getLong(0);
             long size = cursor.isNull(1) ? 0L : cursor.getLong(1);
             String volume = cursor.isNull(2) ? MediaStore.VOLUME_EXTERNAL : cursor.getString(2);
-            long modified = cursor.isNull(3) ? 0L : cursor.getLong(3);
-            String change = Build.VERSION.SDK_INT >= 30 ? "g:" + modified
-                    : "m:" + modified + ":s:" + size;
-            String version = Build.VERSION.SDK_INT >= 30
-                    ? MediaStore.getVersion(context, volume) : MediaStore.getVersion(context);
-            boolean matched = target.id.equals(DeviceLibrary.photoId(volume, cursor.getLong(0)))
-                    && cursor.getLong(0) == ContentUris.parseId(target.uri)
-                    && target.volume.equals(volume)
-                    && target.changeToken.equals(change);
+            if (Build.VERSION.SDK_INT >= 30 && !cursor.isNull(3) && cursor.getInt(3) != 0) {
+                return -1L;
+            }
+            String expectedId = isVideo
+                    ? DeviceLibrary.videoId(volume, mediaId)
+                    : DeviceLibrary.photoId(volume, mediaId);
+            boolean matched = target.id.equals(expectedId)
+                    && mediaId == ContentUris.parseId(target.uri)
+                    && target.volume.equals(volume);
             return matched ? Math.max(0L, size) : -1L;
         } catch (RuntimeException unavailable) {
             return -1L;

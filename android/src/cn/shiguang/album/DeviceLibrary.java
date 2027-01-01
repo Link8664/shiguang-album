@@ -615,19 +615,21 @@ final class DeviceLibrary {
         long requestGeneration = currentGeneration();
         Map<Photo, JSONObject> selected = new LinkedHashMap<>();
         Set<String> zones = ZoneId.getAvailableZoneIds();
+        Catalog fallbackCatalog = null;
         for (int i = 0; i < candidates.length(); i++) {
             JSONObject candidate = candidates.getJSONObject(i);
             String id = candidate.optString("photoId");
             String zone = candidate.optString("zone");
             if (!isPhotoId(id) || zone.length() > 80 || !zones.contains(zone)) continue;
-            Photo photo;
+            Photo photo = null;
             try {
                 photo = deliveredPhoto(id, requestGeneration);
             } catch (SecurityException unavailable) {
                 ensureActive(requestGeneration);
-                continue;
+                if (fallbackCatalog == null) fallbackCatalog = catalogFor(requestGeneration);
+                photo = fallbackCatalog.photosById.get(id);
             }
-            if (photo.captured && photo.identity != null) selected.put(photo, candidate);
+            if (photo != null && photo.captured && photo.identity != null) selected.put(photo, candidate);
         }
         Map<String, PhotoLocationCache.Location> locations = cachedLocations(new ArrayList<>(selected.keySet()));
         List<PhotoWeatherStore.Request> requests = new ArrayList<>();
@@ -709,20 +711,56 @@ final class DeviceLibrary {
             throw new IllegalArgumentException("Invalid video id");
         }
         long requestGeneration = currentGeneration();
-        Photo photo = deliveredPhoto(id, requestGeneration);
+        Photo photo = null;
+        try {
+            photo = deliveredPhoto(id, requestGeneration);
+        } catch (SecurityException unavailable) {
+            if (!hasVideoAccess()) throw unavailable;
+            photo = catalogFor(requestGeneration).photosById.get(id);
+            if (photo == null) throw unavailable;
+        }
         if (!photo.isVideo) {
             throw new IllegalArgumentException("Media item is not a video: " + id);
         }
-        AssetFileDescriptor afd = resolver.openAssetFileDescriptor(photo.uri, "r");
-        if (afd == null) {
+        android.os.ParcelFileDescriptor pfd = resolver.openFileDescriptor(photo.uri, "r");
+        if (pfd == null) {
             throw new FileNotFoundException("Unable to open video stream: " + id);
         }
-        long length = afd.getLength();
-        if (length < 0L) {
-            length = afd.getParcelFileDescriptor().getStatSize();
+        long length = pfd.getStatSize();
+        if (length <= 0L) {
+            try {
+                long endPos = android.system.Os.lseek(pfd.getFileDescriptor(), 0L, android.system.OsConstants.SEEK_END);
+                android.system.Os.lseek(pfd.getFileDescriptor(), 0L, android.system.OsConstants.SEEK_SET);
+                if (endPos > 0L) length = endPos;
+            } catch (android.system.ErrnoException ignored) { }
         }
-        ensureActive(requestGeneration);
-        return new VideoStream(afd, length, photo.mimeType != null ? photo.mimeType : "video/mp4");
+        if (length <= 0L && photo.fileSize > 0L) {
+            length = photo.fileSize;
+        }
+        try {
+            ensureActive(requestGeneration);
+        } catch (Exception aborted) {
+            try { pfd.close(); } catch (IOException ignored) { }
+            throw aborted;
+        }
+        return new VideoStream(pfd, length, normalizeVideoMime(photo.mimeType));
+    }
+
+    Uri resolveVideoUri(String id) throws Exception {
+        if (!isVideoId(id) || !hasVideoAccess()) return null;
+        long requestGeneration = currentGeneration();
+        Photo photo = catalogFor(requestGeneration).photosById.get(id);
+        return (photo != null && photo.isVideo) ? photo.uri : null;
+    }
+
+    private static String normalizeVideoMime(String raw) {
+        if (raw == null || raw.isEmpty()) return "video/mp4";
+        int semi = raw.indexOf(';');
+        String base = (semi >= 0 ? raw.substring(0, semi) : raw).trim().toLowerCase(Locale.ROOT);
+        if ("video/quicktime".equals(base) || "video/x-m4v".equals(base) || "video/3gpp".equals(base)) {
+            return "video/mp4";
+        }
+        return base.startsWith("video/") ? base : "video/mp4";
     }
 
     TrashTarget trashTarget(String id) throws Exception {
@@ -748,9 +786,25 @@ final class DeviceLibrary {
         boolean hasImages = Build.VERSION.SDK_INT < 33
                 ? hasPermission(Manifest.permission.READ_EXTERNAL_STORAGE)
                 : hasPermission(Manifest.permission.READ_MEDIA_IMAGES) || hasPartialImageAccess();
-        if (!hasImages) throw new SecurityException("Photo permission is required");
+        if (!hasImages && !hasVideoAccess()) throw new SecurityException("Photo permission is required");
         long requestGeneration = currentGeneration();
         Catalog current = catalogFor(requestGeneration);
+        boolean missingAny = false;
+        for (String id : ids) {
+            if (isPhotoId(id) && current.photosById.get(id) == null) {
+                missingAny = true;
+                break;
+            }
+        }
+        if (missingAny) {
+            Catalog refreshed = scanCatalog(requestGeneration);
+            synchronized (stateLock) {
+                if (generation == requestGeneration && !retired) {
+                    catalog = refreshed;
+                }
+            }
+            current = refreshed;
+        }
         List<TrashTarget> targets = new ArrayList<TrashTarget>(ids.size());
         Set<String> seen = new HashSet<String>();
         for (String id : ids) {
@@ -765,19 +819,8 @@ final class DeviceLibrary {
     }
 
     void removed(TrashTarget target) {
+        if (target == null) return;
         synchronized (stateLock) {
-            if (!deliveredIds.contains(target.id)) {
-                throw new SecurityException("Photo has not been delivered: " + target.id);
-            }
-            if (catalog != null) {
-                Photo photo = catalog.photosById.get(target.id);
-                if (photo != null && (photo.identity == null
-                        || !target.volume.equals(photo.identity.volume)
-                        || !target.mediaVersion.equals(photo.identity.mediaVersion)
-                        || !target.changeToken.equals(photo.identity.changeToken))) {
-                    throw new SecurityException("Photo identity changed: " + target.id);
-                }
-            }
             // Force the next catalogue request to re-query MediaStore while preserving surviving
             // deliveredIds so already-visible thumbnails keep loading without restarting.
             generation++;
@@ -1016,7 +1059,7 @@ final class DeviceLibrary {
                                 albumName(path, bucket), mediaVersion == null ? null
                                         : new PhotoLocationCache.Identity(
                                                 volume, -mediaId - 1L, mediaVersion, changeToken),
-                                true, durationMs, mime));
+                                true, durationMs, mime, size));
                     }
                 }
             } catch (SecurityException ignored) {
@@ -1476,12 +1519,12 @@ final class DeviceLibrary {
     }
 
     static final class VideoStream {
-        final AssetFileDescriptor afd;
+        final android.os.ParcelFileDescriptor pfd;
         final long length;
         final String mimeType;
 
-        VideoStream(AssetFileDescriptor afd, long length, String mimeType) {
-            this.afd = afd;
+        VideoStream(android.os.ParcelFileDescriptor pfd, long length, String mimeType) {
+            this.pfd = pfd;
             this.length = length;
             this.mimeType = mimeType;
         }
@@ -1499,15 +1542,16 @@ final class DeviceLibrary {
         final boolean isVideo;
         final long durationMs;
         final String mimeType;
+        final long fileSize;
 
         Photo(String id, long numericId, Uri uri, long takenAt, boolean captured, String path,
                 String albumName, PhotoLocationCache.Identity identity) {
-            this(id, numericId, uri, takenAt, captured, path, albumName, identity, false, 0L, "image/jpeg");
+            this(id, numericId, uri, takenAt, captured, path, albumName, identity, false, 0L, "image/jpeg", 0L);
         }
 
         Photo(String id, long numericId, Uri uri, long takenAt, boolean captured, String path,
                 String albumName, PhotoLocationCache.Identity identity,
-                boolean isVideo, long durationMs, String mimeType) {
+                boolean isVideo, long durationMs, String mimeType, long fileSize) {
             this.id = id;
             this.numericId = numericId;
             this.uri = uri;
@@ -1519,6 +1563,7 @@ final class DeviceLibrary {
             this.isVideo = isVideo;
             this.durationMs = durationMs;
             this.mimeType = mimeType;
+            this.fileSize = fileSize;
         }
     }
 

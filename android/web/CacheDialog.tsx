@@ -29,10 +29,12 @@ function retryTime(value: number) {
     { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
 }
 
-function BackfillRow({ title, work, onRoadNetwork }: {
+function BackfillRow({ title, work, onRoadNetwork, enableHref, enableLabel }: {
   title: string;
   work?: BackfillWork;
   onRoadNetwork?: () => void;
+  enableHref?: string;
+  enableLabel?: string;
 }) {
   const state = work?.state ?? 'idle';
   const label = workLabels[state] ?? workLabels.idle;
@@ -47,6 +49,7 @@ function BackfillRow({ title, work, onRoadNetwork }: {
     </>}
     {work && work.skipped > 0 && <small>{work.skipped.toLocaleString()} 张本轮无结果</small>}
     {work?.retryAt && <small>{retryTime(work.retryAt)} 后重试</small>}
+    {state === 'disabled' && enableHref && enableLabel && <a role="button" href={enableHref}>{enableLabel}</a>}
     {state === 'missing' && onRoadNetwork && <button type="button" onClick={onRoadNetwork}>查看并下载离线路网</button>}
   </div>;
 }
@@ -164,9 +167,9 @@ export default function CacheDialog({ path, progress, revision, working, paused,
         {backfill?.scan?.state === 'running' && <div className="cache-backfill-scan" role="status">
           <span>读取拍摄位置</span><span>{backfill.scan.done.toLocaleString()} / {backfill.scan.total.toLocaleString()} 张</span>
         </div>}
-        <BackfillRow title="天气" work={weather}/>
+        <BackfillRow title="天气" work={weather} enableHref={path + 'weather-toggle'} enableLabel="开启历史天气并补全"/>
         <WeatherDiagnostics key={path} path={path} status={weatherStatus}/>
-        <BackfillRow title="地址" work={backfill?.address}/>
+        <BackfillRow title="地址" work={backfill?.address} enableHref={path + 'address-settings'} enableLabel="授权地址查询"/>
         <BackfillRow title="步行路线" work={backfill?.route} onRoadNetwork={onRoadNetwork}/>
         {backfillNotice && <small role="status">{backfillNotice}</small>}
         <div className="cache-actions">{busy

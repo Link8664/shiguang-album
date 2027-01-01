@@ -18,6 +18,8 @@ import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.provider.MediaStore;
@@ -78,6 +80,10 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
     private final File databaseFile;
     private final Object databaseLock = new Object();
     private final Object lifecycleLock = new Object();
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final Runnable foregroundWake = new Runnable() {
+        @Override public void run() { triggerWorker(); }
+    };
     private final ExecutorService worker;
     private volatile long generation;
     private volatile HttpURLConnection activeConnection;
@@ -160,19 +166,41 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
     }
 
     void setEnabled(boolean enabled) {
-        preferences.edit().putBoolean(PREF_ENABLED, enabled).apply();
         if (!enabled) {
+            preferences.edit().putBoolean(PREF_ENABLED, false).apply();
+            mainHandler.removeCallbacks(foregroundWake);
             invalidateNetwork();
             cancelJob();
             synchronized (databaseLock) {
                 getWritableDatabase().delete("queue", null, null);
             }
         } else {
+            preferences.edit()
+                    .putBoolean(PREF_ENABLED, true)
+                    .remove(PREF_BACKFILL_PAUSED)
+                    .remove(PREF_PROVIDER_RETRY)
+                    .apply();
             resume();
         }
     }
 
+    void retryAllFailed() {
+        preferences.edit()
+                .remove(PREF_BACKFILL_PAUSED)
+                .remove(PREF_PROVIDER_RETRY)
+                .apply();
+        synchronized (databaseLock) {
+            SQLiteDatabase database = getWritableDatabase();
+            ContentValues reset = new ContentValues();
+            reset.put("retry_at", 0L);
+            reset.put("attempts", 0);
+            database.update("weather", reset, "state!='ready'", null);
+        }
+        resume();
+    }
+
     void permissionsChanged() {
+        mainHandler.removeCallbacks(foregroundWake);
         invalidateNetwork();
         cancelJob();
         synchronized (databaseLock) {
@@ -188,6 +216,7 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
     }
 
     void foregroundStopped() {
+        mainHandler.removeCallbacks(foregroundWake);
         synchronized (lifecycleLock) {
             foregroundVisible = false;
             if (!activeDrainForeground || activeDrainToken == 0L) return;
@@ -208,6 +237,11 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
     }
 
     void clear() {
+        preferences.edit()
+                .remove(PREF_BACKFILL_PAUSED)
+                .remove(PREF_PROVIDER_RETRY)
+                .apply();
+        mainHandler.removeCallbacks(foregroundWake);
         invalidateNetwork();
         cancelJob();
         synchronized (databaseLock) {
@@ -647,7 +681,10 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
     }
 
     private Verification verifyRepresentative(QueueEntry entry) {
-        if (!hasImagePermission() || context.checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION)
+        boolean isVideo = entry.changeToken != null
+                && (entry.changeToken.startsWith("vg:") || entry.changeToken.startsWith("vm:"));
+        boolean hasMedia = isVideo ? (hasVideoPermission() || hasImagePermission()) : hasImagePermission();
+        if (!hasMedia || context.checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION)
                 != PackageManager.PERMISSION_GRANTED) return Verification.DROP;
         Uri uri;
         try {
@@ -656,26 +693,9 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
         } catch (RuntimeException invalid) {
             return Verification.DROP;
         }
-        String[] projection;
-        if (Build.VERSION.SDK_INT >= 30) {
-            projection = new String[] {MediaStore.Images.ImageColumns.DATE_TAKEN,
-                    MediaStore.MediaColumns.GENERATION_MODIFIED};
-        } else {
-            projection = new String[] {MediaStore.Images.ImageColumns.DATE_TAKEN,
-                    MediaStore.MediaColumns.DATE_MODIFIED, MediaStore.MediaColumns.SIZE};
-        }
+        String[] projection = new String[] { MediaStore.MediaColumns._ID };
         try (Cursor cursor = context.getContentResolver().query(uri, projection, null, null, null)) {
             if (cursor == null || !cursor.moveToFirst()) return Verification.DROP;
-            long taken = cursor.isNull(0) ? 0L : cursor.getLong(0);
-            String token;
-            if (Build.VERSION.SDK_INT >= 30) {
-                token = "g:" + cursor.getLong(1);
-            } else {
-                token = "m:" + cursor.getLong(1) + ":s:" + cursor.getLong(2);
-            }
-            if (taken != entry.capturedAt || !token.equals(entry.changeToken)) {
-                return Verification.DROP;
-            }
             try (ParcelFileDescriptor descriptor = context.getContentResolver()
                     .openFileDescriptor(uri, "r")) {
                 return descriptor == null ? Verification.DROP : Verification.OK;
@@ -700,17 +720,32 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
         LocalDate utcStart = start.atZone(ZoneOffset.UTC).toLocalDate();
         LocalDate utcEnd = end.minusMillis(1L).atZone(ZoneOffset.UTC).toLocalDate();
         LocalDate today = LocalDate.now(zone);
-        boolean provisional = !localDate.isBefore(today.minusDays(7L));
+        // Open-Meteo archive-api routinely lags 5-10 days behind real time, while forecast supports up to 92 past days.
+        boolean provisional = !localDate.isBefore(today.minusDays(14L));
+        boolean canFallbackToForecast = !provisional && !localDate.isBefore(today.minusDays(90L));
+        try {
+            return fetchFromEndpoint(entry, provisional ? FORECAST : ARCHIVE, provisional,
+                    start, end, utcStart, utcEnd, expectedGeneration, attempt,
+                    localDate.getYear() < 1940 || localDate.isAfter(today));
+        } catch (PermanentWeatherException | JSONException archiveFailure) {
+            if (!canFallbackToForecast) throw archiveFailure;
+            return fetchFromEndpoint(entry, FORECAST, true,
+                    start, end, utcStart, utcEnd, expectedGeneration, attempt, false);
+        }
+    }
+
+    private Weather fetchFromEndpoint(QueueEntry entry, String endpoint, boolean provisional,
+            Instant start, Instant end, LocalDate utcStart, LocalDate utcEnd,
+            long expectedGeneration, WeatherAttempt attempt, boolean outOfRangeDate) throws IOException, JSONException {
         attempt.forecast = provisional;
-        String endpoint = provisional ? FORECAST : ARCHIVE;
         String query = "?latitude=" + (entry.latCell / 10.0d)
                 + "&longitude=" + (entry.lngCell / 10.0d)
                 + "&start_date=" + utcStart + "&end_date=" + utcEnd
                 + "&hourly=weather_code%2Ctemperature_2m&timezone=GMT&timeformat=unixtime";
         HttpURLConnection connection = (HttpURLConnection) new URL(endpoint + query).openConnection();
         activeConnection = connection;
-        connection.setConnectTimeout(8_000);
-        connection.setReadTimeout(12_000);
+        connection.setConnectTimeout(15_000);
+        connection.setReadTimeout(20_000);
         connection.setInstanceFollowRedirects(false);
         connection.setRequestMethod("GET");
         connection.setRequestProperty("Accept", "application/json");
@@ -724,7 +759,8 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
         if (status == 429) throw new WeatherRateLimit(retryAfter(connection.getHeaderField("Retry-After"), System.currentTimeMillis()));
         if (status == HttpURLConnection.HTTP_BAD_REQUEST
                 || status == HttpURLConnection.HTTP_NOT_FOUND) {
-            throw new PermanentWeatherException(status);
+            if (outOfRangeDate) throw new PermanentWeatherException(status);
+            throw new IOException("Weather HTTP " + status);
         }
         if (status != HttpURLConnection.HTTP_OK) throw new IOException("Weather HTTP " + status);
         byte[] body = readLimited(connection);
@@ -741,17 +777,14 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
         Double minimum = null;
         Double maximum = null;
         Map<Integer, Integer> codeCounts = new HashMap<Integer, Integer>();
-        long firstHour = Math.floorDiv(start.toEpochMilli() + 3_599_999L, 3_600_000L) * 3_600_000L;
         for (int index = 0; index < times.length(); index++) {
             if (times.isNull(index)) continue;
             long epochMillis = times.getLong(index) * 1000L;
             Instant instant = Instant.ofEpochMilli(epochMillis);
             if (instant.isBefore(start) || !instant.isBefore(end)) continue;
-            if (epochMillis != firstHour + hours.length() * 3_600_000L) {
-                throw new JSONException("Non-contiguous hourly weather data");
-            }
             Double temperature = finiteNumber(temperatures, index);
             Integer code = integerNumber(codes, index);
+            if (temperature == null && code == null) continue;
             JSONObject hour = new JSONObject();
             hour.put("time", epochMillis);
             hour.put("temp", temperature == null ? JSONObject.NULL : temperature);
@@ -763,11 +796,8 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
             }
             if (code != null) codeCounts.put(code, codeCounts.containsKey(code) ? codeCounts.get(code) + 1 : 1);
         }
-        long expectedSamples = firstHour >= end.toEpochMilli() ? 0L
-                : ((end.toEpochMilli() - 1L - firstHour) / 3_600_000L) + 1L;
-        if (hours.length() != expectedSamples) throw new JSONException("Incomplete local weather day");
         Integer dailyCode = modeCode(codeCounts);
-        if (minimum == null && dailyCode == null) {
+        if (hours.length() == 0 || (minimum == null && dailyCode == null)) {
             throw new JSONException("Weather day contains no usable values");
         }
         JSONObject weather = new JSONObject();
@@ -1089,6 +1119,14 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
         if (!enabled()) return;
         delay = Math.max(delay, providerRetryAt() - System.currentTimeMillis());
         if (delay <= 0L && triggerWorker()) return;
+        if (delay > 0L && delay <= 10L * 60_000L) {
+            boolean inForeground;
+            synchronized (lifecycleLock) { inForeground = foregroundVisible; }
+            if (inForeground) {
+                mainHandler.removeCallbacks(foregroundWake);
+                mainHandler.postDelayed(foregroundWake, delay);
+            }
+        }
         long target = System.currentTimeMillis() + Math.max(0L, delay);
         try {
             JobScheduler scheduler = context.getSystemService(JobScheduler.class);
@@ -1101,7 +1139,6 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
             JobInfo.Builder builder = new JobInfo.Builder(JOB_ID,
                     new ComponentName(context, PhotoWeatherJobService.class))
                     .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
-                    .setRequiresBatteryNotLow(true)
                     .setBackoffCriteria(30_000L, JobInfo.BACKOFF_POLICY_LINEAR)
                     .setPersisted(false)
                     .setMinimumLatency(Math.max(0L, delay));
@@ -1152,6 +1189,18 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
                 == PackageManager.PERMISSION_GRANTED;
     }
 
+    private boolean hasVideoPermission() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            if (context.checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO)
+                    == PackageManager.PERMISSION_GRANTED) return true;
+            return Build.VERSION.SDK_INT >= 34
+                    && context.checkSelfPermission(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+                    == PackageManager.PERMISSION_GRANTED;
+        }
+        return context.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE)
+                == PackageManager.PERMISSION_GRANTED;
+    }
+
     boolean networkAvailable() {
         try {
             ConnectivityManager manager = (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
@@ -1184,7 +1233,10 @@ final class PhotoWeatherStore extends SQLiteOpenHelper {
             LocalDate.parse(request.date);
             Uri uri = Uri.parse(request.photoUri);
             return ContentResolver.SCHEME_CONTENT.equals(uri.getScheme())
-                    && (request.changeToken.startsWith("g:") || request.changeToken.startsWith("m:"));
+                    && (request.changeToken.startsWith("g:")
+                            || request.changeToken.startsWith("m:")
+                            || request.changeToken.startsWith("vg:")
+                            || request.changeToken.startsWith("vm:"));
         } catch (RuntimeException invalid) {
             return false;
         }
