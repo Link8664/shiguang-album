@@ -9,6 +9,7 @@ import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
+import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -17,13 +18,15 @@ import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 import org.json.JSONObject;
 
 /** Read-only, persistent capability access to short-lived poster files used by ACTION_SEND. */
 public final class PosterExportProvider extends ContentProvider {
     private static final long LIFETIME_MS = 10 * 60 * 1000L;
-    private static final long MAX_BYTES = 32L * 1024L * 1024L;
+    private static final long MAX_BYTES = 128L * 1024L * 1024L;
     private static final int MAX_METADATA_BYTES = 4096;
     private static final Handler EXPIRATIONS = new Handler(Looper.getMainLooper());
 
@@ -33,13 +36,20 @@ public final class PosterExportProvider extends ContentProvider {
         final String mime;
         final String name;
         final long expiresAt;
+        final long durationMs;
+        final int width;
+        final int height;
 
-        SharedFile(File file, File metadata, String mime, String name, long expiresAt) {
+        SharedFile(File file, File metadata, String mime, String name, long expiresAt,
+                long durationMs, int width, int height) {
             this.file = file;
             this.metadata = metadata;
             this.mime = mime;
             this.name = name;
             this.expiresAt = expiresAt;
+            this.durationMs = durationMs;
+            this.width = width;
+            this.height = height;
         }
     }
 
@@ -70,11 +80,27 @@ public final class PosterExportProvider extends ContentProvider {
         File metadata = new File(shared, token + ".json");
         File metadataTemp = new File(shared, token + ".json.tmp");
         long expiresAt = System.currentTimeMillis() + LIFETIME_MS;
+        String displayName = safeNameWithExtension(name, extension);
         boolean ready = false;
         try {
             if (!source.renameTo(target)) throw new IOException("Cannot move share file");
-            JSONObject json = new JSONObject().put("mime", mime).put("name", safeName(name))
-                    .put("expiresAt", expiresAt).put("file", target.getName());
+            long durationMs = 0L;
+            int width = 0;
+            int height = 0;
+            if (mime.startsWith("video/")) {
+                Mp4CompatibilityFixer.VideoProbe probe = Mp4CompatibilityFixer.probe(target);
+                durationMs = probe.durationMs;
+                width = probe.width;
+                height = probe.height;
+            }
+            JSONObject json = new JSONObject()
+                    .put("mime", mime)
+                    .put("name", displayName)
+                    .put("expiresAt", expiresAt)
+                    .put("file", target.getName())
+                    .put("durationMs", durationMs)
+                    .put("width", width)
+                    .put("height", height);
             byte[] bytes = json.toString().getBytes(StandardCharsets.UTF_8);
             if (bytes.length > MAX_METADATA_BYTES) throw new IOException("Invalid metadata");
             try (FileOutputStream output = new FileOutputStream(metadataTemp, false)) {
@@ -83,9 +109,9 @@ public final class PosterExportProvider extends ContentProvider {
             }
             if (!metadataTemp.renameTo(metadata)) throw new IOException("Cannot publish metadata");
             ready = true;
-            scheduleExpiry(new SharedFile(target, metadata, mime, safeName(name), expiresAt));
+            scheduleExpiry(new SharedFile(target, metadata, mime, displayName, expiresAt, durationMs, width, height));
             return new Uri.Builder().scheme("content").authority(authority)
-                    .appendPath("poster").appendPath(token).build();
+                    .appendPath("poster").appendPath(token).appendPath(displayName).build();
         } catch (Exception failure) {
             if (failure instanceof IOException) throw (IOException) failure;
             throw new IOException("Cannot register share", failure);
@@ -146,9 +172,11 @@ public final class PosterExportProvider extends ContentProvider {
     }
 
     private static SharedFile find(Context context, Uri uri, boolean removeExpired) {
-        if (context == null || uri == null || uri.getPathSegments().size() != 2
-                || !"poster".equals(uri.getPathSegments().get(0))) return null;
-        String token = uri.getPathSegments().get(1);
+        if (context == null || uri == null) return null;
+        List<String> segments = uri.getPathSegments();
+        if (segments == null || segments.size() < 2 || segments.size() > 3
+                || !"poster".equals(segments.get(0))) return null;
+        String token = segments.get(1);
         try {
             if (!UUID.fromString(token).toString().equals(token)) return null;
             File directory = sharedDirectory(context).getCanonicalFile();
@@ -164,8 +192,12 @@ public final class PosterExportProvider extends ContentProvider {
             long expiresAt = json.getLong("expiresAt");
             if (!directory.equals(file.getParentFile()) || !file.isFile()
                     || file.length() <= 0 || file.length() > MAX_BYTES) return null;
-            SharedFile result = new SharedFile(file, metadata, mime,
-                    safeName(json.getString("name")), expiresAt);
+            String displayName = safeNameWithExtension(json.optString("name"), extension);
+            if (segments.size() == 3 && !displayName.equals(segments.get(2))) return null;
+            long durationMs = Math.max(0L, json.optLong("durationMs", 0L));
+            int width = Math.max(0, json.optInt("width", 0));
+            int height = Math.max(0, json.optInt("height", 0));
+            SharedFile result = new SharedFile(file, metadata, mime, displayName, expiresAt, durationMs, width, height);
             if (System.currentTimeMillis() > expiresAt) {
                 if (removeExpired) {
                     remove(result);
@@ -214,6 +246,17 @@ public final class PosterExportProvider extends ContentProvider {
         return name.length() > 100 ? name.substring(0, 100) : name;
     }
 
+    private static String safeNameWithExtension(String value, String extension) {
+        String name = safeName(value);
+        if (extension != null && !name.toLowerCase(Locale.ROOT).endsWith(extension)) {
+            if (name.length() + extension.length() > 100) {
+                name = name.substring(0, 100 - extension.length());
+            }
+            name = name + extension;
+        }
+        return name;
+    }
+
     @Override public boolean onCreate() {
         Context context = getContext();
         if (context != null) cleanupExpired(context);
@@ -230,20 +273,29 @@ public final class PosterExportProvider extends ContentProvider {
         SharedFile file = find(getContext(), uri, true);
         if (file == null) return null;
         String[] columns = projection == null
-                ? new String[] { OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE }
+                ? new String[] {
+                        OpenableColumns.DISPLAY_NAME,
+                        OpenableColumns.SIZE,
+                        MediaStore.MediaColumns.MIME_TYPE
+                }
                 : projection;
         MatrixCursor cursor = new MatrixCursor(columns, 1);
         MatrixCursor.RowBuilder row = cursor.newRow();
         for (String column : columns) {
             if (OpenableColumns.DISPLAY_NAME.equals(column)) row.add(file.name);
             else if (OpenableColumns.SIZE.equals(column)) row.add(file.file.length());
+            else if (MediaStore.MediaColumns.MIME_TYPE.equals(column)) row.add(file.mime);
+            else if (MediaStore.Video.VideoColumns.DURATION.equals(column)) row.add(file.durationMs);
+            else if (MediaStore.MediaColumns.WIDTH.equals(column)) row.add(file.width);
+            else if (MediaStore.MediaColumns.HEIGHT.equals(column)) row.add(file.height);
+            else if (MediaStore.MediaColumns.TITLE.equals(column)) row.add(file.name);
             else row.add(null);
         }
         return cursor;
     }
 
     @Override public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
-        if (!"r".equals(mode)) throw new FileNotFoundException("Read only");
+        if (!"r".equals(mode) && !"ro".equals(mode)) throw new FileNotFoundException("Read only");
         SharedFile file = find(getContext(), uri, true);
         if (file == null) throw new FileNotFoundException("Export expired");
         return ParcelFileDescriptor.open(file.file, ParcelFileDescriptor.MODE_READ_ONLY);

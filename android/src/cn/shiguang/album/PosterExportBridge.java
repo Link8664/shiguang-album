@@ -245,30 +245,52 @@ public final class PosterExportBridge {
         synchronized (this) {
             if (transfer.terminal || closed) return;
         }
+        File normalizedFile = null;
         try {
             if (transfer.output == null || transfer.writtenBytes != transfer.expectedBytes
                     || System.currentTimeMillis() > transfer.expiresAt) throw new IOException("incomplete");
             transfer.output.close();
             transfer.output = null;
             if (!matchesMime(transfer.file, transfer.mime)) throw new IOException("invalid type");
+            File exportFile = transfer.file;
+            String exportMime = transfer.mime;
+            String exportName = transfer.name;
+            Mp4CompatibilityFixer.VideoProbe videoProbe = null;
+            if (exportMime.startsWith("video/")) {
+                Mp4CompatibilityFixer.NormalizedVideo normalized =
+                        Mp4CompatibilityFixer.normalize(transfer.file, exportMime, directory);
+                if (normalized.replaced && normalized.file != null && normalized.file != transfer.file) {
+                    normalizedFile = normalized.file;
+                    transfer.file.delete();
+                    exportFile = normalized.file;
+                    exportMime = normalized.mime;
+                    String ext = extension(exportMime);
+                    if (ext != null) exportName = safeName(exportName, ext);
+                }
+                videoProbe = new Mp4CompatibilityFixer.VideoProbe(
+                        normalized.durationMs, normalized.width, normalized.height);
+            }
             if ("share".equals(transfer.action)) {
                 synchronized (this) {
                     if (transfer.terminal || closed) {
-                        transfer.file.delete();
+                        exportFile.delete();
                         return;
                     }
                     transfer.terminal = true;
                     transfers.remove(transfer.id);
                 }
-                host.share(transfer.id, transfer.file, transfer.mime, transfer.name,
+                normalizedFile = null;
+                host.share(transfer.id, exportFile, exportMime, exportName,
                         transfer.generation);
             } else {
-                Uri saved = saveToGallery(transfer.file, transfer.mime, transfer.name,
+                Uri saved = saveToGallery(exportFile, exportMime, exportName, videoProbe,
                         () -> !cancelled(transfer), () -> claimCommit(transfer));
-                transfer.file.delete();
+                exportFile.delete();
+                normalizedFile = null;
                 succeed(transfer, saved.toString(), "已保存到系统相册");
             }
         } catch (IOException | RuntimeException failure) {
+            if (normalizedFile != null) normalizedFile.delete();
             fail(transfer, "导出未完成，请重试");
         }
     }
@@ -288,7 +310,8 @@ public final class PosterExportBridge {
                     java.nio.file.Files.copy(source.toPath(), copy.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
                     host.share(id, copy, "video/mp4", name, expected);
                 } else {
-                    Uri saved = saveToGallery(source, "video/mp4", name,
+                    Mp4CompatibilityFixer.VideoProbe probe = Mp4CompatibilityFixer.probe(source);
+                    Uri saved = saveToGallery(source, "video/mp4", name, probe,
                             () -> isCurrentGeneration(expected), () -> isCurrentGeneration(expected));
                     host.event(result(id, action, "success", "已保存回放视频到相册", saved.toString()));
                 }
@@ -299,7 +322,8 @@ public final class PosterExportBridge {
         });
     }
 
-    private Uri saveToGallery(File source, String mime, String name, BooleanSupplier copyAllowed,
+    private Uri saveToGallery(File source, String mime, String name,
+            Mp4CompatibilityFixer.VideoProbe videoProbe, BooleanSupplier copyAllowed,
             BooleanSupplier claim) throws IOException {
         ContentResolver resolver = context.getContentResolver();
         boolean video = mime.startsWith("video/");
@@ -311,6 +335,13 @@ public final class PosterExportBridge {
         values.put(MediaStore.MediaColumns.RELATIVE_PATH,
                 (video ? "Movies/" : "Pictures/") + "拾光");
         values.put(MediaStore.MediaColumns.IS_PENDING, 1);
+        long fileSize = source.length();
+        if (fileSize > 0L) values.put(MediaStore.MediaColumns.SIZE, fileSize);
+        if (video && videoProbe != null) {
+            if (videoProbe.durationMs > 0L) values.put(MediaStore.Video.VideoColumns.DURATION, videoProbe.durationMs);
+            if (videoProbe.width > 0) values.put(MediaStore.MediaColumns.WIDTH, videoProbe.width);
+            if (videoProbe.height > 0) values.put(MediaStore.MediaColumns.HEIGHT, videoProbe.height);
+        }
         Uri target = null;
         boolean published = false;
         try {
@@ -329,6 +360,11 @@ public final class PosterExportBridge {
             if (!claim.getAsBoolean()) throw new IOException("cancelled");
             ContentValues ready = new ContentValues();
             ready.put(MediaStore.MediaColumns.IS_PENDING, 0);
+            if (video && videoProbe != null) {
+                if (videoProbe.durationMs > 0L) ready.put(MediaStore.Video.VideoColumns.DURATION, videoProbe.durationMs);
+                if (videoProbe.width > 0) ready.put(MediaStore.MediaColumns.WIDTH, videoProbe.width);
+                if (videoProbe.height > 0) ready.put(MediaStore.MediaColumns.HEIGHT, videoProbe.height);
+            }
             if (resolver.update(target, ready, null, null) != 1) {
                 throw new IOException("publish failed");
             }

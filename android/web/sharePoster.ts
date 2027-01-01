@@ -1948,15 +1948,20 @@ export function canExportSharePosterWebM() {
     && ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'].some(type => MediaRecorder.isTypeSupported(type));
 }
 
-const VIDEO_RECORDING_FORMATS = [
-  { recorderMime: 'video/mp4', mimeType: 'video/mp4', extension: 'mp4' as const },
+export const VIDEO_RECORDING_FORMATS = [
+  { recorderMime: 'video/mp4;codecs=avc1.42E01E', mimeType: 'video/mp4', extension: 'mp4' as const },
+  { recorderMime: 'video/mp4;codecs=avc1.42001E', mimeType: 'video/mp4', extension: 'mp4' as const },
   { recorderMime: 'video/mp4;codecs=avc1.4D4029', mimeType: 'video/mp4', extension: 'mp4' as const },
   { recorderMime: 'video/mp4;codecs=avc1.640029', mimeType: 'video/mp4', extension: 'mp4' as const },
-  { recorderMime: 'video/mp4;codecs=avc1.42001E', mimeType: 'video/mp4', extension: 'mp4' as const },
+  { recorderMime: 'video/mp4', mimeType: 'video/mp4', extension: 'mp4' as const },
   { recorderMime: 'video/webm;codecs=vp9', mimeType: 'video/webm', extension: 'webm' as const },
   { recorderMime: 'video/webm;codecs=vp8', mimeType: 'video/webm', extension: 'webm' as const },
   { recorderMime: 'video/webm', mimeType: 'video/webm', extension: 'webm' as const },
 ];
+
+export function evenVideoDimension(value: number) {
+  return Math.max(2, Math.round(value) & ~1);
+}
 
 export function canExportSharePosterVideo() {
   return typeof MediaRecorder !== 'undefined' && typeof HTMLCanvasElement !== 'undefined'
@@ -1971,7 +1976,12 @@ export async function createSharePosterVideo(photos: readonly Photo[], spec: Sha
   let durationSeconds = clamp(options.durationSeconds ?? (options.frameCount ?? 30) / fps, 1, 180);
   const maxWidth = clamp(options.maxWidth ?? 1080, 320, 1440);
   const base = normalizedSpec(spec), scale = maxWidth / base.width;
-  const model = buildSharePosterModel(photos, { ...spec, width: Math.round(base.width * scale), height: Math.round(base.height * scale), pixelRatio: 1 });
+  const model = buildSharePosterModel(photos, {
+    ...spec,
+    width: evenVideoDimension(base.width * scale),
+    height: evenVideoDimension(base.height * scale),
+    pixelRatio: 1,
+  });
   durationSeconds = recommendedPosterDuration(model, durationSeconds);
   const frames = Math.round(clamp(options.durationSeconds === undefined ? options.frameCount ?? 30 : durationSeconds * fps, 2, 2880));
   const maximumBits = Math.floor(120 * 1024 * 1024 * 8 / durationSeconds);

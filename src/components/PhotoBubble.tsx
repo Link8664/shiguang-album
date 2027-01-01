@@ -4,6 +4,7 @@ import type { Photo } from '../data';
 import { DEFAULT_BUBBLE_STYLE, wideBubble, type BubbleStyle } from '../../android/web/bubbleSettings';
 import { PrivacyCoverContext } from '../../android/web/PrivacyCoverArtwork';
 import PrivacyPhotoBubble from '../../android/web/PrivacyPhotoBubble';
+import { BubbleFacePrivacyContext, useBubbleFaceMask } from '../../android/web/bubbleFacePrivacy';
 import { formatVideoDuration, sizedPreviewUrl } from '../../android/web/library';
 import '../../android/web/bubbleSettings.css';
 
@@ -17,11 +18,14 @@ export default function PhotoBubble({ photo, x, y, compact, area, bubbleStyle = 
   onOpen?: (photo: Photo) => void;
 }) {
   const privacyCover = useContext(PrivacyCoverContext);
+  const bubbleFace = useContext(BubbleFacePrivacyContext);
+  const faceMasked = useBubbleFaceMask(bubbleFace?.path, photo.id, Boolean(!privacyCover && bubbleFace?.enabled));
+  const effectivePrivacyCover = privacyCover ?? (faceMasked && bubbleFace?.enabled ? bubbleFace.cover : undefined);
   const [failed, setFailed] = useState('');
   const [videoFailed, setVideoFailed] = useState('');
   if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
   const isVideo = photo.mediaType === 'video';
-  const canPlayVideo = Boolean(!privacyCover && isVideo && photo.videoSrc && videoFailed !== photo.videoSrc);
+  const canPlayVideo = Boolean(!effectivePrivacyCover && isVideo && photo.videoSrc && videoFailed !== photo.videoSrc);
   const durationLabel = isVideo ? formatVideoDuration(photo.durationMs) : '';
   let className = `map-photo-bubble map-photo-bubble--shape-${bubbleStyle.shape} map-photo-bubble--size-${bubbleStyle.size}`
     + (compact ? ' map-photo-bubble--compact' : '')
@@ -39,8 +43,8 @@ export default function PhotoBubble({ photo, x, y, compact, area, bubbleStyle = 
   }
   const photoSource = wide && photo.src && failed !== photo.src ? sizedPreviewUrl(photo.src, 768) : photo.thumbnail;
   return <button className={className} style={style}
-    aria-label={privacyCover ? '查看已遮盖的地图照片' : isVideo ? '播放地图上的视频' : '查看地图上的照片'} onClick={() => onOpen?.(photo)} type="button">
-    {privacyCover ? <PrivacyPhotoBubble key={photo.id} photo={photo} cover={privacyCover}/> : canPlayVideo ? (
+    aria-label={effectivePrivacyCover ? '查看已遮盖的地图照片' : isVideo ? '播放地图上的视频' : '查看地图上的照片'} onClick={() => onOpen?.(photo)} type="button">
+    {effectivePrivacyCover ? <PrivacyPhotoBubble key={photo.id} photo={photo} cover={effectivePrivacyCover}/> : canPlayVideo ? (
       <video
         key={photo.videoSrc}
         className="map-photo-bubble__video"
@@ -55,7 +59,7 @@ export default function PhotoBubble({ photo, x, y, compact, area, bubbleStyle = 
       />
     ) : <img alt="" src={photoSource} decoding="async"
       onError={() => { if (wide && failed !== photo.src) setFailed(photo.src); }}/>}
-    {!privacyCover && isVideo && (
+    {!effectivePrivacyCover && isVideo && (
       <span className="map-photo-bubble__video-badge" aria-hidden="true">
         <Play size={10} fill="currentColor" strokeWidth={0} />
         {durationLabel && <span>{durationLabel}</span>}

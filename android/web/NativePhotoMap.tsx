@@ -307,7 +307,12 @@ export default function NativePhotoMap({ path, photos, contextPhotos, selection,
         height: Math.round((size.height - topRail - 10) * scale),
         mapStyle: mapStyleRef.current,
         initialPoint: point(latest.current.photos.find(photo => photo.lat !== undefined && photo.lng !== undefined)),
-        privacyCover: privacyCover && { emoji: privacyCover.emoji, imageRevision: privacyCover.imageRevision, mosaic: privacyCover.mosaic },
+        privacyCover: privacyCover && {
+          emoji: privacyCover.emoji,
+          imageRevision: privacyCover.imageRevision,
+          mosaic: privacyCover.mosaic,
+          faceOnly: Boolean(privacyCover.faceOnly),
+        },
       });
     };
     const scheduleDisplay = () => {

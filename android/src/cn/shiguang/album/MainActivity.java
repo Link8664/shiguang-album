@@ -103,6 +103,7 @@ public final class MainActivity extends Activity {
     private NativeMap nativeMap;
     private GoogleNativeMap googleMap;
     private PhotoLocationCache locationCache;
+    private PhotoFaceDetector photoFaceDetector;
     private TrailAvatar trailAvatar;
     private TrailAvatar privacyCover;
     private boolean avatarUiReady;
@@ -211,6 +212,7 @@ public final class MainActivity extends Activity {
         trailAvatar = new TrailAvatar(getApplicationContext());
         privacyCover = new TrailAvatar(getApplicationContext(), "privacy-cover.jpg");
         locationCache = new PhotoLocationCache(getApplicationContext());
+        photoFaceDetector = new PhotoFaceDetector(getApplicationContext());
         session = new Session();
         if (session.permissions != 0) session.library.prewarmAsync();
         weather = PhotoWeatherStore.get(getApplicationContext());
@@ -1142,6 +1144,7 @@ public final class MainActivity extends Activity {
         if (old != null) old.library.retire();
         deviceLocation.cancel();
         locationCache.shutdown();
+        if (photoFaceDetector != null) photoFaceDetector.close();
         photoAddressLookup.close();
         if (roadNetwork != null) {
             roadNetwork.close();
@@ -1446,9 +1449,17 @@ public final class MainActivity extends Activity {
                 Intent send = new Intent(Intent.ACTION_SEND).setType(mime)
                         .putExtra(Intent.EXTRA_STREAM, uri)
                         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                send.setClipData(ClipData.newRawUri(name, uri));
+                send.setClipData(ClipData.newUri(getContentResolver(), name, uri));
                 Intent chooser = Intent.createChooser(send, mime.startsWith("video/") ? "分享拾光视频" : "分享拾光海报");
                 chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                try {
+                    for (android.content.pm.ResolveInfo info : getPackageManager().queryIntentActivities(
+                            send, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)) {
+                        if (info.activityInfo != null && info.activityInfo.packageName != null) {
+                            grantUriPermission(info.activityInfo.packageName, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        }
+                    }
+                } catch (RuntimeException ignored) { }
                 startActivity(chooser);
                 nativeEvent("album-export-result", PosterExportBridge.result(id, "share", "success",
                         "已打开系统分享面板", null));
@@ -1576,6 +1587,14 @@ public final class MainActivity extends Activity {
         options.inSampleSize = wide ? 1 : 2;
         Bitmap decoded = BitmapFactory.decodeByteArray(image, 0, image.length, options);
         return DeviceLibrary.isVideoId(id) ? drawVideoPlayBadge(decoded) : decoded;
+    }
+
+    PhotoFaceDetector.Record peekFaceRecord(String id) {
+        return photoFaceDetector == null ? null : photoFaceDetector.peek(id);
+    }
+
+    boolean shouldMaskBubbleFace(String id, Bitmap bitmap) {
+        return photoFaceDetector != null && photoFaceDetector.shouldMask(id, bitmap);
     }
 
     private android.content.SharedPreferences mapPrefs() {
@@ -1926,7 +1945,75 @@ public final class MainActivity extends Activity {
             byte[] image = privacyCover.bytes(positiveLong(route.substring("privacy-cover?v=".length())));
             return image == null ? failure(404) : response("image/jpeg", image, null);
         }
+        if (route.equals("photo-face-stats")) {
+            if (active != session || photoFaceDetector == null) return failure(403);
+            return json(photoFaceDetector.stats().toJson().toString());
+        }
+        if (route.equals("photo-face-clear") || route.equals("photo-face-clear?keepManual=1")
+                || route.equals("photo-face-clear?keepManual=0")) {
+            if (active != session || photoFaceDetector == null) return failure(403);
+            boolean keepManual = route.endsWith("keepManual=1");
+            PhotoFaceDetector.Stats stats = photoFaceDetector.clearCache(keepManual);
+            runOnUiThread(() -> {
+                if (nativeMap != null) nativeMap.invalidateBubblePrivacy(null);
+                if (googleMap != null) googleMap.invalidateBubblePrivacy(null);
+            });
+            return json(stats.toJson().toString());
+        }
         int access = permissionState();
+        if (route.startsWith("photo-face/")) {
+            if (active != session || photoFaceDetector == null) return failure(403);
+            String tail = route.substring("photo-face/".length());
+            boolean allowScan = true;
+            int queryIdx = tail.indexOf('?');
+            if (queryIdx >= 0) {
+                String query = tail.substring(queryIdx + 1);
+                if ("scan=0".equals(query)) allowScan = false;
+                tail = tail.substring(0, queryIdx);
+            }
+            boolean isDemo = tail.matches("demo-[0-9]{2}");
+            if (!isDemo && (access == 0 || active.permissions != access || !DeviceLibrary.isPhotoId(tail))) {
+                return failure(403);
+            }
+            PhotoFaceDetector.Record record = photoFaceDetector.peek(tail);
+            if (allowScan && (record == null || record.detected == PhotoFaceDetector.UNSET) && !isDemo) {
+                try {
+                    byte[] thumbBytes = active.library.image(tail, false);
+                    if (thumbBytes != null && thumbBytes.length > 0 && active == session
+                            && active.permissions == permissionState()) {
+                        BitmapFactory.Options opts = new BitmapFactory.Options();
+                        opts.inSampleSize = 2;
+                        Bitmap decoded = BitmapFactory.decodeByteArray(thumbBytes, 0, thumbBytes.length, opts);
+                        if (decoded != null) {
+                            try {
+                                record = photoFaceDetector.inspect(tail, decoded);
+                            } finally {
+                                decoded.recycle();
+                            }
+                        }
+                    }
+                } catch (Exception ignored) { }
+            }
+            return json(photoFaceDetector.recordToJson(tail, record).toString());
+        }
+        if (route.startsWith("photo-face-set/")) {
+            if (active != session || photoFaceDetector == null) return failure(403);
+            String[] parts = route.substring("photo-face-set/".length()).split("/", -1);
+            if (parts.length != 2) return failure(400);
+            String photoId = parts[0];
+            String mode = parts[1];
+            boolean isDemo = photoId.matches("demo-[0-9]{2}");
+            if (!isDemo && (access == 0 || active.permissions != access || !DeviceLibrary.isPhotoId(photoId))) {
+                return failure(403);
+            }
+            if (!("mask".equals(mode) || "show".equals(mode) || "auto".equals(mode))) return failure(400);
+            PhotoFaceDetector.Record updated = photoFaceDetector.setManualOverride(photoId, mode);
+            runOnUiThread(() -> {
+                if (nativeMap != null) nativeMap.invalidateBubblePrivacy(photoId);
+                if (googleMap != null) googleMap.invalidateBubblePrivacy(photoId);
+            });
+            return json(photoFaceDetector.recordToJson(photoId, updated).toString());
+        }
         if (route.startsWith("poster-map-cancel/")) {
             if (access == 0 || active != session || active.permissions != access) return failure(403);
             String[] cancel = route.substring("poster-map-cancel/".length()).split("/", -1);

@@ -1,5 +1,5 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { BarChart3, CalendarDays, ChevronRight, CloudSun, Layers3, LoaderCircle, MapPin, MapPinOff, Pause, Play, Trash2, Volume2, VolumeX, X } from 'lucide-react';
+import { BarChart3, CalendarDays, ChevronRight, CloudSun, EyeOff, Layers3, LoaderCircle, MapPin, MapPinOff, Pause, Play, RotateCcw, ScanFace, Trash2, Volume2, VolumeX, X } from 'lucide-react';
 import type { Photo } from '../../src/data';
 import { formatPhotoDate } from '../../src/lib/photos';
 import { formatVideoDuration } from './library';
@@ -7,6 +7,8 @@ import type { Celebration } from './photoContext';
 import type { WeatherDisplay } from './weatherDisplay';
 import WeatherReading from './WeatherReading';
 import PrivacyCoverArtwork, { PrivacyCoverContext } from './PrivacyCoverArtwork';
+import { nextFacePrivacyOverride, type FacePrivacyRecord } from './privacyCover';
+import { fetchPhotoFaceStatus, getCachedPhotoFace, isFacePrivacyNativeSupported, setPhotoFaceOverride, subscribeFacePrivacy } from './bubbleFacePrivacy';
 import PhotoDayView, { type PhotoDayViewProps } from './PhotoDayView';
 import PhotoViewerLayers from './PhotoViewerLayers';
 import DayPoetry from './DayPoetry';
@@ -57,6 +59,9 @@ type PhotoViewerProps = {
   poemFor?: (photo: Photo) => MemoryPoem | undefined;
   onOpenDay?: () => void;
   day?: Omit<PhotoDayViewProps, 'anchor' | 'anchorRef' | 'backRef' | 'onSelect' | 'poem' | 'skin'> & { onSelect: (photo: Photo) => void };
+  path?: string;
+  bubbleFacePrivacy?: boolean;
+  onEnableBubbleFacePrivacy?: () => void;
 };
 
 const layersKey = 'shiguang-photo-viewer-layers';
@@ -97,6 +102,9 @@ export default function PhotoViewer({
   poemFor,
   onOpenDay,
   day,
+  path,
+  bubbleFacePrivacy = false,
+  onEnableBubbleFacePrivacy,
 }: PhotoViewerProps) {
   const { locale } = useLocale();
   const privacyCover = useContext(PrivacyCoverContext);
@@ -117,6 +125,11 @@ export default function PhotoViewer({
   const [videoMuted, setVideoMuted] = useState(false);
   const [videoCurrent, setVideoCurrent] = useState(0);
   const [videoDuration, setVideoDuration] = useState(() => (photo.durationMs ? photo.durationMs / 1000 : 0));
+  const [faceRecord, setFaceRecord] = useState<FacePrivacyRecord | null>(() => getCachedPhotoFace(photo.id) ?? null);
+  const [faceBusy, setFaceBusy] = useState(false);
+  const [faceToast, setFaceToast] = useState('');
+  const faceToastTimer = useRef<number | undefined>(undefined);
+  const canToggleBubbleFace = Boolean(path && photo.source !== 'demo' && !privacyCover && isFacePrivacyNativeSupported());
   const isVideo = Boolean(!privacyCover && photo.mediaType === 'video' && photo.videoSrc && failedVideo !== photo.videoSrc);
   const imageSource = failedSource === photo.src ? photo.thumbnail : photo.src;
   const companion = index < 0 ? undefined : photos[index + 1] ?? photos[index - 1];
@@ -132,6 +145,79 @@ export default function PhotoViewer({
     setVideoDuration(photo.durationMs ? photo.durationMs / 1000 : 0);
     setVideoPlaying(true);
   }, [photo.id, photo.durationMs]);
+
+  useEffect(() => {
+    if (!path || photo.source === 'demo' || privacyCover) {
+      setFaceRecord(null);
+      return;
+    }
+    let alive = true;
+    const sync = () => {
+      const cached = getCachedPhotoFace(photo.id);
+      if (cached && alive) setFaceRecord(cached);
+    };
+    sync();
+    const unsub = subscribeFacePrivacy(sync);
+    void fetchPhotoFaceStatus(path, photo.id, { scan: bubbleFacePrivacy }).then(record => {
+      if (alive) setFaceRecord(record);
+    });
+    return () => {
+      alive = false;
+      unsub();
+    };
+  }, [path, photo.id, photo.source, privacyCover, bubbleFacePrivacy]);
+
+  useEffect(() => () => window.clearTimeout(faceToastTimer.current), []);
+
+  const showFaceToast = (text: string) => {
+    setFaceToast(text);
+    window.clearTimeout(faceToastTimer.current);
+    faceToastTimer.current = window.setTimeout(() => setFaceToast(''), 2400);
+  };
+
+  const toggleSinglePhotoFacePrivacy = async () => {
+    if (!path || faceBusy || !canToggleBubbleFace) return;
+    setFaceBusy(true);
+    try {
+      let current = faceRecord;
+      if (!current || current.source === 'unknown') {
+        current = await fetchPhotoFaceStatus(path, photo.id, { scan: true });
+      }
+      const nextMode = nextFacePrivacyOverride(current);
+      const updated = await setPhotoFaceOverride(path, photo.id, nextMode);
+      if (!updated) return;
+      setFaceRecord(updated);
+      onHaptic?.('card-swipe');
+      let autoEnabled = false;
+      if (updated.masked && !bubbleFacePrivacy && onEnableBubbleFacePrivacy) {
+        onEnableBubbleFacePrivacy();
+        autoEnabled = true;
+      }
+      if (updated.manual === 'mask') {
+        showFaceToast(tx(locale, autoEnabled ? 'viewer.faceToastManualMaskAutoOn' : 'viewer.faceToastManualMask'));
+      } else if (updated.manual === 'show') {
+        showFaceToast(tx(locale, 'viewer.faceToastManualShow'));
+      } else {
+        showFaceToast(tx(locale, updated.masked ? 'viewer.faceToastAutoFace' : 'viewer.faceToastAutoClear'));
+      }
+    } finally {
+      setFaceBusy(false);
+    }
+  };
+
+  const resetSinglePhotoFaceAuto = async () => {
+    if (!path || faceBusy || !canToggleBubbleFace) return;
+    setFaceBusy(true);
+    try {
+      await setPhotoFaceOverride(path, photo.id, 'auto');
+      const refreshed = await fetchPhotoFaceStatus(path, photo.id, { scan: true, force: true });
+      setFaceRecord(refreshed);
+      onHaptic?.('card-swipe');
+      showFaceToast(tx(locale, refreshed.masked ? 'viewer.faceToastAutoFace' : 'viewer.faceToastAutoClear'));
+    } finally {
+      setFaceBusy(false);
+    }
+  };
 
   useEffect(() => {
     const el = videoRef.current;
@@ -278,8 +364,24 @@ export default function PhotoViewer({
             });
           }}><Layers3 size={15} strokeWidth={1.75}/>{showLayers ? tx(locale, 'viewer.layersOn') : tx(locale, 'viewer.layers')}</button>}
         </div>
-        {onOpenTidy || onRemoveFromGeoAlbum || (photo.source !== 'demo' && (deleteUrl || onDelete)) ? (
+        {canToggleBubbleFace || onOpenTidy || onRemoveFromGeoAlbum || (photo.source !== 'demo' && (deleteUrl || onDelete)) ? (
           <span className="photo-viewer__top-actions">
+            {canToggleBubbleFace && (
+              <button
+                className={`photo-viewer__icon photo-viewer__face-btn${faceRecord?.masked ? ' is-masked' : ''}`}
+                type="button"
+                disabled={faceBusy}
+                aria-pressed={Boolean(faceRecord?.masked)}
+                onClick={event => {
+                  event.stopPropagation();
+                  void toggleSinglePhotoFacePrivacy();
+                }}
+                aria-label={tx(locale, faceRecord?.masked ? 'viewer.faceUnmaskBtn' : 'viewer.faceMaskBtn')}
+                title={tx(locale, faceRecord?.masked ? 'viewer.faceUnmaskBtn' : 'viewer.faceMaskBtn')}
+              >
+                {faceRecord?.masked ? <EyeOff size={19} aria-hidden="true" /> : <ScanFace size={19} aria-hidden="true" />}
+              </button>
+            )}
             {onOpenTidy && (
               <button
                 className={`photo-viewer__icon photo-viewer__tidy-btn${pendingTidyCount > 0 ? ' has-pending' : ''}`}
@@ -488,6 +590,23 @@ export default function PhotoViewer({
             </a>
           )}
         </div>
+        {faceToast && <p className="photo-viewer__face-toast" role="status">{faceToast}</p>}
+        {canToggleBubbleFace && faceRecord && (faceRecord.manual !== 'auto' || (bubbleFacePrivacy && faceRecord.masked)) && (
+          <div className="photo-viewer__face-pill">
+            <span>
+              {faceRecord.manual === 'mask'
+                ? tx(locale, 'viewer.faceBadgeManualMask')
+                : faceRecord.manual === 'show'
+                  ? tx(locale, 'viewer.faceBadgeManualShow')
+                  : tx(locale, 'viewer.faceBadgeAutoFace')}
+            </span>
+            {faceRecord.manual !== 'auto' && (
+              <button type="button" disabled={faceBusy} onClick={() => void resetSinglePhotoFaceAuto()}>
+                <RotateCcw size={12} aria-hidden="true" />{tx(locale, 'viewer.faceResetAuto')}
+              </button>
+            )}
+          </div>
+        )}
         {estimateStatus && <small className="photo-viewer__estimate-status" role="status">{estimateStatus}</small>}
         {addressError && <p className="photo-viewer__address-error" role="status">{addressError}</p>}
         {(celebrations.length > 0 || weather || weatherStatus || weatherActivationUrl) && <div className="photo-viewer-context">

@@ -103,8 +103,18 @@ final class NativeMap {
     private TextureMapView view;
     private AMap map;
     private MapPhotoLayer layer;
+    private static final class CachedThumbnail {
+        final Bitmap bitmap;
+        final boolean masked;
+
+        CachedThumbnail(Bitmap bitmap, boolean masked) {
+            this.bitmap = bitmap;
+            this.masked = masked;
+        }
+    }
+
     private final ExecutorService thumbnails = Executors.newSingleThreadExecutor();
-    private final Map<String, Bitmap> recentThumbnails = new LinkedHashMap<>(24, .75f, true);
+    private final Map<String, CachedThumbnail> recentThumbnails = new LinkedHashMap<>(24, .75f, true);
     private Future<?> thumbnailWork;
     private Position pendingThumbnail;
     private long thumbnailVersion;
@@ -114,6 +124,7 @@ final class NativeMap {
     private long privacyImageVersion;
     private Bitmap privacyThumbnail;
     private boolean privacyMosaic;
+    private boolean privacyFaceOnly;
     private Runnable trailFrameTimeout;
     private long trailFrameVersion;
     private long trailFrameRoute;
@@ -657,7 +668,7 @@ final class NativeMap {
         layer = new MapPhotoLayer(activity);
         layer.setDarkMode(darkMode || satelliteMode);
         layer.setBubbleStyle(bubbleShape, bubbleSize);
-        layer.setPrivacyMode(!privacyEmoji.isEmpty());
+        layer.setPrivacyMode(!privacyEmoji.isEmpty() && !privacyFaceOnly);
         layer.setTrailAnimationsEnabled(resumed);
         layer.setVisibility(View.INVISIBLE);
         host.addView(layer);
@@ -1028,7 +1039,7 @@ final class NativeMap {
         bubbleSize = size;
         if (layer != null) {
             layer.setBubbleStyle(shape, size);
-            if (refreshImage && privacyEmoji.isEmpty()) {
+            if (refreshImage && (privacyEmoji.isEmpty() || privacyFaceOnly)) {
                 recentThumbnails.clear();
                 pendingThumbnail = null;
                 loadThumbnail(photoAnchor());
@@ -2008,7 +2019,7 @@ final class NativeMap {
         boolean hidden = command.optBoolean("hidden");
         TrailImage source = null;
         if (!hidden && command.optBoolean("animatedBaby")) source = TrailImage.BABY_GIF;
-        else if (!hidden && privacyEmoji.isEmpty() && command.optBoolean("avatar")) source = TrailImage.AVATAR;
+        else if (!hidden && (privacyEmoji.isEmpty() || privacyFaceOnly) && command.optBoolean("avatar")) source = TrailImage.AVATAR;
         if (trailImageSource != source) {
             trailImageSource = source;
             loadTrailImage();
@@ -2276,15 +2287,35 @@ final class NativeMap {
         return route.isEmpty() ? current : routePhotoVisible ? trailPhoto : null;
     }
 
+    void invalidateBubblePrivacy(String photoId) {
+        handler.post(() -> {
+            if (photoId == null || photoId.isEmpty()) {
+                recentThumbnails.clear();
+                pendingThumbnail = null;
+                if (layer != null) loadThumbnail(photoAnchor());
+                return;
+            }
+            recentThumbnails.remove(photoId);
+            if (layer != null && pendingThumbnail != null && photoId.equals(pendingThumbnail.id)) {
+                pendingThumbnail = null;
+                loadThumbnail(photoAnchor());
+            }
+        });
+    }
+
     private void updatePrivacyCover(JSONObject cover) {
         String emoji = cover == null ? "" : cover.optString("emoji").trim();
         if (cover != null && (emoji.isEmpty() || emoji.length() > 24)) emoji = "🌿";
         long revision = cover == null ? 0L : Math.max(0L, cover.optLong("imageRevision"));
         boolean mosaic = cover != null && cover.optBoolean("mosaic");
-        if (emoji.equals(privacyEmoji) && revision == privacyImageRevision && mosaic == privacyMosaic) return;
+        boolean faceOnly = cover != null && cover.optBoolean("faceOnly");
+        if (emoji.equals(privacyEmoji) && revision == privacyImageRevision
+                && mosaic == privacyMosaic && faceOnly == privacyFaceOnly) return;
         privacyEmoji = emoji;
         privacyImageRevision = revision;
         privacyMosaic = mosaic;
+        privacyFaceOnly = faceOnly;
+        boolean globalPrivacy = !emoji.isEmpty() && !faceOnly;
         long coverVersion = ++privacyImageVersion;
         privacyThumbnail = emoji.isEmpty() ? null : emojiThumbnail(emoji);
 
@@ -2294,9 +2325,9 @@ final class NativeMap {
         thumbnailLoading = false;
         recentThumbnails.clear();
         if (layer != null) {
-            layer.setPrivacyMode(!emoji.isEmpty());
+            layer.setPrivacyMode(globalPrivacy);
             layer.thumbnail(null);
-            if (!emoji.isEmpty() && trailImageSource == TrailImage.AVATAR) {
+            if (globalPrivacy && trailImageSource == TrailImage.AVATAR) {
                 trailImageSource = null;
                 loadTrailImage();
                 layer.trailAppearance("", null, false, false);
@@ -2317,7 +2348,7 @@ final class NativeMap {
                 if (coverVersion != privacyImageVersion || privacyEmoji.isEmpty()) return;
                 privacyThumbnail = bitmap;
                 if (layer != null && pendingThumbnail != null) {
-                    if (privacyMosaic) {
+                    if (privacyMosaic || privacyFaceOnly) {
                         recentThumbnails.clear();
                         pendingThumbnail = null;
                         loadThumbnail(photoAnchor());
@@ -2368,35 +2399,89 @@ final class NativeMap {
         pendingThumbnail = photo;
         long version = ++thumbnailVersion;
         if (thumbnailWork != null) thumbnailWork.cancel(false);
-        boolean privateImage = !privacyEmoji.isEmpty();
-        Bitmap mask = privateImage ? privacyThumbnail : null;
-        Bitmap cached = photo == null ? null : recentThumbnails.get(photo.id);
-        thumbnailLoading = photo != null && cached == null && (!privateImage || privacyMosaic);
-        layer.thumbnail(photo == null ? null : cached != null ? cached : mask);
-        if (!thumbnailLoading) return;
-        boolean wide = !privateImage && wideBubble(bubbleSize);
+        boolean privacyActive = !privacyEmoji.isEmpty();
+        boolean faceOnly = privacyActive && privacyFaceOnly;
+        boolean globalPrivacy = privacyActive && !faceOnly;
+        Bitmap mask = privacyActive ? privacyThumbnail : null;
+        CachedThumbnail cached = photo == null ? null : recentThumbnails.get(photo.id);
+        if (photo == null) {
+            thumbnailLoading = false;
+            layer.setPrivacyMode(globalPrivacy);
+            layer.thumbnail(null);
+            return;
+        }
+        if (cached != null) {
+            thumbnailLoading = false;
+            layer.setPrivacyMode(cached.masked);
+            layer.thumbnail(cached.bitmap);
+            return;
+        }
+        if (globalPrivacy && !privacyMosaic) {
+            thumbnailLoading = false;
+            layer.setPrivacyMode(true);
+            layer.thumbnail(mask);
+            return;
+        }
+        if (faceOnly) {
+            PhotoFaceDetector.Record known = callbacks.peekFaceRecord(photo.id);
+            if (known != null && known.hasEffectiveDecision()) {
+                if (known.shouldMask() && !privacyMosaic) {
+                    thumbnailLoading = false;
+                    recentThumbnails.put(photo.id, new CachedThumbnail(mask, true));
+                    layer.setPrivacyMode(true);
+                    layer.thumbnail(mask);
+                    return;
+                }
+                layer.setPrivacyMode(known.shouldMask());
+                layer.thumbnail(known.shouldMask() ? mask : null);
+            } else {
+                // Keep placeholder masked while first-time face detection runs so faces never flash.
+                layer.setPrivacyMode(true);
+                layer.thumbnail(mask);
+            }
+        } else {
+            layer.setPrivacyMode(globalPrivacy);
+            layer.thumbnail(mask);
+        }
+        thumbnailLoading = true;
+        boolean wide = (!privacyActive || faceOnly) && wideBubble(bubbleSize);
+        boolean useMosaic = privacyMosaic;
         thumbnailWork = thumbnails.submit(() -> {
             Bitmap bitmap;
+            boolean masked = globalPrivacy;
             try {
                 bitmap = callbacks.mapThumbnail(photo.id, photo.sample, wide);
-                if (privateImage && bitmap != null) {
-                    Bitmap original = bitmap;
-                    try { bitmap = mosaicThumbnail(original, mask); }
-                    finally { original.recycle(); }
+                if (faceOnly) {
+                    masked = callbacks.shouldMaskBubbleFace(photo.id, bitmap);
+                }
+                if (masked) {
+                    if (useMosaic && bitmap != null) {
+                        Bitmap original = bitmap;
+                        try { bitmap = mosaicThumbnail(original, mask); }
+                        finally { original.recycle(); }
+                    } else {
+                        if (bitmap != null) bitmap.recycle();
+                        bitmap = mask;
+                    }
                 }
             } catch (Exception failure) {
                 bitmap = null;
             }
             final Bitmap result = bitmap;
+            final boolean finalMasked = masked;
             handler.post(() -> {
                 if (version != thumbnailVersion || layer == null) return;
                 thumbnailLoading = false;
-                if (result != null) {
-                    recentThumbnails.put(photo.id, result);
-                    if (recentThumbnails.size() > (wide ? 8 : 24)) recentThumbnails.remove(recentThumbnails.keySet().iterator().next());
+                Bitmap display = result == null ? (finalMasked ? mask : null) : result;
+                if (display != null) {
+                    recentThumbnails.put(photo.id, new CachedThumbnail(display, finalMasked));
+                    if (recentThumbnails.size() > (wide ? 8 : 24)) {
+                        recentThumbnails.remove(recentThumbnails.keySet().iterator().next());
+                    }
                 }
-                layer.thumbnail(result == null ? mask : result);
-                callbacks.recordMapFailure(result == null ? "地图照片缩略图未能读取" : "地图照片气泡已更新 · 本地缩略图");
+                layer.setPrivacyMode(finalMasked);
+                layer.thumbnail(display);
+                callbacks.recordMapFailure(display == null ? "地图照片缩略图未能读取" : "地图照片气泡已更新 · 本地缩略图");
                 if (!route.isEmpty() && trailPhoto == photo && trailFrameRoute == trailId
                         && trailFrameStep == trailStep && trailFrameSeek == trailSeek) {
                     cancelTrailFrameTimeout();

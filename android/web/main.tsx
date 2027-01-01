@@ -57,7 +57,8 @@ import TrailStyleSettings from './TrailStyleSettings';
 import { readTrailStyle, TRAIL_STYLE_STORAGE_KEY, type TrailStyle } from './trailStyle';
 import PrivacyCoverArtwork, { PrivacyCoverContext } from './PrivacyCoverArtwork';
 import PrivacyCoverSettings from './PrivacyCoverSettings';
-import { PRIVACY_ENABLED_KEY } from './privacyCover';
+import { BUBBLE_FACE_PRIVACY_KEY, PRIVACY_ENABLED_KEY, resolveMapPrivacyCover } from './privacyCover';
+import { BubbleFacePrivacyContext } from './bubbleFacePrivacy';
 import usePrivacyCover from './usePrivacyCover';
 import WeatherReading from './WeatherReading';
 import WeatherFilterDialog from './WeatherFilterDialog';
@@ -611,6 +612,7 @@ function App() {
   const [showTrailLine, setShowTrailLine] = useState(() => localStorage.getItem('shiguang-hide-trail') !== 'true');
   const [showTrailPhoto, setShowTrailPhoto] = useState(() => localStorage.getItem('shiguang-hide-trail-photo') !== 'true');
   const [privacyEnabled, setPrivacyEnabled] = useState(() => localStorage.getItem(PRIVACY_ENABLED_KEY) === 'true');
+  const [bubbleFacePrivacy, setBubbleFacePrivacy] = useState(() => localStorage.getItem(BUBBLE_FACE_PRIVACY_KEY) === 'true');
   const dayPoems = useMemo(() => new globalThis.Map<string, MemoryPoem>(), [album?.id, privacyEnabled]);
   const [poemSeed] = useState(() => Math.floor(Math.random() * 0x100000000));
   const [poemCatalog, setPoemCatalog] = useState<readonly MemoryPoem[]>();
@@ -629,9 +631,21 @@ function App() {
   const [privacyCoverOpen, setPrivacyCoverOpen] = useState(false);
   const privacy = usePrivacyCover(path);
   const activePrivacyCover = privacyEnabled ? privacy.cover : undefined;
+  const mapPrivacyCover = useMemo(
+    () => resolveMapPrivacyCover(privacyEnabled, bubbleFacePrivacy, privacy.cover),
+    [privacyEnabled, bubbleFacePrivacy, privacy.cover],
+  );
+  const bubbleFaceContext = useMemo(
+    () => ({ enabled: bubbleFacePrivacy && !privacyEnabled, cover: privacy.cover, path }),
+    [bubbleFacePrivacy, privacyEnabled, privacy.cover, path],
+  );
   const togglePrivacy = (enabled: boolean) => {
     localStorage.setItem(PRIVACY_ENABLED_KEY, String(enabled));
     setPrivacyEnabled(enabled);
+  };
+  const toggleBubbleFacePrivacy = (enabled: boolean) => {
+    localStorage.setItem(BUBBLE_FACE_PRIVACY_KEY, String(enabled));
+    setBubbleFacePrivacy(enabled);
   };
   const openPrivacyCover = () => {
     privacy.clearError();
@@ -1958,7 +1972,7 @@ function App() {
   const replay = usePlaybackVideo({ path, id: playback?.recordingId, enabled: recordPlayback,
     finished: playback?.status === 'finished', ready: deliveryReady && (!online || mapReady),
     playing: playback?.status === 'playing' && activePage && !isMapCovered && !roadMatching && !waitingForBasemap && seekDraft === null,
-    privacy: activePrivacyCover ? JSON.stringify(activePrivacyCover) : 'original' });
+    privacy: mapPrivacyCover ? JSON.stringify(mapPrivacyCover) : 'original' });
   const toggleRecording = (enabled: boolean) => {
     setRecordPlayback(enabled);
     localStorage.setItem('shiguang-record-playback', String(enabled));
@@ -2699,6 +2713,13 @@ function App() {
           </label>
           {tipBox('tip.privacy')}
         </div>
+        <div className="setting-block">
+          <label className="native-setting-row">
+            <span className="setting-label-wrap">{t('setting.bubbleFacePrivacy')} {tipBtn('tip.bubbleFacePrivacy')}</span>
+            <input type="checkbox" checked={bubbleFacePrivacy} onChange={event => toggleBubbleFacePrivacy(event.target.checked)}/>
+          </label>
+          {tipBox('tip.bubbleFacePrivacy')}
+        </div>
         <button className="native-setting-row settings-entry" type="button" onClick={openPrivacyCover}>
           <span>{t('setting.privacyCover')}</span><ChevronRight size={18}/>
         </button>
@@ -2804,7 +2825,8 @@ function App() {
       onRetry={discoveryReadError ? () => { if (discoverySeparate) setDiscoveryRetry(value => value + 1); else if (album) { setError(''); setLoading(true); setAlbum({ ...album }); } } : undefined}/>
   </div>;
   const privacyDialog = privacyCoverOpen && <PrivacyCoverSettings path={path} choice={privacy.choice} revision={privacy.revision}
-    error={privacy.error} onChoose={privacy.choose} onClose={() => setPrivacyCoverOpen(false)}/>;
+    error={privacy.error} bubbleFacePrivacy={bubbleFacePrivacy} onToggleBubbleFacePrivacy={toggleBubbleFacePrivacy}
+    onChoose={privacy.choose} onClose={() => setPrivacyCoverOpen(false)}/>;
   const trailStyleDialog = trailStyleOpen && <TrailStyleSettings value={trailStyle} dark={nativeMapDark}
     onChange={setTrailStyle} onClose={() => setTrailStyleOpen(false)}/>;
   if (!album) return <PrivacyCoverContext.Provider value={activePrivacyCover}>
@@ -2927,6 +2949,10 @@ function App() {
     <label className="playback-option-row">
       <span>{tx(locale, 'playback.privacyDemo')}</span><input type="checkbox" checked={privacyEnabled}
         onChange={event => togglePrivacy(event.target.checked)}/>
+    </label>
+    <label className="playback-option-row">
+      <span>{tx(locale, 'playback.bubbleFacePrivacy')}</span><input type="checkbox" checked={bubbleFacePrivacy}
+        onChange={event => toggleBubbleFacePrivacy(event.target.checked)}/>
     </label>
     <button className="playback-option-row" type="button" onClick={() => {
       setPlaybackOptionsOpen(false); openPrivacyCover();
@@ -3093,13 +3119,14 @@ function App() {
   })();
 
   return <PrivacyCoverContext.Provider value={activePrivacyCover}>
+    <BubbleFacePrivacyContext.Provider value={bubbleFaceContext}>
     <main className={'album-map-view' + (mapExpanded ? ' is-map-expanded' : '') + (mapEntering ? ' album-map-view--entering' : '')} style={{ '--map-height': mapHeight + '%' } as React.CSSProperties} inert={isMapCovered}>
       <div className="album-workspace">
         <div className={'map-region' + (!dayOnMap && anniversaryModel ? ' has-anniversary' : '')}>
           {online ? <NativePhotoMap key={mapProvider} {...mapProps} providerLabel={mapProviderLabel} mapStyle={mapStyle}
             googleMapElements={mapProvider === 'google' ? googleMapElements : undefined}
             themeSkin={skin}
-            path={path} covered={isMapCovered} privacyCover={activePrivacyCover}
+            path={path} covered={isMapCovered} privacyCover={mapPrivacyCover}
             waitingForTiles={Boolean(tileWait)}
             onInspectProgress={inspectProgress}
             locating={locating} loading={loading} progress={coordinateProgress}
@@ -3224,6 +3251,9 @@ function App() {
       onSettings={openSettings} onMap={openMapFromRandom} onTrail={openTrailFromRandom}/>}
     {preview && <PhotoViewer skin={skin} photo={preview} photos={previewPhotos.filter(p => p.id === preview.id || !pendingTrash.some(t => t.id === p.id))}
       onClose={() => { setViewerFullscreen(false); setOpened(undefined); }} onChange={photo => setOpened(photo.id)}
+      path={path}
+      bubbleFacePrivacy={bubbleFacePrivacy}
+      onEnableBubbleFacePrivacy={() => toggleBubbleFacePrivacy(true)}
       allowLayers={true}
       fullscreen={viewerFullscreen}
       onFullscreenChange={setViewerFullscreen}
@@ -3368,6 +3398,7 @@ function App() {
     </div>}
     {welcome}
     <ThemeTransitionOverlay transition={skinTransition} onDone={() => setSkinTransition(null)}/>
+    </BubbleFacePrivacyContext.Provider>
   </PrivacyCoverContext.Provider>;
 }
 
