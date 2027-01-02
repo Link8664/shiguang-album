@@ -82,6 +82,7 @@ public final class MainActivity extends Activity {
             + "img-src 'self' data: blob:; font-src 'self'; media-src 'self' blob:; connect-src 'self'; frame-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
     private static final ExecutorService AVATAR_WORKER = Executors.newSingleThreadExecutor();
     private static final ExecutorService ADDRESS_WORKER = Executors.newSingleThreadExecutor();
+    private static final ExecutorService VIDEO_LOOKUP_WORKER = Executors.newSingleThreadExecutor();
     private static final Handler UI = new Handler(Looper.getMainLooper());
     private static final String PRIVACY_PREFERENCES = "privacy-preferences";
     private static final String ADDRESS_CONSENT = "address-query-consent";
@@ -100,6 +101,7 @@ public final class MainActivity extends Activity {
     private int insetRightPx;
     private int insetBottomPx;
     private int insetLeftPx;
+    private NativeVideoPlayer nativeVideo;
     private NativeMap nativeMap;
     private GoogleNativeMap googleMap;
     private PhotoLocationCache locationCache;
@@ -302,6 +304,23 @@ public final class MainActivity extends Activity {
             }
         });
         content.addView(browser);
+        nativeVideo = new NativeVideoPlayer(this, content, new NativeVideoPlayer.Callbacks() {
+            @Override public void onEvent(String json) {
+                nativeEvent("album-native-video", json);
+            }
+
+            @Override public void onTransparentOverlayChanged(boolean transparent) {
+                runOnUiThread(() -> {
+                    if (browser == null || isDestroyed()) return;
+                    if (transparent) {
+                        browser.setBackgroundColor(android.graphics.Color.TRANSPARENT);
+                    } else {
+                        int bg = darkMode ? 0xff131818 : 0xfff7f7f2;
+                        browser.setBackgroundColor(bg);
+                    }
+                });
+            }
+        });
         String defaultKey = "";
         try {
             String bundled = new String(asset("android-map-key.txt"), StandardCharsets.UTF_8).trim();
@@ -342,6 +361,7 @@ public final class MainActivity extends Activity {
         settings.setMediaPlaybackRequiresUserGesture(false);
         browser.addJavascriptInterface(posterExport, PosterExportBridge.JS_NAME);
         browser.addJavascriptInterface(new ReplayControls(), "AlbumReplay");
+        browser.addJavascriptInterface(new VideoControls(), "AlbumVideo");
         browser.setWebViewClient(new LocalClient());
         browser.setWebChromeClient(new android.webkit.WebChromeClient());
         if (Build.VERSION.SDK_INT >= 33) {
@@ -494,7 +514,9 @@ public final class MainActivity extends Activity {
         darkMode = isDark(configuration);
         int background = darkMode ? 0xff131818 : 0xfff7f7f2;
         content.setBackgroundColor(background);
-        browser.setBackgroundColor(background);
+        if (nativeVideo == null || !nativeVideo.isTransparentOverlayActive()) {
+            browser.setBackgroundColor(background);
+        }
         applyDisplayBars();
         nativeMap.setDarkMode(darkMode);
         googleMap.setDarkMode(darkMode);
@@ -1012,6 +1034,7 @@ public final class MainActivity extends Activity {
         }
         weather.resume();
         old.library.retire();
+        if (nativeVideo != null) nativeVideo.stopAll();
         nativeMap.close();
         googleMap.close();
         watchImages();
@@ -1058,6 +1081,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onStop() {
         activityResumed = false;
+        if (nativeVideo != null) nativeVideo.setResumed(false);
         weather.foregroundStopped();
         if (!requesting && !requestingDeviceLocation && !choosingAvatar && !choosingRoadFiles && !photoTrash.active()) {
             backgrounded = true;
@@ -1077,6 +1101,7 @@ public final class MainActivity extends Activity {
         photoTrash.resume(this, REQUEST_TRASH_PHOTO);
         nativeMap.setResumed(true);
         googleMap.setResumed(true);
+        if (nativeVideo != null) nativeVideo.setResumed(true);
         replayRecorder.setResumed(true);
         PhotoWidgetProvider.refreshAll(this);
         weather.foregroundStarted();
@@ -1090,6 +1115,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onPause() {
         activityResumed = false;
+        if (nativeVideo != null) nativeVideo.setResumed(false);
         replayRecorder.setResumed(false);
         boolean locating = deviceLocation.active();
         deviceLocation.cancel();
@@ -1154,12 +1180,14 @@ public final class MainActivity extends Activity {
             roadNetwork.close();
             roadNetwork = null;
         }
+        if (nativeVideo != null) nativeVideo.destroy();
         nativeMap.destroy();
         googleMap.destroy();
         replayRecorder.close();
         posterExport.close();
         browser.removeJavascriptInterface(PosterExportBridge.JS_NAME);
         browser.removeJavascriptInterface("AlbumReplay");
+        browser.removeJavascriptInterface("AlbumVideo");
         browser.destroy();
         super.onDestroy();
     }
@@ -1169,6 +1197,7 @@ public final class MainActivity extends Activity {
             posterExport.setTrusted(false);
             replayRecorder.reset();
             replaySequence = 0;
+            if (nativeVideo != null) nativeVideo.stopAll();
         }
 
         @Override public void onPageFinished(WebView view, String url) {
@@ -1441,6 +1470,120 @@ public final class MainActivity extends Activity {
                 if (movie == null) nativeEvent("album-export-result", PosterExportBridge.result("replay-" + id,
                         action, "error", "回放视频已失效，请重新播放", null));
                 else posterExport.exportReplay(id, movie, action);
+            });
+        }
+    }
+
+    public final class VideoControls {
+        private boolean valid(String path) {
+            Session current = session;
+            return current != null && path != null && current.path.equals(path) && !cacheResetting
+                    && current.permissions == permissionState() && (LOCAL + "/").equals(browser.getUrl());
+        }
+
+        @android.webkit.JavascriptInterface public void play(String path, long token, String id, String optionsJson) {
+            runOnUiThread(() -> {
+                if (nativeVideo == null || token <= 0L || !valid(path) || !DeviceLibrary.isVideoId(id)) return;
+                final Session current = session;
+                if (current == null) return;
+                final JSONObject options;
+                try {
+                    options = optionsJson != null && !optionsJson.isEmpty() ? new JSONObject(optionsJson) : new JSONObject();
+                } catch (Exception badJson) {
+                    return;
+                }
+                VIDEO_LOOKUP_WORKER.execute(() -> {
+                    try {
+                        Uri uri = current.library.resolveVideoUri(id);
+                        if (uri == null) throw new java.io.FileNotFoundException("Video not found: " + id);
+                        runOnUiThread(() -> {
+                            if (nativeVideo == null || session != current || !valid(path)) return;
+                            nativeVideo.play(token, id, uri, options);
+                        });
+                    } catch (Exception failure) {
+                        try {
+                            nativeEvent("album-native-video", new JSONObject()
+                                    .put("token", token)
+                                    .put("id", id)
+                                    .put("state", "error")
+                                    .put("playing", false)
+                                    .put("firstFrame", false)
+                                    .put("error", failure.getClass().getSimpleName() + ": " + failure.getMessage())
+                                    .toString());
+                        } catch (Exception ignored) { }
+                    }
+                });
+            });
+        }
+
+        @android.webkit.JavascriptInterface public void updateLayout(String path, long token, String layoutJson) {
+            runOnUiThread(() -> {
+                if (nativeVideo == null || token <= 0L || !valid(path)) return;
+                try {
+                    JSONObject layout = layoutJson != null && !layoutJson.isEmpty()
+                            ? new JSONObject(layoutJson) : new JSONObject();
+                    nativeVideo.updateLayout(token, layout);
+                } catch (Exception ignored) { }
+            });
+        }
+
+        @android.webkit.JavascriptInterface public void setPaused(String path, long token, boolean paused) {
+            runOnUiThread(() -> {
+                if (nativeVideo == null || token <= 0L || !valid(path)) return;
+                nativeVideo.setPaused(token, paused);
+            });
+        }
+
+        @android.webkit.JavascriptInterface public void setMuted(String path, long token, boolean muted) {
+            runOnUiThread(() -> {
+                if (nativeVideo == null || token <= 0L || !valid(path)) return;
+                nativeVideo.setMuted(token, muted);
+            });
+        }
+
+        @android.webkit.JavascriptInterface public void setLoop(String path, long token, boolean loop) {
+            runOnUiThread(() -> {
+                if (nativeVideo == null || token <= 0L || !valid(path)) return;
+                nativeVideo.setLoop(token, loop);
+            });
+        }
+
+        @android.webkit.JavascriptInterface public void seek(String path, long token, long positionMs) {
+            runOnUiThread(() -> {
+                if (nativeVideo == null || token <= 0L || !valid(path)) return;
+                nativeVideo.seek(token, positionMs);
+            });
+        }
+
+        @android.webkit.JavascriptInterface public void stop(String path, long token) {
+            runOnUiThread(() -> {
+                if (nativeVideo == null || !valid(path)) return;
+                nativeVideo.stop(token);
+            });
+        }
+
+        @android.webkit.JavascriptInterface public void openExternal(String path, String id) {
+            runOnUiThread(() -> {
+                if (!valid(path) || !DeviceLibrary.isVideoId(id)) return;
+                final Session current = session;
+                if (current == null) return;
+                if (nativeVideo != null) nativeVideo.stopAll();
+                VIDEO_LOOKUP_WORKER.execute(() -> {
+                    try {
+                        Uri videoUri = current.library.resolveVideoUri(id);
+                        if (videoUri != null) {
+                            runOnUiThread(() -> {
+                                if (isFinishing() || isDestroyed()) return;
+                                try {
+                                    Intent play = new Intent(Intent.ACTION_VIEW)
+                                            .setDataAndType(videoUri, "video/*")
+                                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                                    startActivity(Intent.createChooser(play, "选择视频播放器"));
+                                } catch (ActivityNotFoundException | SecurityException ignored) { }
+                            });
+                        }
+                    } catch (Exception ignored) { }
+                });
             });
         }
     }

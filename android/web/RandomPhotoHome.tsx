@@ -37,10 +37,11 @@ function readHomeMode(): RandomHomeMode {
   }
 }
 
-export default function RandomPhotoHome({ source, catalog, filter, skin, preferredMode, detailsFor, poemFor, showPlace, emptyLabel, hidden, exiting, blocked, reducedMotion,
+export default function RandomPhotoHome({ source, catalog, path, filter, skin, preferredMode, detailsFor, poemFor, showPlace, emptyLabel, hidden, exiting, blocked, reducedMotion,
   excludedIds = emptyExcluded, onPhoto, onMap, onTrail, onHaptic, onSettings, onWeather, onCardReviewed }: {
   source: readonly Photo[];
   catalog: MemoryDays & { places: MemoryGroup[] };
+  path?: string;
   filter: string;
   skin?: Skin;
   preferredMode?: RandomHomeMode;
@@ -279,12 +280,14 @@ export default function RandomPhotoHome({ source, catalog, filter, skin, preferr
     </> : feedMode ? (
       <MemoryFeed
         catalog={catalog}
+        path={path}
         excludedIds={excludedIds}
         detailsFor={detailsFor}
         poemFor={poemFor}
         showPlace={showPlace}
         emptyLabel={emptyLabel}
         hidden={hidden}
+        blocked={blocked || Boolean(exiting) || Boolean(activeGroup)}
         onPhoto={onPhoto}
         onMap={onMap}
         onTrail={onTrail}

@@ -959,4 +959,38 @@
   box-shadow: 0 8px 24px rgb(0 0 0 / .36);
 }
 
+/* Native Android TextureView video punch-through */
+html[data-native-video],
+html[data-native-video] body,
+html[data-native-video] #root {
+  background: transparent !important;
+}
 
+html[data-native-video='viewer'] main.album-map-view,
+html[data-native-video='viewer'] .random-photo-home,
+html[data-native-video='viewer'] .chooser {
+  visibility: hidden !important;
+}
+
+html[data-native-video='viewer'] .photo-viewer,
+html[data-native-video='viewer'] .photo-viewer[data-skin-viewer],
+html[data-native-video='viewer'] .photo-viewer.photo-viewer--immersive,
+html[data-native-video='viewer'] .photo-viewer__stage,
+html[data-native-video='viewer'] .photo-viewer--immersive .photo-viewer__stage,
+html[data-native-video='viewer'] .photo-viewer__video-wrap {
+  background: transparent !important;
+}
+
+html[data-native-video='viewer'] .photo-viewer__ambient {
+  opacity: 0 !important;
+  visibility: hidden !important;
+}
+
+.photo-viewer__video-poster {
+  transition: opacity 150ms ease;
+}
+
+.photo-viewer__video-poster[data-hidden='true'] {
+  opacity: 0 !important;
+  pointer-events: none;
+}

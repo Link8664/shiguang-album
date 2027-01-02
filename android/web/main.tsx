@@ -3235,6 +3235,7 @@ function App() {
       {playbackDock}
     </main>
     {randomHome && <RandomPhotoHome source={randomSource} catalog={randomCatalog}
+      path={path}
       skin={skin}
       preferredMode={startupHome === 'feed' ? 'feed' : startupHome === 'photos' ? 'cards' : undefined}
       reducedMotion={reducedMotion}
@@ -3252,6 +3253,7 @@ function App() {
     {preview && <PhotoViewer skin={skin} photo={preview} photos={previewPhotos.filter(p => p.id === preview.id || !pendingTrash.some(t => t.id === p.id))}
       onClose={() => { setViewerFullscreen(false); setOpened(undefined); }} onChange={photo => setOpened(photo.id)}
       path={path}
+      blocked={Boolean(panel || tidySheet || shareSource || discoveryOpen || albumPickerOpen || cacheOpen || roadOpen || guideOpen || connectionsOpen)}
       bubbleFacePrivacy={bubbleFacePrivacy}
       onEnableBubbleFacePrivacy={() => toggleBubbleFacePrivacy(true)}
       allowLayers={true}

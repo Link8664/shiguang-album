@@ -2,8 +2,8 @@ import type { Photo } from '../../src/data';
 import { captureDay } from './photoDay.ts';
 import { memoryVariation, type MemoryDays, type MemoryGroup, type MemoryKind } from './randomMemories.ts';
 
-export type FeedFilter = 'all' | MemoryKind;
-export type FeedPostKind = MemoryKind | 'single';
+export type FeedFilter = 'all' | 'video' | MemoryKind;
+export type FeedPostKind = MemoryKind | 'single' | 'video';
 
 export type FeedPost = {
   id: string;
@@ -18,13 +18,19 @@ export type FeedCatalog = MemoryDays & { places: MemoryGroup[] };
 
 const DEFAULT_MAX_SLIDES = 16;
 const MAX_UNDATED_IN_ALL = 24;
+const MAX_VIDEOS_PER_GROUP = 4;
+
+function isPlayableVideo(photo: Photo): boolean {
+  return Boolean(photo.mediaType === 'video' && photo.videoSrc);
+}
 
 function sortByTakenAt(photos: readonly Photo[]): Photo[] {
   return [...photos].sort((a, b) => a.takenAt.localeCompare(b.takenAt) || a.id.localeCompare(b.id));
 }
 
 /**
- * Sample up to `maxSlides` representative photos for a multi-photo group.
+ * Sample up to `maxSlides` representative photos/videos for a multi-media group.
+ * - Preserves playable videos inside large groups so mixed carousels showcase both photos & videos.
  * - For `day` groups: evenly sample chronologically so swiping tells the day's story.
  * - For `city` / `region` groups: pick across distinct capture days first, then fill evenly
  *   so a large city/province album feels like a curated multi-day travel montage.
@@ -38,13 +44,51 @@ export function sampleGroupSlides(
   if (photos.length <= maxSlides) return sortByTakenAt(photos);
   const sorted = sortByTakenAt(photos);
 
+  const ensureVideosIncluded = (picked: Photo[]): Photo[] => {
+    const videos = sorted.filter(isPlayableVideo);
+    if (!videos.length) return sortByTakenAt(picked);
+    const chosenIds = new Set(picked.map(p => p.id));
+    const desiredVideoCount = Math.min(videos.length, MAX_VIDEOS_PER_GROUP, Math.max(1, Math.floor(maxSlides / 4)));
+    let currentVideos = picked.filter(isPlayableVideo).length;
+    if (currentVideos >= desiredVideoCount) return sortByTakenAt(picked);
+
+    const missingVideos = videos.filter(v => !chosenIds.has(v.id));
+    const result = [...picked];
+    const step = missingVideos.length <= desiredVideoCount - currentVideos
+      ? 1
+      : (missingVideos.length - 1) / Math.max(1, desiredVideoCount - currentVideos - 1);
+
+    for (let i = 0; currentVideos < desiredVideoCount && i < missingVideos.length; i++) {
+      const candidate = missingVideos[Math.min(missingVideos.length - 1, Math.round(i * step))];
+      if (!candidate || chosenIds.has(candidate.id)) continue;
+      // Replace a non-video slide farthest from edges when at capacity
+      if (result.length >= maxSlides) {
+        let replaceIdx = -1;
+        for (let r = result.length - 1; r >= 0; r--) {
+          if (!isPlayableVideo(result[r])) {
+            replaceIdx = r;
+            break;
+          }
+        }
+        if (replaceIdx < 0) break;
+        chosenIds.delete(result[replaceIdx].id);
+        result[replaceIdx] = candidate;
+      } else {
+        result.push(candidate);
+      }
+      chosenIds.add(candidate.id);
+      currentVideos++;
+    }
+    return sortByTakenAt(result);
+  };
+
   if (kind === 'day') {
     const sampled: Photo[] = [];
     const step = (sorted.length - 1) / (maxSlides - 1);
     for (let i = 0; i < maxSlides; i++) {
       sampled.push(sorted[Math.round(i * step)]);
     }
-    return sampled;
+    return ensureVideosIncluded(sampled);
   }
 
   // Group by capture day so city/region carousels span diverse dates first.
@@ -69,10 +113,10 @@ export function sampleGroupSlides(
         chosen.push(pick);
       }
     }
-    return sortByTakenAt(chosen);
+    return ensureVideosIncluded(chosen);
   }
 
-  // Take one photo from each day first, then fill remaining slots evenly across sorted photos.
+  // Take one photo/video from each day first, then fill remaining slots evenly across sorted media.
   for (const key of dayKeys) {
     const bucket = byDay.get(key)!;
     const pick = bucket[memoryVariation(key, seed) % bucket.length];
@@ -95,7 +139,7 @@ export function sampleGroupSlides(
       }
     }
   }
-  return sortByTakenAt(chosen);
+  return ensureVideosIncluded(chosen);
 }
 
 function orderBySeed<T extends { id: string }>(items: readonly T[], seed: number): T[] {
@@ -107,7 +151,9 @@ function orderBySeed<T extends { id: string }>(items: readonly T[], seed: number
 
 /**
  * Build the vertical Douyin-style recommendation feed from a MemoryCatalog.
- * - Same-day (>= 2 photos), same-city, and same-province memories become swipeable photo-group posts.
+ * - Same-day (>= 2 items), same-city, and same-province memories become swipeable mixed carousels.
+ * - Playable videos are also interleaved directly as dedicated full-screen video posts (just like Douyin),
+ *   and can be browsed exclusively via `filter: 'video'`.
  * - Single-photo days & undated photos become crisp single-photo posts.
  * - Pending-trash / excluded photo IDs are stripped cleanly before grouping.
  */
@@ -132,10 +178,36 @@ export function buildMemoryFeedItems(
   );
 
   const dayPosts: FeedPost[] = [];
+  const standaloneVideos: FeedPost[] = [];
+  const seenVideoIds = new Set<string>();
+  const singleVideoDayIds = new Set<string>();
+
   for (const day of catalog.days) {
     const photos = visible(day.photos);
     if (!photos.length) continue;
     const isGroup = photos.length > 1;
+    const onlySingleVideo = !isGroup && isPlayableVideo(photos[0]);
+
+    for (const item of photos) {
+      if (isPlayableVideo(item) && !seenVideoIds.has(item.id)) {
+        seenVideoIds.add(item.id);
+        standaloneVideos.push({
+          id: `feed:video:${item.id}`,
+          kind: 'video',
+          title: day.title,
+          photos: [item],
+          totalCount: 1,
+          groupId: isGroup ? day.id : undefined,
+        });
+      }
+    }
+
+    if (onlySingleVideo && filter === 'all') {
+      // Avoid duplicating a 1-video day since it already enters the stream as a dedicated 'video' post.
+      singleVideoDayIds.add(photos[0].id);
+      continue;
+    }
+
     dayPosts.push({
       id: `feed:${day.id}`,
       kind: isGroup ? 'day' : (filter === 'day' ? 'day' : 'single'),
@@ -145,6 +217,27 @@ export function buildMemoryFeedItems(
       groupId: day.id,
     });
   }
+
+  const undatedVisible = visible(catalog.undated);
+  const undatedPhotosOnly: Photo[] = [];
+  for (const item of undatedVisible) {
+    if (isPlayableVideo(item)) {
+      if (!seenVideoIds.has(item.id)) {
+        seenVideoIds.add(item.id);
+        standaloneVideos.push({
+          id: `feed:video:${item.id}`,
+          kind: 'video',
+          title: '',
+          photos: [item],
+          totalCount: 1,
+        });
+      }
+    } else {
+      undatedPhotosOnly.push(item);
+    }
+  }
+
+  if (filter === 'video') return orderBySeed(standaloneVideos, seed);
 
   const cityPosts: FeedPost[] = [];
   const regionPosts: FeedPost[] = [];
@@ -169,12 +262,12 @@ export function buildMemoryFeedItems(
   if (filter === 'city') return orderBySeed(cityPosts, seed);
   if (filter === 'region') return orderBySeed(regionPosts, seed);
 
-  // 'all': interleave multi-photo days, single gems, city albums, province albums, and undated photos.
+  // 'all': interleave standalone videos, multi-photo/video days, single gems, city albums, province albums, and undated photos.
   const orderedDays = orderBySeed(dayPosts, seed);
+  const orderedVideos = orderBySeed(standaloneVideos, seed + 7);
   const orderedCities = orderBySeed(cityPosts, seed + 17);
   const orderedRegions = orderBySeed(regionPosts, seed + 31);
-  const undatedVisible = visible(catalog.undated);
-  const orderedUndated = orderBySeed(undatedVisible, seed + 53)
+  const orderedUndated = orderBySeed(undatedPhotosOnly, seed + 53)
     .slice(0, MAX_UNDATED_IN_ALL)
     .map<FeedPost>(photo => ({
       id: `feed:single:${photo.id}`,
@@ -184,11 +277,7 @@ export function buildMemoryFeedItems(
       totalCount: 1,
     }));
 
-  // Smooth cadence: 2 day/single items -> 1 city -> 2 day/single items -> 1 region -> repeat,
-  // with occasional undated photo mixed in if days are sparse.
-  const result: FeedPost[] = [];
   const primary = [...orderedDays];
-  // Gently fold undated photos into primary stream so they appear naturally if present.
   if (orderedUndated.length > 0) {
     if (primary.length === 0) {
       primary.push(...orderedUndated);
@@ -203,23 +292,36 @@ export function buildMemoryFeedItems(
     }
   }
 
+  // Smooth Douyin cadence: mix standalone videos every ~2 items alongside photo/video carousels & place albums.
+  const result: FeedPost[] = [];
   let pIdx = 0;
+  let vIdx = 0;
   let cIdx = 0;
   let rIdx = 0;
   let cycle = 0;
 
-  while (pIdx < primary.length || cIdx < orderedCities.length || rIdx < orderedRegions.length) {
+  // If library has videos and singleVideoDayIds wasn't empty, videos appear right near the top naturally.
+  while (
+    pIdx < primary.length
+    || vIdx < orderedVideos.length
+    || cIdx < orderedCities.length
+    || rIdx < orderedRegions.length
+  ) {
     if (pIdx < primary.length) result.push(primary[pIdx++]);
+    if (vIdx < orderedVideos.length) result.push(orderedVideos[vIdx++]);
     if (pIdx < primary.length) result.push(primary[pIdx++]);
     if (cycle % 2 === 0) {
       if (cIdx < orderedCities.length) result.push(orderedCities[cIdx++]);
       else if (rIdx < orderedRegions.length) result.push(orderedRegions[rIdx++]);
+      else if (vIdx < orderedVideos.length) result.push(orderedVideos[vIdx++]);
     } else {
       if (rIdx < orderedRegions.length) result.push(orderedRegions[rIdx++]);
       else if (cIdx < orderedCities.length) result.push(orderedCities[cIdx++]);
+      else if (vIdx < orderedVideos.length) result.push(orderedVideos[vIdx++]);
     }
     cycle++;
   }
 
+  void singleVideoDayIds;
   return result;
 }

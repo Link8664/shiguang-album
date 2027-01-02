@@ -120,3 +120,70 @@ test('超大城市与省份图组按上限均匀跨天采样并保持时间顺�
     assert.ok(sampled[i - 1].takenAt <= sampled[i].takenAt);
   }
 });
+
+function makeVideo(id: string, takenAt: string, location = '', durationMs = 12_000): Photo {
+  return {
+    ...makePhoto(id, takenAt, location),
+    mediaType: 'video',
+    videoSrc: `/phone/video/${id}`,
+    durationMs,
+  };
+}
+
+test('推荐流支持图文与视频混合穿插，并支持独立的视频筛选与待清理过滤', () => {
+  const dayMixed = [
+    makePhoto('m-1', '2026-01-01T09:00:00+08:00', '九寨沟县'),
+    makeVideo('v-1', '2026-01-01T11:30:00+08:00', '九寨沟县', 12_000),
+    makePhoto('m-2', '2026-01-01T15:00:00+08:00', '九寨沟县'),
+  ];
+  const daySingleVideo = [
+    makeVideo('v-2', '2026-01-02T10:00:00+08:00', '成都市', 8_500),
+  ];
+  const catalog: FeedCatalog = {
+    days: [
+      { id: 'day:2026-01-01', kind: 'day', title: '2026-01-01', photos: dayMixed, eligible: dayMixed, located: dayMixed, priority: 2 },
+      { id: 'day:2026-01-02', kind: 'day', title: '2026-01-02', photos: daySingleVideo, eligible: daySingleVideo, located: daySingleVideo, priority: 1 },
+    ],
+    undated: [makeVideo('v-3', '', '', 5_000)],
+    places: [
+      { id: 'city:aba', kind: 'city', title: '阿坝藏族羌族自治州', photos: dayMixed },
+    ],
+  };
+
+  const allPosts = buildMemoryFeedItems(catalog, { filter: 'all', seed: 11 });
+  const videoPosts = allPosts.filter(p => p.kind === 'video');
+  assert.equal(videoPosts.length, 3, '全部流应包含所有独立可播放视频帖');
+  // Single-video day should not also generate a duplicate single-photo post
+  assert.equal(allPosts.find(p => p.id === 'feed:day:2026-01-02'), undefined);
+  // Mixed day carousel retains both photos and video
+  const mixedCarousel = allPosts.find(p => p.id === 'feed:day:2026-01-01');
+  assert.ok(mixedCarousel);
+  assert.deepEqual(mixedCarousel.photos.map(p => p.id), ['m-1', 'v-1', 'm-2']);
+
+  // Exclusive video filter returns only video posts and respects excludedIds
+  const onlyVideos = buildMemoryFeedItems(catalog, { filter: 'video', seed: 11, excludedIds: new Set(['v-2']) });
+  assert.equal(onlyVideos.length, 2);
+  assert.ok(onlyVideos.every(p => p.kind === 'video' && p.photos[0].mediaType === 'video'));
+  assert.equal(onlyVideos.find(p => p.photos[0].id === 'v-2'), undefined);
+});
+
+test('超大混合合集采样时优先保留视频并维持时间顺序', () => {
+  const items: Photo[] = [];
+  for (let i = 1; i <= 30; i++) {
+    const hh = String(Math.floor(i / 2)).padStart(2, '0');
+    const mm = String((i % 2) * 30).padStart(2, '0');
+    if (i === 7 || i === 19) {
+      items.push(makeVideo(`vid-${i}`, `2026-01-01T${hh}:${mm}:00+08:00`, '九寨沟县'));
+    } else {
+      items.push(makePhoto(`img-${i}`, `2026-01-01T${hh}:${mm}:00+08:00`, '九寨沟县'));
+    }
+  }
+  const sampled = sampleGroupSlides(items, 'day', 10, 5);
+  assert.equal(sampled.length, 10);
+  const sampledVideos = sampled.filter(p => p.mediaType === 'video');
+  assert.ok(sampledVideos.length >= 2, '大合集采样应保留其中的视频片段');
+  for (let i = 1; i < sampled.length; i++) {
+    assert.ok(sampled[i - 1].takenAt <= sampled[i].takenAt);
+  }
+});
+
